@@ -1,0 +1,82 @@
+const cacheName = 'mintodo-shell-__VERSION__'
+const files = __FILES__
+self.addEventListener('install', (event) =>
+  event.waitUntil(caches.open(cacheName).then((c) => c.addAll(files))),
+)
+self.addEventListener('activate', (event) =>
+  event.waitUntil(
+    (async () => {
+      for (const name of await caches.keys())
+        if (name.startsWith('mintodo-shell-') && name !== cacheName)
+          await caches.delete(name)
+      await self.clients.claim()
+    })(),
+  ),
+)
+self.addEventListener('fetch', (event) => {
+  const r = event.request,
+    url = new URL(r.url)
+  if (
+    url.origin !== location.origin ||
+    r.method !== 'GET' ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/mcp'
+  )
+    return
+  if (r.mode === 'navigate')
+    event.respondWith(
+      caches
+        .open(cacheName)
+        .then((c) => c.match('/index.html'))
+        .then((res) => res || fetch(r)),
+    )
+  else if (files.includes(url.pathname))
+    event.respondWith(
+      caches
+        .open(cacheName)
+        .then((c) => c.match(url.pathname))
+        .then((res) => res || fetch(r)),
+    )
+})
+self.addEventListener('push', (event) =>
+  event.waitUntil(
+    (async () => {
+      if (!event.data) return
+      const payload = event.data.json()
+      const link =
+        '/?account=' +
+        encodeURIComponent(payload.user) +
+        '&task=' +
+        encodeURIComponent(payload.task)
+      // Revalidate a queued delivery after a cancellation, account switch, or reschedule.
+      const check = await fetch(
+        '/api/push/check?task=' +
+          encodeURIComponent(payload.task) +
+          '&due=' +
+          encodeURIComponent(payload.due),
+        { headers: { 'x-mintodo-account': payload.user } },
+      ).catch(() => null)
+      if (check && (!check.ok || !(await check.json()).active)) return
+      await self.registration.showNotification(
+        check ? payload.title : 'MinTODO 提醒',
+        {
+          body: '点击查看事项',
+          icon: '/icon-192.png',
+          tag: payload.user + '/' + payload.task,
+          data: { link },
+        },
+      )
+    })(),
+  ),
+)
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  event.waitUntil(
+    (async () => {
+      const url = new URL(event.notification.data?.link || '/', location.origin)
+      if (url.origin !== location.origin) return
+      // Opening a separate client preserves unsaved forms in any current window.
+      await self.clients.openWindow(url.href)
+    })(),
+  )
+})

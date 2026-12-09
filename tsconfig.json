@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "paths": { "@/*": ["./src/*"] },
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node", "vite/client"]
+  },
+  "include": ["src", "server", "shared", "tests/*.ts", "vite.config.ts"]
+}

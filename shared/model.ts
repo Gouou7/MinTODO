@@ -1,0 +1,469 @@
+import { z } from 'zod'
+import { Temporal } from '@js-temporal/polyfill'
+import { v5 } from 'uuid'
+
+const id = z.string().uuid()
+const name = z.string().trim().min(1, '请输入名称').max(500)
+const zone = z
+  .string()
+  .max(100)
+  .refine((v) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: v })
+      return true
+    } catch {
+      return false
+    }
+  }, '时区无效')
+const date = z
+  .string()
+  .regex(/^\d{4}-\d\d-\d\d$/)
+  .refine((v) => {
+    try {
+      Temporal.PlainDate.from(v)
+      return true
+    } catch {
+      return false
+    }
+  }, '日期无效')
+const common = { id, title: name, order: z.number().finite() }
+const listSchema = z.object({
+  ...common,
+  kind: z.literal('list'),
+  inbox: z.boolean(),
+})
+const sectionSchema = z.object({
+  ...common,
+  kind: z.literal('section'),
+  listId: id,
+})
+const taskSchema = z.object({
+  ...common,
+  kind: z.literal('task'),
+  listId: id,
+  sectionId: id.nullable(),
+  parentId: id.nullable(),
+  notes: z.string().max(50000),
+  due: date.nullable(),
+  time: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+    .nullable(),
+  zone,
+  remindAt: z
+    .string()
+    .datetime()
+    .transform((v) => new Date(v).toISOString())
+    .nullable(),
+  location: z.string().max(1000),
+  tags: z.array(z.string().trim().min(1).max(100)).max(100),
+  repeat: z.enum(['day', 'week', 'month']).nullable(),
+  done: z.boolean(),
+  anchor: z.number().int().min(1).max(31).nullable(),
+  previousId: id.nullable(),
+})
+export type Task = z.infer<typeof taskSchema>
+export type List = z.infer<typeof listSchema>
+export type Section = z.infer<typeof sectionSchema>
+export type Entity = Task | List | Section
+export type Workspace = Record<string, Entity>
+export type Delta = { id: string; before?: Entity; after?: Entity }
+export type Fields = Record<string, unknown>
+export const commandSchema = z
+  .object({
+    action: z.enum(['create', 'edit', 'remove', 'toggle', 'undo']),
+    id,
+    kind: z.enum(['list', 'section', 'task']).default('task'),
+    values: z.record(z.unknown()).default({}),
+    completed: z.boolean().optional(),
+    target: id.optional(),
+  })
+  .strict()
+export type Command = z.infer<typeof commandSchema>
+export type Input = z.input<typeof commandSchema>
+export type Guard = { id: string; fields: Fields | null }
+export type Mutation = {
+  opId: string
+  base: number
+  command: Command
+  guards: Guard[]
+}
+export class DomainError extends Error {
+  status: number
+  constructor(message: string, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+export const equal = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b)
+export function entries(w: Workspace) {
+  return Object.values(w).sort(
+    (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+  )
+}
+type Counts = {
+  done: number
+  total: number
+  percent: number
+  complete: boolean
+}
+const indices = new WeakMap<
+  Workspace,
+  { children: Map<string, Task[]>; counts: Map<string, Counts> }
+>()
+function index(w: Workspace) {
+  let cached = indices.get(w)
+  if (!cached) {
+    const children = new Map<string, Task[]>()
+    for (const row of entries(w))
+      if (row.kind === 'task' && row.parentId) {
+        const bucket = children.get(row.parentId)
+        if (bucket) bucket.push(row)
+        else children.set(row.parentId, [row])
+      }
+    cached = { children, counts: new Map() }
+    indices.set(w, cached)
+  }
+  return cached
+}
+export function children(w: Workspace, id: string) {
+  return index(w).children.get(id) ?? []
+}
+export function subtree(w: Workspace, task: Task): Task[] {
+  const result = [task]
+  for (let i = 0; i < result.length; i++)
+    result.push(...children(w, result[i].id))
+  return result
+}
+export function ancestors(w: Workspace, t: Task) {
+  const result: Task[] = []
+  for (let p = t.parentId; p; ) {
+    const row = w[p]
+    if (row?.kind !== 'task') break
+    result.unshift(row)
+    p = row.parentId
+  }
+  return result
+}
+export function progress(w: Workspace, task: Task) {
+  const cache = index(w)
+  if (!cache.counts.has(task.id)) {
+    const tree = subtree(w, task)
+    for (const node of tree.reverse()) {
+      const kids = children(w, node.id)
+      let done = 0,
+        total = 0
+      for (const kid of kids) {
+        const p = cache.counts.get(kid.id)!
+        done += p.done
+        total += p.total
+      }
+      if (!kids.length) {
+        done = Number(node.done)
+        total = 1
+      }
+      const complete = done === total
+      const percent = complete
+        ? 100
+        : done === 0
+          ? 0
+          : Math.min(99, Math.max(1, Math.round((done * 100) / total)))
+      cache.counts.set(node.id, { done, total, percent, complete })
+    }
+  }
+  return cache.counts.get(task.id)!
+}
+export function today(zone: string) {
+  return Temporal.Now.plainDateISO(zone).toString()
+}
+export function calendarDue(t: Task, viewerZone: string) {
+  if (!t.due || !t.time) return t.due
+  return Temporal.PlainDateTime.from(t.due + 'T' + t.time)
+    .toZonedDateTime(t.zone)
+    .withTimeZone(viewerZone)
+    .toPlainDate()
+    .toString()
+}
+export function dueLabel(t: Task, viewerZone: string) {
+  if (!t.due || !t.time) return t.due || ''
+  const local = Temporal.PlainDateTime.from(t.due + 'T' + t.time)
+    .toZonedDateTime(t.zone)
+    .withTimeZone(viewerZone)
+  return (
+    local.toPlainDate().toString() +
+    ' ' +
+    local.toPlainTime().toString({ smallestUnit: 'minute' })
+  )
+}
+export function diff(before: Workspace, after: Workspace): Delta[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((id) => !equal(before[id], after[id]))
+    .map((id) => ({ id, before: before[id], after: after[id] }))
+}
+function record(e: Entity) {
+  return e as unknown as Fields
+}
+export function guardsFor(changes: Delta[]): Guard[] {
+  return changes.map(({ id, before, after }) => ({
+    id,
+    fields: before
+      ? Object.fromEntries(
+          Object.entries(before).filter(
+            ([k, v]) => !after || !equal(v, record(after)[k]),
+          ),
+        )
+      : null,
+  }))
+}
+export function checkGuards(w: Workspace, guards: Guard[]) {
+  for (const { id, fields } of guards) {
+    const row = w[id]
+    if (
+      fields === null
+        ? !!row
+        : !row ||
+          Object.entries(fields).some(([k, v]) => !equal(record(row)[k], v))
+    ) {
+      throw new DomainError('此内容已在其他设备更改，请选择要保留的版本。', 409)
+    }
+  }
+}
+export function applyDelta(
+  w: Workspace,
+  changes: Delta[],
+  reverse = false,
+): Workspace {
+  const next = { ...w }
+  for (const d of changes) {
+    const value = reverse ? d.before : d.after,
+      old = reverse ? d.after : d.before
+    if (!value) delete next[d.id]
+    else if (old && next[d.id]) {
+      const fields = Object.entries(value).filter(
+        ([k, v]) => !equal(v, record(old)[k]),
+      )
+      next[d.id] = { ...next[d.id], ...Object.fromEntries(fields) }
+    } else next[d.id] = value
+  }
+  return next
+}
+function nextOccurrence(w: Workspace, root: Task) {
+  const start = Temporal.PlainDate.from(root.due!)
+  const anchor = root.anchor ?? start.day
+  let next = start.add(
+    root.repeat === 'day'
+      ? { days: 1 }
+      : root.repeat === 'week'
+        ? { weeks: 1 }
+        : { months: 1 },
+  )
+  if (root.repeat === 'month')
+    next = next.with({ day: Math.min(anchor, next.daysInMonth) })
+  const days = start.until(next).days
+  const tree = subtree(w, root)
+  const nextId = (id: string) => v5(next.toString() + ':' + id, root.id)
+  if (
+    Object.values(w).some((e) => e.kind === 'task' && e.previousId === root.id)
+  )
+    return
+  const parent = root.parentId ? w[root.parentId] : null
+  const parentComplete = parent?.kind === 'task' && progress(w, parent).complete
+  // A finished group stays finished. An ongoing group keeps only its current occurrence.
+  if (parent && !parentComplete) w[root.id] = { ...root, parentId: null }
+  for (const node of tree) {
+    const clone = {
+      ...node,
+      id: nextId(node.id),
+      parentId:
+        node.id === root.id
+          ? parentComplete
+            ? null
+            : node.parentId
+          : nextId(node.parentId!),
+      done: false,
+      previousId: node.id,
+    }
+    if (node.due)
+      clone.due = Temporal.PlainDate.from(node.due).add({ days }).toString()
+    if (node.remindAt)
+      clone.remindAt = Temporal.Instant.from(node.remindAt)
+        .toZonedDateTimeISO(node.zone)
+        .add({ days })
+        .toInstant()
+        .toString({ smallestUnit: 'millisecond' })
+    if (node.id === root.id) clone.anchor = anchor
+    w[clone.id] = clone
+  }
+}
+export function validateWorkspace(w: Workspace) {
+  for (const row of Object.values(w)) {
+    if (row.kind === 'list') continue
+    if (w[row.listId]?.kind !== 'list') throw new DomainError('列表不存在')
+    if (row.kind === 'section') continue
+    const section = row.sectionId ? w[row.sectionId] : null
+    if (
+      row.sectionId &&
+      (section?.kind !== 'section' || section.listId !== row.listId)
+    )
+      throw new DomainError('分区不属于该列表')
+    if ((row.repeat || row.time) && !row.due)
+      throw new DomainError('设置时间或重复前，请选择截止日期')
+    let cycle: Task = row,
+      repeats = Number(!!row.repeat)
+    const seen = new Set([row.id])
+    while (cycle.parentId) {
+      const p = w[cycle.parentId]
+      if (
+        p?.kind !== 'task' ||
+        p.listId !== row.listId ||
+        p.sectionId !== row.sectionId
+      )
+        throw new DomainError('请选择同列表、同分区的父事项')
+      if (seen.has(p.id)) throw new DomainError('不能移入自己的子事项')
+      if (p.repeat && ++repeats > 1)
+        throw new DomainError('每条分支只能设置一个重复周期')
+      seen.add(p.id)
+      cycle = p
+    }
+  }
+}
+export function execute(
+  current: Workspace,
+  cmd: Command,
+  undo?: Delta[],
+): Workspace {
+  let w = { ...current }
+  const row = w[cmd.id],
+    v = { ...cmd.values }
+  if (
+    ['kind', 'id', 'inbox', 'done', 'anchor', 'previousId'].some((k) => k in v)
+  )
+    throw new DomainError('字段不可直接修改')
+  if (cmd.action === 'undo') {
+    if (!undo) throw new DomainError('找不到可撤销操作', 404)
+    checkGuards(
+      w,
+      guardsFor(
+        undo.map((d) => ({ id: d.id, before: d.after, after: d.before })),
+      ),
+    )
+    w = applyDelta(w, undo, true)
+  } else if (cmd.action === 'create') {
+    if (row) throw new DomainError('标识已存在', 409)
+    const common = {
+      id: cmd.id,
+      order: Math.max(0, ...Object.values(w).map((r) => r.order)) + 1,
+      ...v,
+    }
+    if (cmd.kind === 'list')
+      w[cmd.id] = listSchema
+        .strict()
+        .parse({ ...common, kind: 'list', inbox: false })
+    if (cmd.kind === 'section')
+      w[cmd.id] = sectionSchema.strict().parse({ ...common, kind: 'section' })
+    if (cmd.kind === 'task') {
+      const p = typeof v.parentId === 'string' ? w[v.parentId] : undefined
+      w[cmd.id] = taskSchema.strict().parse({
+        sectionId: null,
+        parentId: null,
+        notes: '',
+        due: null,
+        time: null,
+        zone: 'UTC',
+        remindAt: null,
+        location: '',
+        tags: [],
+        repeat: null,
+        done: false,
+        anchor: null,
+        previousId: null,
+        ...common,
+        ...(p?.kind === 'task'
+          ? { listId: p.listId, sectionId: p.sectionId }
+          : {}),
+        kind: 'task',
+      })
+    }
+  } else {
+    if (!row) throw new DomainError('事项或列表已被移除', 404)
+    if (cmd.action === 'remove') {
+      if (row.kind === 'list' && row.inbox)
+        throw new DomainError('收件箱需要保留')
+      if (row.kind === 'task') for (const t of subtree(w, row)) delete w[t.id]
+      if (row.kind === 'list')
+        for (const e of Object.values(w)) {
+          if (e.kind !== 'list' && e.listId === row.id) delete w[e.id]
+        }
+      if (row.kind === 'section')
+        for (const e of Object.values(w)) {
+          if (e.kind === 'task' && e.sectionId === row.id)
+            w[e.id] = { ...e, sectionId: null }
+        }
+      delete w[row.id]
+    } else if (cmd.action === 'edit') {
+      if (row.kind === 'list')
+        w[row.id] = listSchema.strict().parse({ ...row, ...v })
+      if (row.kind === 'section') {
+        if ('listId' in v) throw new DomainError('分区只能在本列表内移动')
+        w[row.id] = sectionSchema.strict().parse({ ...row, ...v })
+      }
+      if (row.kind === 'task') {
+        const p = typeof v.parentId === 'string' ? w[v.parentId] : undefined
+        if (p?.kind === 'task') {
+          v.listId = p.listId
+          v.sectionId = p.sectionId
+        }
+        const next = taskSchema.strict().parse({ ...row, ...v })
+        if (
+          ('due' in v && v.due !== row.due) ||
+          ('repeat' in v && v.repeat !== row.repeat)
+        )
+          next.anchor = null
+        const descendants = subtree(w, row).slice(1)
+        w[row.id] = next
+        for (const t of descendants)
+          w[t.id] = { ...t, listId: next.listId, sectionId: next.sectionId }
+      }
+    } else if (cmd.action === 'toggle') {
+      if (row.kind !== 'task' || typeof cmd.completed !== 'boolean')
+        throw new DomainError('请选择事项完成状态')
+      const tree = subtree(w, row)
+      for (const t of tree) w[t.id] = { ...t, done: cmd.completed }
+    }
+  }
+  indices.delete(w)
+  validateWorkspace(w)
+  if (cmd.action !== 'undo') {
+    const completed = Object.values(w).filter(
+      (t): t is Task =>
+        t.kind === 'task' &&
+        !!t.repeat &&
+        current[t.id]?.kind === 'task' &&
+        !progress(current, current[t.id] as Task).complete &&
+        progress(w, t).complete,
+    )
+    for (const t of completed) {
+      nextOccurrence(w, t)
+      indices.delete(w)
+    }
+  }
+  return w
+}
+export function prepare(
+  w: Workspace,
+  input: Input,
+  base: number,
+  undo?: Delta[],
+) {
+  const command = commandSchema.parse(input),
+    result = execute(w, command, undo),
+    changes = diff(w, result)
+  const mutation: Mutation = {
+    opId: crypto.randomUUID(),
+    base,
+    command,
+    guards: guardsFor(changes),
+  }
+  return { mutation, result, changes }
+}
