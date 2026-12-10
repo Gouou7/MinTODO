@@ -2,7 +2,7 @@ import webpush from 'web-push'
 import { z } from 'zod'
 import type { FastifyInstance } from 'fastify'
 import type { DB } from './store.ts'
-import { requireUser, session, digest } from './auth.ts'
+import { cleanupExpired, requireUser, session, digest } from './auth.ts'
 
 function validEndpoint(s: string) {
   try {
@@ -79,8 +79,14 @@ export function pushService(
     const u = requireUser(db, r),
       b = subscription.parse(r.body)
     db.prepare(
-      'INSERT INTO subscriptions(endpoint,device,data,created) VALUES(?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET data=excluded.data WHERE subscriptions.device=excluded.device',
-    ).run(b.endpoint, u.device, JSON.stringify(b), new Date().toISOString())
+      'INSERT INTO subscriptions(endpoint,device,data,created) VALUES(?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET device=excluded.device, data=excluded.data WHERE EXISTS(SELECT 1 FROM devices d WHERE d.id=subscriptions.device AND d.uid=?)',
+    ).run(
+      b.endpoint,
+      u.device,
+      JSON.stringify(b),
+      new Date().toISOString(),
+      u.id,
+    )
     return { ok: true }
   })
   app.delete('/api/push', async (r) => {
@@ -89,19 +95,26 @@ export function pushService(
     )
     return { ok: true }
   })
-  let busy = false
+  const MAX_ATTEMPTS = 5
+  let busy = false,
+    lastCleanup = 0
   async function tick() {
     if (busy) return
     busy = true
     try {
+      const nowMs = Date.now()
+      if (nowMs - lastCleanup > 3600000) {
+        lastCleanup = nowMs
+        cleanupExpired(db, nowMs)
+      }
       const next = db
         .prepare(
-          `SELECT a.*,s.endpoint,s.data,o.data taskData FROM alarms a JOIN devices d ON d.uid=a.uid JOIN subscriptions s ON s.device=d.id
+          `SELECT a.*,s.endpoint,s.data,o.data taskData,COALESCE(j.attempts,0) attempts FROM alarms a JOIN devices d ON d.uid=a.uid JOIN subscriptions s ON s.device=d.id
         JOIN users u ON u.id=a.uid AND u.disabled=0 JOIN objects o ON o.uid=a.uid AND o.id=a.task
         LEFT JOIN deliveries j ON j.uid=a.uid AND j.task=a.task AND j.due=a.due AND j.endpoint=s.endpoint
-        WHERE a.due<=? AND a.due>=s.created AND (j.sent IS NULL OR (j.sent=0 AND j.retry<=?)) ORDER BY a.due LIMIT 30`,
+        WHERE a.due<=? AND a.due>=s.created AND (j.sent IS NULL OR (j.sent=0 AND j.attempts<? AND j.retry<=?)) ORDER BY a.due LIMIT 30`,
         )
-        .all(new Date().toISOString(), Date.now())
+        .all(new Date(nowMs).toISOString(), MAX_ATTEMPTS, nowMs)
       for (const row of next) {
         if (
           !db
@@ -133,22 +146,30 @@ export function pushService(
           )
           sent = 1
         } catch (e) {
-          if ([404, 410].includes((e as { statusCode: number }).statusCode)) {
+          const status = (e as { statusCode?: number }).statusCode
+          if (status === 404 || status === 410) {
             db.prepare('DELETE FROM subscriptions WHERE endpoint=?').run(
               row.endpoint,
             )
             continue
           }
+          app.log.warn(
+            { status, task: row.task, attempt: Number(row.attempts) + 1 },
+            'push notification delivery failed',
+          )
         }
+        const attempts = sent ? Number(row.attempts) : Number(row.attempts) + 1
+        const backoff = Math.min(4 * 3600000, 60000 * 4 ** Math.max(0, attempts - 1))
         db.prepare(
-          'INSERT OR REPLACE INTO deliveries SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM subscriptions WHERE endpoint=?) AND EXISTS(SELECT 1 FROM alarms WHERE uid=? AND task=? AND due=?)',
+          'INSERT OR REPLACE INTO deliveries(uid,task,due,endpoint,retry,sent,attempts) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM subscriptions WHERE endpoint=?) AND EXISTS(SELECT 1 FROM alarms WHERE uid=? AND task=? AND due=?)',
         ).run(
           row.uid,
           row.task,
           row.due,
           row.endpoint,
-          Date.now() + 60000,
+          Date.now() + backoff,
           sent,
+          attempts,
           row.endpoint,
           row.uid,
           row.task,

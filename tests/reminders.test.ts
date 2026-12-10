@@ -13,6 +13,7 @@ import type { Input } from '../shared/model.ts'
 test('persistent reminder delivery, retries, reschedule, re-subscribe, cancellation and revocation', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mintodo-alarm-')),
     file = join(dir, 'db'),
+    host = 'localhost:8788',
     origin = 'http://localhost:8788'
   const messages: { task: string; due: string }[] = []
   let fail = true
@@ -29,11 +30,12 @@ test('persistent reminder delivery, retries, reschedule, re-subscribe, cancellat
     const r = await service.app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      headers: { origin },
+      headers: { host, origin },
       payload: { username: '测试', secret: 'f'.repeat(64), remember: true },
     })
     const uid = r.json().user.id,
       headers = {
+        host,
         origin,
         cookie: r.cookies.map((c) => c.name + '=' + c.value).join('; '),
         'x-mintodo-account': uid,
@@ -114,6 +116,74 @@ test('persistent reminder delivery, retries, reschedule, re-subscribe, cancellat
       service.db.prepare('SELECT COUNT(*) n FROM subscriptions').get()?.n,
       0,
     )
+    // Re-subscribe from a new device (same user) and verify failed push stops after retry cap.
+    const relogin = await service.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { host, origin },
+      payload: { username: '测试', secret: 'f'.repeat(64), remember: true },
+    })
+    const reloginHeaders = {
+      host,
+      origin,
+      cookie: relogin.cookies.map((c) => c.name + '=' + c.value).join('; '),
+      'x-mintodo-account': uid,
+    }
+    assert.equal(
+      (
+        await service.app.inject({
+          method: 'POST',
+          url: '/api/push',
+          headers,
+          payload,
+        })
+      ).statusCode,
+      200,
+    )
+    assert.equal(
+      (
+        await service.app.inject({
+          method: 'POST',
+          url: '/api/push',
+          headers: reloginHeaders,
+          payload,
+        })
+      ).statusCode,
+      200,
+    )
+    const oldDevice = service.db
+      .prepare('SELECT device FROM subscriptions WHERE endpoint=?')
+      .get(payload.endpoint)?.device
+    assert.ok(oldDevice)
+    let failCount = 0
+    await service.app.close()
+    service = await createApp(file, false, async () => {
+      failCount++
+      throw Object.assign(Error('永久失败'), { statusCode: 400 })
+    })
+    const failingTask = randomUUID()
+    mutate(
+      service.db,
+      uid,
+      prepare(
+        workspace(service.db, uid),
+        {
+          action: 'create',
+          id: failingTask,
+          values: {
+            title: '反复失败提醒',
+            listId,
+            remindAt: new Date().toISOString(),
+          },
+        },
+        head(service.db, uid),
+      ).mutation,
+    )
+    for (let i = 0; i < 8; i++) {
+      service.db.exec('UPDATE deliveries SET retry=0')
+      await service.tick()
+    }
+    assert.equal(failCount, 5)
   } finally {
     await service.app.close()
     rmSync(dir, { recursive: true, force: true })

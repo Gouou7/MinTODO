@@ -2,7 +2,7 @@ import {
   randomBytes,
   randomUUID,
   createHash,
-  scryptSync,
+  scrypt,
   timingSafeEqual,
 } from 'node:crypto'
 import { z } from 'zod'
@@ -15,13 +15,19 @@ const token = () => randomBytes(32).toString('base64url')
 export const digest = (s: string) =>
   createHash('sha256').update(s).digest('hex')
 const day = 86400000
-function hash(s: string) {
-  const salt = randomBytes(16).toString('hex')
-  return salt + ':' + scryptSync(s, salt, 64).toString('hex')
+function deriveScrypt(s: string, salt: string) {
+  return new Promise<Buffer>((resolve, reject) => {
+    scrypt(s, salt, 64, (err, key) => (err ? reject(err) : resolve(key)))
+  })
 }
-function matches(s: string, h: string) {
+async function hash(s: string) {
+  const salt = randomBytes(16).toString('hex')
+  return salt + ':' + (await deriveScrypt(s, salt)).toString('hex')
+}
+const dummyHash = '0'.repeat(32) + ':' + '0'.repeat(128)
+async function matches(s: string, h: string) {
   const [salt, key] = h.split(':')
-  return timingSafeEqual(scryptSync(s, salt, 64), Buffer.from(key, 'hex'))
+  return timingSafeEqual(await deriveScrypt(s, salt), Buffer.from(key, 'hex'))
 }
 const name = z
   .string()
@@ -65,7 +71,18 @@ export function appIdentity(db: DB, r: FastifyRequest) {
   return { uid: String(row.uid), scope: String(row.scope) }
 }
 export function isHttps(r: FastifyRequest) {
-  return r.protocol === 'https' || r.headers['x-forwarded-proto'] === 'https'
+  const forwarded = String(r.headers['x-forwarded-proto'] ?? '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+  return r.protocol === 'https' || forwarded === 'https'
+}
+export function cleanupExpired(db: DB, now = Date.now()) {
+  db.prepare('DELETE FROM invites WHERE until<=?').run(now)
+  db.prepare('DELETE FROM sessions WHERE until<=?').run(now)
+  db.prepare(
+    'DELETE FROM devices WHERE until<=? AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.device=devices.id AND s.until>?)',
+  ).run(now, now)
 }
 
 export function authRoutes(app: FastifyInstance, db: DB) {
@@ -136,7 +153,8 @@ export function authRoutes(app: FastifyInstance, db: DB) {
     const b = credentials
       .extend({ invite: z.string().max(200).optional() })
       .parse(r.body)
-    const recovery = token()
+    const recovery = token(),
+      passwordHash = await hash(b.secret)
     return atomic(db, () => {
       const first = !db.prepare('SELECT 1 FROM users LIMIT 1').get()
       if (
@@ -157,7 +175,7 @@ export function authRoutes(app: FastifyInstance, db: DB) {
         uid,
         b.username,
         first ? 'admin' : 'user',
-        hash(b.secret),
+        passwordHash,
         digest(recovery),
       )
       initialize(db, uid)
@@ -169,8 +187,8 @@ export function authRoutes(app: FastifyInstance, db: DB) {
     const u = db
       .prepare('SELECT id,password FROM users WHERE username=? AND disabled=0')
       .get(b.username)
-    if (!u || !matches(b.secret, String(u.password)))
-      throw new DomainError('用户名或密码错误', 401)
+    const ok = await matches(b.secret, u ? String(u.password) : dummyHash)
+    if (!u || !ok) throw new DomainError('用户名或密码错误', 401)
     return { user: signIn(r, p, String(u.id), b.remember) }
   })
   app.post('/api/auth/resume', limit, async (r, p) => {
@@ -189,13 +207,14 @@ export function authRoutes(app: FastifyInstance, db: DB) {
     const b = credentials
         .extend({ recovery: z.string().max(200) })
         .parse(r.body),
-      recovery = token()
+      recovery = token(),
+      passwordHash = await hash(b.secret)
     return atomic(db, () => {
       const u = db
         .prepare(
           'UPDATE users SET password=?,recovery=? WHERE username=? AND recovery=? AND disabled=0 RETURNING id',
         )
-        .get(hash(b.secret), digest(recovery), b.username, digest(b.recovery))
+        .get(passwordHash, digest(recovery), b.username, digest(b.recovery))
       if (!u) throw new DomainError('账号或恢复密钥无效', 403)
       db.prepare('DELETE FROM devices WHERE uid=?').run(u.id)
       db.prepare('DELETE FROM tokens WHERE uid=?').run(u.id)
@@ -231,10 +250,13 @@ export function authRoutes(app: FastifyInstance, db: DB) {
     return { code }
   })
   app.get('/api/account/devices', async (r) => {
-    const u = requireUser(db, r)
+    const u = requireUser(db, r),
+      now = Date.now()
     return db
-      .prepare('SELECT id,label,until,id=? current FROM devices WHERE uid=?')
-      .all(u.device, u.id)
+      .prepare(
+        'SELECT id,label,until,id=? current FROM devices WHERE uid=? AND (id=? OR until>? OR EXISTS(SELECT 1 FROM sessions s WHERE s.device=devices.id AND s.until>?))',
+      )
+      .all(u.device, u.id, u.device, now, now)
   })
   app.delete('/api/account/devices/:id', async (r) => {
     db.prepare('DELETE FROM devices WHERE uid=? AND id=?').run(

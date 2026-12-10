@@ -1,12 +1,58 @@
 import { Input as FormInput, Textarea } from './components/ui/input'
-import { useEffect, useRef, useState } from 'react'
-import { Plus, Trash2, X, ListTree, ArrowUp, ArrowDown } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Plus,
+  Trash2,
+  X,
+  ListTree,
+  ArrowUp,
+  ArrowDown,
+  ChevronRight,
+  CornerDownLeft,
+} from 'lucide-react'
 import { Temporal } from '@js-temporal/polyfill'
-import { entries, subtree, progress } from '../shared/model'
+import {
+  ancestors,
+  children,
+  entries,
+  nextOrder,
+  subtree,
+  progress,
+} from '../shared/model'
 import type { Input, Task, Workspace, Fields } from '../shared/model'
 import { Button } from './components/ui/button'
-import { localZone } from './components/Common'
+import { Ring, localZone } from './components/Common'
+import {
+  DatePicker,
+  ReminderPicker,
+  SearchableCombobox,
+  TimePicker,
+} from './components/Pickers'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from './components/ui/select'
+import { Separator } from './components/ui/separator'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from './components/ui/alert-dialog'
+import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip'
+
 export type Dispatch = (c: Input, original?: Fields) => Promise<boolean>
+const NONE = '__none__'
+
 const blank = (
   id: string,
   listId: string,
@@ -40,21 +86,40 @@ export type Target = {
   fresh?: boolean
   due?: string | null
 }
-export default function Details({
-  w,
-  target,
-  dispatch,
-  close,
-  open,
-  notice,
-}: {
+type DetailsProps = {
   notice: string
   w: Workspace
   target: Target
   dispatch: Dispatch
   close: () => void
   open: (t: Target) => void
-}) {
+  offline?: boolean
+  closing?: boolean
+  onToggleTask?: (t: Task, completed: boolean) => void
+  onBeforeReorder?: () => void
+}
+export default function Details(props: DetailsProps) {
+  return (
+    <aside
+      className={'details' + (props.closing ? ' is-closing' : '')}
+      aria-label="事项详情"
+      inert={props.closing || undefined}
+    >
+      <DetailsBody key={props.target.id} {...props} />
+    </aside>
+  )
+}
+function DetailsBody({
+  w,
+  target,
+  dispatch,
+  close,
+  open,
+  notice,
+  offline = false,
+  onToggleTask,
+  onBeforeReorder,
+}: DetailsProps) {
   const existing = w[target.id],
     initial =
       existing?.kind === 'task'
@@ -71,12 +136,30 @@ export default function Details({
   const [form, set] = useState<Task>(initial),
     [changed, mark] = useState<Fields>({}),
     [tags, setTags] = useState(initial.tags.join('，'))
-  const [deleting, setDeleting] = useState(false)
-  const originals = useRef<Fields>({})
-  const panel = useRef<HTMLElement>(null)
+  const [pendingNav, setPendingNav] = useState<(() => void) | null>(null),
+    [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle'),
+    [subDraft, setSubDraft] = useState('')
+  const originals = useRef<Fields>({}),
+    changedRef = useRef<Fields>({}),
+    formRef = useRef<Task>(initial),
+    committingRef = useRef<Promise<boolean> | null>(null),
+    debounceRef = useRef<number | null>(null),
+    headingRef = useRef<HTMLSpanElement>(null),
+    subInputRef = useRef<HTMLInputElement>(null)
+  changedRef.current = changed
+  formRef.current = form
+  const dirty = Object.keys(changed).length > 0
+
   useEffect(() => {
-    panel.current?.focus()
+    if (!target.fresh) headingRef.current?.focus()
+  }, [target.fresh])
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current !== null) window.clearTimeout(debounceRef.current)
+    }
   }, [])
+
   // Incoming edits update untouched fields while the focused draft stays local.
   useEffect(() => {
     if (existing?.kind === 'task') {
@@ -84,13 +167,95 @@ export default function Details({
       if (!('tags' in changed)) setTags(existing.tags.join('，'))
     }
   }, [existing, changed])
+
+  const commit = useCallback(async (): Promise<boolean> => {
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current)
+      debounceRef.current = null
+    }
+    if (committingRef.current) return committingRef.current
+    const currentChanged = { ...changedRef.current }
+    const currentForm = formRef.current
+    const isExisting = w[target.id]?.kind === 'task'
+    if (isExisting && Object.keys(currentChanged).length === 0) return true
+    if (!currentForm.title.trim()) return false
+    const origSnapshot = { ...originals.current }
+    setSaveState('saving')
+    const c: Input = isExisting
+      ? { action: 'edit', id: currentForm.id, values: currentChanged }
+      : {
+          action: 'create',
+          id: currentForm.id,
+          values: {
+            title: currentForm.title,
+            listId: currentForm.listId,
+            parentId: currentForm.parentId,
+            sectionId: currentForm.sectionId,
+            zone: currentForm.zone,
+            due: currentForm.due,
+            ...currentChanged,
+          },
+        }
+    const work = dispatch(c, origSnapshot)
+      .then((ok) => {
+        if (ok) {
+          mark((prev) => {
+            const next: Fields = {}
+            for (const [k, v] of Object.entries(prev)) {
+              if (currentChanged[k] !== v) next[k] = v
+            }
+            return next
+          })
+          for (const k of Object.keys(origSnapshot)) {
+            if (changedRef.current[k] === currentChanged[k]) {
+              delete originals.current[k]
+            }
+          }
+          setSaveState('saved')
+        } else {
+          setSaveState('idle')
+        }
+        return ok
+      })
+      .finally(() => {
+        committingRef.current = null
+      })
+    committingRef.current = work
+    return work
+  }, [dispatch, target.id, w])
+
+  // Debounced autosave for existing tasks.
+  useEffect(() => {
+    if (!existing || target.fresh || !dirty) return
+    if (!form.title.trim()) return
+    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current)
+    debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = null
+      void commit()
+    }, 600)
+    return () => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current)
+        debounceRef.current = null
+      }
+    }
+  }, [existing, target.fresh, dirty, form.title, changed, commit])
+
   function update(fields: Fields) {
     for (const k of Object.keys(fields))
       if (existing && !(k in originals.current))
         originals.current[k] = (existing as unknown as Fields)[k]
     mark((o) => ({ ...o, ...fields }))
     set((o) => ({ ...o, ...fields }))
+    if (saveState === 'saved') setSaveState('idle')
   }
+
+  function handleFieldBlur() {
+    if (existing && !target.fresh && dirty && form.title.trim()) {
+      void commit()
+    }
+  }
+
   const all = entries(w),
     descendants = new Set(
       existing?.kind === 'task' ? subtree(w, existing).map((t) => t.id) : [],
@@ -102,26 +267,82 @@ export default function Details({
           .toPlainDateTime()
           .toString({ smallestUnit: 'minute' })
       : ''
+
+  const zoneOptions = useMemo(
+    () =>
+      [
+        ...new Set([
+          localZone,
+          'UTC',
+          form.zone,
+          ...Intl.supportedValuesOf('timeZone'),
+        ]),
+      ].map((z) => ({ value: z, label: z })),
+    [form.zone],
+  )
+
+  const parentOptions = useMemo(() => {
+    const items = all
+      .filter(
+        (e): e is Task =>
+          e.kind === 'task' &&
+          e.listId === form.listId &&
+          !descendants.has(e.id),
+      )
+      .map((v) => ({
+        value: v.id,
+        label: ancestors(w, v)
+          .map((a) => a.title)
+          .concat(v.title)
+          .join(' / '),
+      }))
+    return [{ value: NONE, label: '顶层事项' }, ...items]
+  }, [all, form.listId, descendants, w])
+
   async function save(e: React.FormEvent) {
     e.preventDefault()
-    // Use the values captured before each field was edited to guard concurrent edits to those same fields.
-    const c: Input = existing
-      ? { action: 'edit', id: form.id, values: changed }
-      : {
-          action: 'create',
-          id: form.id,
-          values: {
-            title: form.title,
-            listId: form.listId,
-            parentId: form.parentId,
-            sectionId: form.sectionId,
-            zone,
-            due: form.due,
-            ...changed,
-          },
-        }
-    if (await dispatch(c, originals.current)) close()
+    if (await commit()) close()
   }
+
+  async function addInlineSubtask(e: React.FormEvent) {
+    e.preventDefault()
+    const title = subDraft.trim()
+    if (!title || existing?.kind !== 'task') return
+    if (
+      await dispatch({
+        action: 'create',
+        id: crypto.randomUUID(),
+        values: {
+          title,
+          listId: form.listId,
+          sectionId: form.sectionId,
+          parentId: existing.id,
+          zone: localZone,
+        },
+      })
+    ) {
+      setSubDraft('')
+      requestAnimationFrame(() => subInputRef.current?.focus())
+    }
+  }
+
+  async function guarded(action: () => void) {
+    if (existing && !target.fresh) {
+      if (!dirty) {
+        action()
+        return
+      }
+      if (form.title.trim() && (await commit())) {
+        action()
+        return
+      }
+      setPendingNav(() => action)
+      return
+    }
+    if (dirty && form.title.trim()) setPendingNav(() => action)
+    else action()
+  }
+
   const siblings = all.filter(
     (t): t is Task =>
       t.kind === 'task' &&
@@ -131,44 +352,158 @@ export default function Details({
   )
   const index = siblings.findIndex((t) => t.id === form.id)
   async function shift(dir: number) {
-    const neighbor = siblings[index + dir]
-    if (neighbor)
+    const order = nextOrder(siblings, index, dir)
+    if (order !== null) {
+      onBeforeReorder?.()
       await dispatch({
         action: 'edit',
         id: form.id,
-        values: {
-          order:
-            (neighbor.order +
-              (siblings[index + dir * 2]?.order ?? neighbor.order + dir * 2)) /
-            2,
-        },
+        values: { order },
       })
+    }
   }
   const p = existing?.kind === 'task' ? progress(w, existing) : null
+  const parentList =
+    w[form.listId]?.kind === 'list' ? w[form.listId].title : null
+  const chain: Task[] =
+    existing?.kind === 'task'
+      ? ancestors(w, existing)
+      : form.parentId && w[form.parentId]?.kind === 'task'
+        ? [
+            ...ancestors(w, w[form.parentId] as Task),
+            w[form.parentId] as Task,
+          ]
+        : []
+  const subtasks = existing?.kind === 'task' ? children(w, existing.id) : []
+  const statusLabel =
+    saveState === 'saving'
+      ? '保存中…'
+      : saveState === 'saved'
+        ? offline
+          ? '离线·待同步'
+          : '已保存'
+        : existing && !target.fresh && offline && dirty
+          ? '离线·待同步'
+          : ''
+
   return (
-    <aside
-      className="details"
-      aria-label="事项详情"
-      tabIndex={-1}
-      ref={panel}
+    <div
+      className="detail-content-fade"
       onKeyDown={(e) => {
-        if (e.key === 'Escape') close()
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          void guarded(close)
+        } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+          e.preventDefault()
+          void commit().then((ok) => {
+            if (ok) close()
+          })
+        }
       }}
     >
       <div className="panel-title">
-        <span>
+        <span ref={headingRef} tabIndex={-1} className="detail-heading">
           <ListTree size={17} />
           {target.fresh ? '新建事项' : '事项详情'}
+          {statusLabel && (
+            <small
+              className={'save-status' + (offline ? ' is-offline' : '')}
+              aria-live="polite"
+            >
+              {statusLabel}
+            </small>
+          )}
         </span>
-        <Button
-          size="icon"
-          variant="ghost"
-          aria-label="关闭详情"
-          onClick={close}
-        >
-          <X />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="关闭详情"
+              onClick={() => void guarded(close)}
+            >
+              <X />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>关闭详情 (Esc)</TooltipContent>
+        </Tooltip>
       </div>
+      {(parentList || chain.length > 0) && (
+        <nav className="detail-breadcrumbs" aria-label="事项层级">
+          {parentList && <span>{parentList}</span>}
+          {chain.map((anc) => (
+            <span
+              key={anc.id}
+              className="inline-flex items-center gap-1"
+            >
+              <ChevronRight className="detail-crumb-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="detail-crumb-btn"
+                onClick={() =>
+                  void guarded(() =>
+                    open({
+                      id: anc.id,
+                      listId: anc.listId,
+                      sectionId: anc.sectionId,
+                      parentId: anc.parentId,
+                    }),
+                  )
+                }
+              >
+                {anc.title}
+              </button>
+            </span>
+          ))}
+          {chain.length > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <ChevronRight className="detail-crumb-sep" aria-hidden="true" />
+              <span className="detail-crumb-current">
+                {form.title.trim() || (target.fresh ? '新子事项' : '当前事项')}
+              </span>
+            </span>
+          )}
+        </nav>
+      )}
+      {pendingNav && (
+        <div role="alert" className="notice detail-unsaved">
+          <span>{form.title.trim() ? '有未保存的修改' : '标题不能为空'}</span>
+          <div className="detail-unsaved-actions">
+            {form.title.trim() && (
+              <Button
+                size="small"
+                onClick={async () => {
+                  if (await commit()) {
+                    const next = pendingNav
+                    setPendingNav(null)
+                    next()
+                  }
+                }}
+              >
+                保存并继续
+              </Button>
+            )}
+            <Button
+              size="small"
+              variant="ghost"
+              onClick={() => {
+                const next = pendingNav
+                setPendingNav(null)
+                next()
+              }}
+            >
+              放弃修改
+            </Button>
+            <Button
+              size="small"
+              variant="ghost"
+              onClick={() => setPendingNav(null)}
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      )}
       <form onSubmit={save} className="fields detail-form">
         <label>
           标题
@@ -178,6 +513,7 @@ export default function Details({
             maxLength={500}
             value={form.title}
             onChange={(e) => update({ title: e.target.value })}
+            onBlur={handleFieldBlur}
           />
         </label>
         {p && (
@@ -187,233 +523,352 @@ export default function Details({
               {p.done}/{p.total} · {p.percent}%
             </strong>
             <i>
-              <b style={{ width: p.percent + '%' }} />
+              <b style={{ transform: `scaleX(${p.percent / 100})` }} />
             </i>
           </div>
         )}
-        <label>
-          备注
-          <Textarea
-            rows={3}
-            value={form.notes}
-            onChange={(e) => update({ notes: e.target.value })}
-          />
-        </label>
+
+        <Separator />
+
         <div className="pair">
-          <label>
-            截止日期
-            <FormInput
-              type="date"
-              value={form.due ?? ''}
-              onChange={(e) => update({ due: e.target.value || null })}
+          <div className="field-block">
+            <span className="field-label">截止日期</span>
+            <DatePicker
+              ariaLabel="截止日期"
+              value={form.due}
+              onChange={(due) =>
+                update(due ? { due } : { due: null, time: null, repeat: null })
+              }
+              onBlur={handleFieldBlur}
             />
-          </label>
-          <label>
-            时间
-            <FormInput
-              type="time"
-              value={form.time ?? ''}
-              onChange={(e) => update({ time: e.target.value || null })}
+          </div>
+          <div className="field-block">
+            <span className="field-label">时间</span>
+            <TimePicker
+              ariaLabel="时间"
+              disabled={!form.due}
+              value={form.time}
+              onChange={(time) => update({ time })}
+              onBlur={handleFieldBlur}
             />
-          </label>
+          </div>
         </div>
-        <label>
-          时区
-          <select
-            value={form.zone}
-            onChange={(e) => update({ zone: e.target.value })}
-          >
-            {[
-              ...new Set([
-                localZone,
-                'UTC',
-                form.zone,
-                ...Intl.supportedValuesOf('timeZone'),
-              ]),
-            ].map((z) => (
-              <option key={z}>{z}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          提醒时间
-          <FormInput
-            type="datetime-local"
+        <div className="field-block">
+          <span className="field-label">提醒时间</span>
+          <ReminderPicker
+            ariaLabel="提醒时间"
             value={dt}
-            onChange={(e) =>
+            due={form.due}
+            dueTime={form.time}
+            zone={zone}
+            onChange={(localStr) =>
               update({
-                remindAt: e.target.value
-                  ? Temporal.PlainDateTime.from(e.target.value)
+                remindAt: localStr
+                  ? Temporal.PlainDateTime.from(localStr)
                       .toZonedDateTime(zone)
                       .toInstant()
                       .toString({ smallestUnit: 'millisecond' })
                   : null,
               })
             }
+            onBlur={handleFieldBlur}
           />
-        </label>
+        </div>
+        <div className="pair">
+          <div className="field-block">
+            <span className="field-label">重复</span>
+            <Select
+              disabled={!form.due}
+              value={form.repeat ?? NONE}
+              onValueChange={(v) => update({ repeat: v === NONE ? null : v })}
+            >
+              <SelectTrigger aria-label="重复" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value={NONE}>一次性事项</SelectItem>
+                  <SelectItem value="day">每天</SelectItem>
+                  <SelectItem value="week">每周</SelectItem>
+                  <SelectItem value="month">每月</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="field-block">
+            <span className="field-label">时区</span>
+            <SearchableCombobox
+              ariaLabel="时区"
+              value={form.zone}
+              options={zoneOptions}
+              searchPlaceholder="搜索时区…"
+              onChange={(z) => update({ zone: z })}
+            />
+          </div>
+        </div>
+
+        <Separator />
+
         <label>
-          重复
-          <select
-            value={form.repeat ?? ''}
-            onChange={(e) => update({ repeat: e.target.value || null })}
-          >
-            <option value="">一次性事项</option>
-            <option value="day">每天</option>
-            <option value="week">每周</option>
-            <option value="month">每月</option>
-          </select>
-        </label>
-        <label>
-          地点
-          <FormInput
-            value={form.location}
-            placeholder="地点名称或地址"
-            onChange={(e) => update({ location: e.target.value })}
-          />
-        </label>
-        <label>
-          标签
-          <FormInput
-            value={tags}
-            placeholder="多个标签用逗号分隔"
-            onChange={(e) => {
-              setTags(e.target.value)
-              update({
-                tags: [
-                  ...new Set(
-                    e.target.value
-                      .split(/[,，]/)
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  ),
-                ],
-              })
-            }}
+          备注
+          <Textarea
+            rows={3}
+            value={form.notes}
+            onChange={(e) => update({ notes: e.target.value })}
+            onBlur={handleFieldBlur}
           />
         </label>
         <div className="pair">
           <label>
-            列表
-            <select
-              value={form.listId}
-              onChange={(e) =>
-                update({
-                  listId: e.target.value,
-                  sectionId: null,
-                  parentId: null,
-                })
-              }
-            >
-              {all
-                .filter((e) => e.kind === 'list')
-                .map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.title}
-                  </option>
-                ))}
-            </select>
+            地点
+            <FormInput
+              value={form.location}
+              placeholder="地点名称或地址"
+              onChange={(e) => update({ location: e.target.value })}
+              onBlur={handleFieldBlur}
+            />
           </label>
           <label>
-            分区
-            <select
-              value={form.sectionId ?? ''}
-              onChange={(e) =>
-                update({ sectionId: e.target.value || null, parentId: null })
-              }
-            >
-              <option value="">未分区</option>
-              {all
-                .filter((e) => e.kind === 'section' && e.listId === form.listId)
-                .map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.title}
-                  </option>
-                ))}
-            </select>
+            标签
+            <FormInput
+              value={tags}
+              placeholder="逗号分隔"
+              onChange={(e) => {
+                setTags(e.target.value)
+                update({
+                  tags: [
+                    ...new Set(
+                      e.target.value
+                        .split(/[,，]/)
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    ),
+                  ],
+                })
+              }}
+              onBlur={handleFieldBlur}
+            />
           </label>
         </div>
-        <label>
-          父事项
-          <select
-            value={form.parentId ?? ''}
-            onChange={(e) => {
-              const t = w[e.target.value]
+
+        <Separator />
+
+        <div className="pair">
+          <div className="field-block">
+            <span className="field-label">列表</span>
+            <Select
+              value={form.listId}
+              onValueChange={(v) =>
+                update({ listId: v, sectionId: null, parentId: null })
+              }
+            >
+              <SelectTrigger aria-label="列表" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {all
+                    .filter((e) => e.kind === 'list')
+                    .map((v) => (
+                      <SelectItem key={v.id} value={v.id}>
+                        {v.title}
+                      </SelectItem>
+                    ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="field-block">
+            <span className="field-label">分区</span>
+            <Select
+              value={form.sectionId ?? NONE}
+              onValueChange={(v) =>
+                update({ sectionId: v === NONE ? null : v, parentId: null })
+              }
+            >
+              <SelectTrigger aria-label="分区" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value={NONE}>未分区</SelectItem>
+                  {all
+                    .filter(
+                      (e) => e.kind === 'section' && e.listId === form.listId,
+                    )
+                    .map((v) => (
+                      <SelectItem key={v.id} value={v.id}>
+                        {v.title}
+                      </SelectItem>
+                    ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <div className="field-block">
+          <span className="field-label">父事项</span>
+          <SearchableCombobox
+            ariaLabel="父事项"
+            value={form.parentId ?? NONE}
+            options={parentOptions}
+            searchPlaceholder="搜索父事项…"
+            onChange={(v) => {
+              const t = v === NONE ? undefined : w[v]
               update({
                 parentId: t?.id ?? null,
                 ...(t?.kind === 'task' ? { sectionId: t.sectionId } : {}),
               })
             }}
-          >
-            <option value="">顶层事项</option>
-            {all
-              .filter(
-                (e) =>
-                  e.kind === 'task' &&
-                  e.listId === form.listId &&
-                  !descendants.has(e.id),
-              )
-              .map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.title}
-                </option>
-              ))}
-          </select>
-        </label>
+          />
+        </div>
         <Button>保存事项</Button>
       </form>
       {existing && (
+        <div className="detail-subtasks">
+          <h3>子事项{subtasks.length > 0 ? `（${subtasks.length}）` : ''}</h3>
+          {subtasks.map((sub) => {
+            const sp = progress(w, sub)
+            return (
+              <div
+                className={
+                  'detail-subtask-row ' + (sp.complete ? 'is-complete' : '')
+                }
+                key={sub.id}
+              >
+                <Ring
+                  percent={sp.percent}
+                  complete={sp.complete}
+                  label={
+                    sub.title +
+                    '，' +
+                    sp.done +
+                    '/' +
+                    sp.total +
+                    '，' +
+                    (sp.complete ? '重开' : '完成')
+                  }
+                  onClick={() => {
+                    if (onToggleTask) onToggleTask(sub, !sp.complete)
+                    else
+                      void dispatch({
+                        action: 'toggle',
+                        id: sub.id,
+                        completed: !sp.complete,
+                      })
+                  }}
+                />
+                <button
+                  type="button"
+                  className="detail-subtask-link"
+                  onClick={() =>
+                    void guarded(() =>
+                      open({
+                        id: sub.id,
+                        listId: sub.listId,
+                        sectionId: sub.sectionId,
+                        parentId: sub.parentId,
+                      }),
+                    )
+                  }
+                >
+                  <span className="task-name">{sub.title}</span>
+                  {sp.percent > 0 && sp.percent < 100 && (
+                    <span className="count-pill">{sp.percent}%</span>
+                  )}
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )
+          })}
+          <form className="inline-subtask-form" onSubmit={addInlineSubtask}>
+            <Plus className="size-4 text-muted-foreground shrink-0" />
+            <input
+              ref={subInputRef}
+              aria-label="添加子事项输入框"
+              placeholder="添加子事项…"
+              value={subDraft}
+              onChange={(e) => setSubDraft(e.target.value)}
+            />
+            <button
+              type="submit"
+              aria-label="提交子事项"
+              disabled={!subDraft.trim()}
+              className="inline-subtask-submit"
+            >
+              <CornerDownLeft className="size-3.5" />
+            </button>
+          </form>
+        </div>
+      )}
+      {existing && (
         <div className="detail-actions">
           <Button
+            type="button"
             variant="outline"
-            onClick={() =>
-              open({
-                id: crypto.randomUUID(),
-                parentId: form.id,
-                listId: form.listId,
-                sectionId: form.sectionId,
-                fresh: true,
-              })
-            }
+            onClick={() => subInputRef.current?.focus()}
           >
             <Plus />
             添加子事项
           </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="上移事项"
-            disabled={index <= 0}
-            onClick={() => shift(-1)}
-          >
-            <ArrowUp />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="下移事项"
-            disabled={index < 0 || index === siblings.length - 1}
-            onClick={() => shift(1)}
-          >
-            <ArrowDown />
-          </Button>
-          <Button variant="ghost" onClick={() => setDeleting(true)}>
-            <Trash2 />
-            删除
-          </Button>
-        </div>
-      )}
-      {deleting && (
-        <div role="alert" className="error">
-          删除此事项及全部子事项？{' '}
-          <button
-            onClick={async () => {
-              if (await dispatch({ action: 'remove', id: form.id })) close()
-            }}
-          >
-            确认删除
-          </button>{' '}
-          <button onClick={() => setDeleting(false)}>取消</button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label="上移事项"
+                disabled={index <= 0}
+                onClick={() => shift(-1)}
+              >
+                <ArrowUp />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>上移 (Alt+↑)</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label="下移事项"
+                disabled={index < 0 || index === siblings.length - 1}
+                onClick={() => shift(1)}
+              >
+                <ArrowDown />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>下移 (Alt+↓)</TooltipContent>
+          </Tooltip>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="danger">
+                <Trash2 />
+                删除
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>删除此事项？</AlertDialogTitle>
+                <AlertDialogDescription>
+                  将同时删除「{form.title || '未命名事项'}」及其全部子事项，此操作不可撤销。
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>取消</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="danger"
+                  onClick={async () => {
+                    if (await dispatch({ action: 'remove', id: form.id }))
+                      close()
+                  }}
+                >
+                  确认删除
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
       )}
       {notice && (
@@ -421,6 +876,6 @@ export default function Details({
           {notice}
         </p>
       )}
-    </aside>
+    </div>
   )
 }

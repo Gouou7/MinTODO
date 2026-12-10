@@ -1,5 +1,8 @@
 const cacheName = 'mintodo-shell-__VERSION__'
 const files = __FILES__
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting()
+})
 self.addEventListener('install', (event) =>
   event.waitUntil(caches.open(cacheName).then((c) => c.addAll(files))),
 )
@@ -75,7 +78,23 @@ self.addEventListener('notificationclick', (event) => {
     (async () => {
       const url = new URL(event.notification.data?.link || '/', location.origin)
       if (url.origin !== location.origin) return
-      // Opening a separate client preserves unsaved forms in any current window.
+      const params = url.searchParams
+      const existing = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      })
+      const active = existing.find(
+        (c) => new URL(c.url).origin === location.origin,
+      )
+      if (active) {
+        await active.focus()
+        active.postMessage({
+          type: 'open-task',
+          account: params.get('account'),
+          task: params.get('task'),
+        })
+        return
+      }
       await self.clients.openWindow(url.href)
     })(),
   )

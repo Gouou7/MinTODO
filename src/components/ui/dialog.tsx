@@ -4,12 +4,25 @@ import type { ComponentProps } from 'react'
 import { cn } from '@/lib/utils'
 export const Dialog = DialogPrimitive.Root
 export const DialogTitle = DialogPrimitive.Title
+export const DialogDescription = DialogPrimitive.Description
 export const DialogClose = DialogPrimitive.Close
+export function DialogHeader({ className, ...props }: ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot="dialog-header"
+      className={cn('flex flex-col gap-1.5', className)}
+      {...props}
+    />
+  )
+}
 export function DialogContent({
   children,
   className,
+  showCloseButton: _showCloseButton,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content>) {
+}: ComponentProps<typeof DialogPrimitive.Content> & {
+  showCloseButton?: boolean
+}) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="dialog-overlay" />

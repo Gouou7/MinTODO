@@ -21,7 +21,7 @@ export function openStore(file: string) {
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
   )
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-  if (version > 2) {
+  if (version > 3) {
     db.close()
     throw new Error('数据库版本高于当前程序支持的版本')
   }
@@ -46,6 +46,11 @@ export function openStore(file: string) {
     db.exec(`BEGIN IMMEDIATE;
     ALTER TABLE subscriptions ADD COLUMN created TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z';
     PRAGMA user_version=2;
+    COMMIT;`)
+  if (version < 3)
+    db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE deliveries ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+    PRAGMA user_version=3;
     COMMIT;`)
   return db
 }

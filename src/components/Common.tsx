@@ -1,7 +1,11 @@
 import { Dialog, DialogTitle, DialogContent, DialogClose } from './ui/dialog'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { Button } from './ui/button'
+import { MOTION, motionDuration } from '../lib/motion'
+
+const PIE_RADIUS = 3.5
+const PIE_CIRCUMFERENCE = 2 * Math.PI * PIE_RADIUS
 export function Brand() {
   return (
     <div className="brand">
@@ -9,6 +13,26 @@ export function Brand() {
       <span>MinTODO</span>
     </div>
   )
+}
+export type Theme = 'system' | 'light' | 'dark'
+const themeKey = 'mintodo.theme'
+export function getTheme(): Theme {
+  try {
+    const v = localStorage.getItem(themeKey)
+    return v === 'light' || v === 'dark' ? v : 'system'
+  } catch {
+    return 'system'
+  }
+}
+export function applyTheme(theme: Theme) {
+  try {
+    if (theme === 'system') localStorage.removeItem(themeKey)
+    else localStorage.setItem(themeKey, theme)
+  } catch {
+    // ignore storage errors
+  }
+  if (theme === 'system') delete document.documentElement.dataset.theme
+  else document.documentElement.dataset.theme = theme
 }
 export function Ring({
   percent,
@@ -26,25 +50,124 @@ export function Ring({
   const fill = complete
     ? 100
     : Math.min(99, Math.max(percent > 0 ? 1 : 0, percent))
+  const offset = PIE_CIRCUMFERENCE * (1 - fill / 100)
+  const prevComplete = useRef(complete)
+  const [phase, setPhase] = useState<'idle' | 'pop' | 'reopen'>('idle')
+
+  useEffect(() => {
+    if (prevComplete.current === complete) return
+    const nextPhase = !prevComplete.current && complete ? 'pop' : 'reopen'
+    prevComplete.current = complete
+    setPhase(nextPhase)
+    const timer = window.setTimeout(
+      () => setPhase('idle'),
+      motionDuration(nextPhase === 'pop' ? 220 : 180, 90),
+    )
+    return () => window.clearTimeout(timer)
+  }, [complete])
+
   return (
     <button
       type="button"
-      className={'ring ' + (large ? 'large-ring' : '')}
+      className={
+        'progress-ring' +
+        (large ? ' large-ring' : '') +
+        (phase === 'pop' ? ' is-popping' : '') +
+        (phase === 'reopen' ? ' is-reopening' : '')
+      }
       aria-label={label}
       title={label}
       aria-pressed={complete ? 'true' : fill > 0 ? 'mixed' : 'false'}
       onClick={onClick}
     >
-      <span className="ring-border">
-        <span
-          className="ring-fill"
-          style={{
-            background:
-              'conic-gradient(var(--green) ' + fill + '%, transparent 0)',
-          }}
+      <svg
+        viewBox="0 0 24 24"
+        width={large ? 56 : 20}
+        height={large ? 56 : 20}
+        aria-hidden="true"
+      >
+        <circle
+          cx="12"
+          cy="12"
+          r="10"
+          fill="none"
+          stroke="var(--green)"
+          strokeWidth={large ? 1.8 : 2}
         />
-      </span>
+        <g className="ring-pie-wrap">
+          <circle
+            className="ring-pie"
+            cx="12"
+            cy="12"
+            r={PIE_RADIUS}
+            fill="none"
+            stroke="var(--green)"
+            strokeWidth={7}
+            strokeDasharray={PIE_CIRCUMFERENCE}
+            strokeDashoffset={offset}
+            opacity={fill > 0 ? 1 : 0}
+            transform="rotate(-90 12 12)"
+          />
+        </g>
+      </svg>
     </button>
+  )
+}
+export function Collapsible({
+  open,
+  skipAnimation = false,
+  className = '',
+  children,
+}: {
+  open: boolean
+  skipAnimation?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  const [mounted, setMounted] = useState(open)
+  const [expanded, setExpanded] = useState(open)
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true)
+      if (skipAnimation) {
+        setExpanded(true)
+        return
+      }
+      const raf = requestAnimationFrame(() => setExpanded(true))
+      return () => cancelAnimationFrame(raf)
+    }
+    setExpanded(false)
+    if (skipAnimation) {
+      setMounted(false)
+      return
+    }
+    const timer = window.setTimeout(
+      () => setMounted(false),
+      motionDuration(MOTION.short, 80),
+    )
+    return () => window.clearTimeout(timer)
+  }, [open, skipAnimation])
+
+  if (!mounted) return null
+  const collapsing = !open
+  return (
+    <div
+      className={
+        'collapsible' +
+        (expanded ? ' is-open' : '') +
+        (skipAnimation ? ' no-anim' : '') +
+        (className ? ' ' + className : '')
+      }
+    >
+      <div
+        className="collapsible-inner"
+        inert={collapsing || undefined}
+        aria-hidden={collapsing || undefined}
+      >
+        {children}
+      </div>
+    </div>
   )
 }
 export function Modal({
@@ -56,13 +179,28 @@ export function Modal({
   close?: () => void
   children: ReactNode
 }) {
+  const [open, setOpen] = useState(true)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  function handleOpenChange(next: boolean) {
+    if (next) return
+    setOpen(false)
+    if (!close) return
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(
+      () => close(),
+      motionDuration(MOTION.exitShort, 80),
+    )
+  }
+
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close?.()
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
         <div className="modal-inner">
           <div className="panel-title">

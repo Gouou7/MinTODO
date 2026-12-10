@@ -1,6 +1,12 @@
 .git
 .env
+.DS_Store
+.agents
 node_modules
 dist
 data
+tests
 test-results
+README.md
+pnpm-lock.yaml
+pnpm-workspace.yaml

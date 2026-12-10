@@ -104,7 +104,7 @@ export async function edit(uid: string, input: Input, original?: Fields) {
     row.queue.push({ mutation, delta: changes, undoDelta: undo?.delta })
     if (input.action === 'toggle')
       row.undo = { op: mutation.opId, id: input.id, delta: changes }
-    else if (input.action === 'undo') delete row.undo
+    else delete row.undo
   })
 }
 export function undoLast(row: Local) {
@@ -202,9 +202,74 @@ export async function resolveConflict(uid: string, local: boolean) {
     const first = s.queue[0]
     if (!first || !s.conflict) return
     if (local) {
+      let command = first.mutation.command
+      // If the remote server deleted the entity while we edited it locally, recreate it instead of failing with 404.
+      if (command.action === 'edit' && !s.confirmed[command.id]) {
+        const draft = first.delta.find((d) => d.id === command.id)?.after
+        if (draft) {
+          if (draft.kind === 'task') {
+            const inbox = Object.values(s.confirmed).find(
+              (e) => e.kind === 'list' && e.inbox,
+            )
+            const listExists = s.confirmed[draft.listId]?.kind === 'list'
+            const listId = listExists ? draft.listId : inbox?.id
+            if (listId) {
+              const sectionValid =
+                listExists &&
+                !!draft.sectionId &&
+                s.confirmed[draft.sectionId]?.kind === 'section'
+              const parentValid =
+                listExists &&
+                !!draft.parentId &&
+                s.confirmed[draft.parentId]?.kind === 'task'
+              command = {
+                action: 'create',
+                kind: 'task',
+                id: draft.id,
+                values: {
+                  title: draft.title,
+                  order: draft.order,
+                  listId,
+                  sectionId: sectionValid ? draft.sectionId : null,
+                  parentId: parentValid ? draft.parentId : null,
+                  notes: draft.notes,
+                  due: draft.due,
+                  time: draft.time,
+                  zone: draft.zone,
+                  remindAt: draft.remindAt,
+                  location: draft.location,
+                  tags: draft.tags,
+                  repeat: draft.repeat,
+                },
+              }
+            }
+          } else if (draft.kind === 'list') {
+            command = {
+              action: 'create',
+              kind: 'list',
+              id: draft.id,
+              values: { title: draft.title, order: draft.order },
+            }
+          } else if (
+            draft.kind === 'section' &&
+            s.confirmed[draft.listId]?.kind === 'list'
+          ) {
+            command = {
+              action: 'create',
+              kind: 'section',
+              id: draft.id,
+              values: {
+                title: draft.title,
+                order: draft.order,
+                listId: draft.listId,
+              },
+            }
+          }
+        }
+      }
       const { mutation, changes } = prepare(
         s.confirmed,
-        first.mutation.command,
+        command,
         s.cursor,
         first.undoDelta,
       )

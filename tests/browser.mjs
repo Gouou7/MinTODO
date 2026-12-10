@@ -28,6 +28,7 @@ try {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 850 },
     locale: 'zh-CN',
+    reducedMotion: 'reduce',
   })
   const p = await context.newPage(),
     errors = []
@@ -160,6 +161,7 @@ try {
     isMobile: true,
     hasTouch: true,
     colorScheme: 'dark',
+    reducedMotion: 'reduce',
   })
   const phone = await mobile.newPage()
   const mobileOrigin = 'http://localhost:' + port
@@ -206,6 +208,57 @@ try {
   await expect(phone.getByLabel('标题', { exact: true })).toHaveValue(
     '查看车次',
   )
+  // Motion-enabled smoke test: expand subtree, complete with toast, undo, detail breadcrumbs & autosave.
+  const motionContext = await browser.newContext({
+    viewport: { width: 1280, height: 850 },
+    locale: 'zh-CN',
+    reducedMotion: 'no-preference',
+  })
+  const mp = await motionContext.newPage()
+  mp.on('pageerror', (e) => errors.push(e.message))
+  await mp.goto(origin)
+  await mp.getByLabel('用户名').fill('Tester')
+  await mp.getByLabel('密码', { exact: true }).fill('Test-Only-Password')
+  await mp.getByRole('button', { name: '登录工作区' }).click()
+  await expect(mp.getByText('50%', { exact: true })).toBeVisible()
+  await mp.getByRole('button', { name: '展开 本机旅行计划' }).click()
+  await expect(mp.getByRole('button', { name: '收拾行李', exact: true })).toBeVisible()
+  await mp.getByRole('button', { name: '收拾行李', exact: true }).click()
+  await expect(mp.getByRole('navigation', { name: '事项层级' })).toContainText('本机旅行计划')
+  await mp.getByLabel('备注').fill('带充电器')
+  await mp.getByLabel('备注').blur()
+  await expect(mp.getByText('已保存', { exact: true })).toBeVisible()
+  await mp.getByRole('button', { name: '关闭详情' }).click()
+  await expect(mp.getByRole('complementary', { name: '事项详情' })).toBeHidden()
+  await mp.getByRole('button', { name: '本机旅行计划，1/2，完成' }).click()
+  await expect(mp.getByRole('status')).toContainText('及 2 个子项')
+  await mp.getByRole('button', { name: '撤销上次勾选' }).click()
+  await expect(mp.getByText('50%', { exact: true })).toBeVisible()
+  // Apple-style blank-area inline add: click blank zone, Enter to add continuously, Esc to discard empty draft.
+  await mp.locator('[data-blank-add="root"]').click()
+  const inlineInput = mp.getByRole('textbox', { name: '行内新建事项' })
+  await expect(inlineInput).toBeFocused()
+  await inlineInput.fill('空白区待办A')
+  await inlineInput.press('Enter')
+  await expect(mp.getByRole('button', { name: '空白区待办A', exact: true })).toBeVisible()
+  await inlineInput.fill('空白区待办B')
+  await inlineInput.press('Enter')
+  await expect(mp.getByRole('button', { name: '空白区待办B', exact: true })).toBeVisible()
+  await inlineInput.press('Escape')
+  await expect(inlineInput).toBeHidden()
+  // Tab to indent existing task under previous sibling, and inline subtask input in Details.
+  await mp.getByRole('button', { name: '空白区待办B', exact: true }).focus()
+  await mp.keyboard.press('Tab')
+  await mp.getByRole('button', { name: '空白区待办A', exact: true }).click()
+  await expect(mp.getByRole('button', { name: '空白区待办B', exact: true }).last()).toBeVisible()
+  await mp.getByRole('textbox', { name: '添加子事项输入框' }).fill('详情内联子项')
+  await mp.getByRole('textbox', { name: '添加子事项输入框' }).press('Enter')
+  await expect(mp.getByText('详情内联子项', { exact: true }).first()).toBeVisible()
+  // DatePicker popover quick action ("今天").
+  await mp.getByRole('button', { name: '打开日历' }).first().click()
+  await mp.getByRole('button', { name: '今天', exact: true }).click()
+  await expect(mp.getByRole('textbox', { name: '截止日期' })).not.toHaveValue('')
+  await motionContext.close()
   const tokens = (await call('/account/tokens')).data
   assert.equal(
     (

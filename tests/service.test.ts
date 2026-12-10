@@ -27,6 +27,11 @@ test('registration needs no configured origin and uses Secure cookies behind HTT
       'sec-fetch-site': 'cross-site',
     })
     assert.equal(denied.statusCode, 403)
+    const crossOriginWithoutFetchMeta = await register({
+      host: 'localhost:5173',
+      origin: 'https://external.example',
+    })
+    assert.equal(crossOriginWithoutFetchMeta.statusCode, 403)
     const local = await register({
       host: '127.0.0.1:5173',
       origin: 'http://127.0.0.1:5173',
@@ -48,9 +53,10 @@ test('registration needs no configured origin and uses Secure cookies behind HTT
         host: 'todo.example.com',
         origin: 'https://todo.example.com',
         secure: true,
+        proto: 'https, http',
       },
     ]
-    for (const { host, origin, secure } of origins) {
+    for (const { host, origin, secure, proto } of origins) {
       const reply = await app.inject({
         method: 'POST',
         url: '/api/auth/login',
@@ -58,7 +64,7 @@ test('registration needs no configured origin and uses Secure cookies behind HTT
           host,
           origin,
           'sec-fetch-site': 'same-origin',
-          ...(secure ? { 'x-forwarded-proto': 'https' } : {}),
+          ...(secure ? { 'x-forwarded-proto': proto ?? 'https' } : {}),
         },
         payload,
       })
@@ -94,6 +100,7 @@ test('registration needs no configured origin and uses Secure cookies behind HTT
 test('accounts, devices, conflict detection, durable alarms, backup and restoration', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mintodo-test-')),
     file = join(dir, 'db.sqlite'),
+    host = 'localhost:8788',
     origin = 'http://localhost:8788'
   const { app, db } = await createApp(file, false)
   try {
@@ -107,7 +114,7 @@ test('accounts, devices, conflict detection, durable alarms, backup and restorat
       app.inject({
         method,
         url,
-        headers: { origin, cookie, 'x-mintodo-account': uid },
+        headers: { host, origin, cookie, 'x-mintodo-account': uid },
         ...(payload ? { payload } : {}),
       })
     const secret = 'a'.repeat(64),
@@ -271,7 +278,7 @@ test('two devices completing a recurring tree converge on one next occurrence', 
     const reply = await app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      headers: { origin: 'http://localhost:8788' },
+      headers: { host: 'localhost:8788', origin: 'http://localhost:8788' },
       payload: { username: 'Tester', secret: '1'.repeat(64) },
     })
     const uid = reply.json().user.id,
@@ -310,6 +317,98 @@ test('two devices completing a recurring tree converge on one next occurrence', 
       ).length,
       1,
     )
+  } finally {
+    await app.close()
+  }
+})
+test('expired unremembered devices are hidden and MCP validates zone & returns rich change outcomes', async () => {
+  const { app, db } = await createApp(':memory:', false)
+  try {
+    const host = 'localhost:8788',
+      origin = 'http://localhost:8788'
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: { host, origin },
+      payload: { username: 'McpUser', secret: '2'.repeat(64), remember: true },
+    })
+    const uid = reg.json().user.id,
+      cookies = reg.cookies.map((c) => c.name + '=' + c.value).join('; ')
+    // Create an unremembered login on another browser, then expire its session.
+    const ephemeral = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { host, origin },
+      payload: { username: 'McpUser', secret: '2'.repeat(64), remember: false },
+    })
+    assert.equal(ephemeral.statusCode, 200)
+    db.prepare('UPDATE sessions SET until=0 WHERE device IN (SELECT id FROM devices WHERE until=0)').run()
+    const devices = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/account/devices',
+        headers: { host, origin, cookie: cookies, 'x-mintodo-account': uid },
+      })
+    ).json()
+    assert.equal(devices.length, 1)
+
+    const tok = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/account/tokens',
+        headers: { host, origin, cookie: cookies, 'x-mintodo-account': uid },
+        payload: { name: 'agent', scope: 'write', until: null },
+      })
+    ).json().token
+    const mcpCall = (method: string, params: unknown) =>
+      app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          host,
+          origin,
+          authorization: 'Bearer ' + tok,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: { jsonrpc: '2.0', id: 1, method, params },
+      })
+    const badZone = await mcpCall('tools/call', {
+      name: 'search_tasks',
+      arguments: { zone: 'Invalid/Zone' },
+    })
+    assert.equal(badZone.json().result.isError, true)
+
+    const inbox = Object.keys(workspace(db, uid))[0]
+    const opId = randomUUID()
+    const created = await mcpCall('tools/call', {
+      name: 'change_item',
+      arguments: {
+        operationId: opId,
+        action: 'create',
+        values: {
+          title: '每日回顾',
+          listId: inbox,
+          due: '2027-03-01',
+          repeat: 'day',
+        },
+      },
+    })
+    const createdBody = JSON.parse(created.json().result.content[0].text)
+    assert.ok(createdBody.id)
+    assert.equal(createdBody.task.listTitle, '收件箱')
+    const toggled = await mcpCall('tools/call', {
+      name: 'change_item',
+      arguments: {
+        operationId: randomUUID(),
+        action: 'toggle',
+        id: createdBody.id,
+        completed: true,
+      },
+    })
+    const toggledBody = JSON.parse(toggled.json().result.content[0].text)
+    assert.equal(toggledBody.task.done, true)
+    assert.ok(toggledBody.nextOccurrenceId)
   } finally {
     await app.close()
   }

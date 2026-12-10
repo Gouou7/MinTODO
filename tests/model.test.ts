@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import {
   calendarDue,
   execute,
+  nextOrder,
   prepare,
   progress,
   subtree,
@@ -159,4 +160,14 @@ test('a recurring child preserves completed groups and excludes old occurrences 
     )!.parentId,
     null,
   )
+})
+test('nextOrder remains distinct even when float midpoint precision is exhausted', () => {
+  const s = setup(),
+    a = s.task('A', null, { order: 1 }),
+    b = s.task('B', null, { order: 1 + Number.EPSILON }),
+    c = s.task('C', null, { order: 2 })
+  const siblings = [s.get(a), s.get(b), s.get(c)]
+  const moved = nextOrder(siblings, 2, -1)
+  assert.ok(moved !== null)
+  assert.ok(moved < siblings[1].order)
 })

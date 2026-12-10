@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import { z } from 'zod'
 import { commandSchema, DomainError } from '../shared/model.ts'
-import { authRoutes, requireUser } from './auth.ts'
+import { authRoutes, isHttps, requireUser } from './auth.ts'
 import { changesSince, mutate, openStore } from './store.ts'
 import { mcpRoutes } from './mcp.ts'
 import type webpush from 'web-push'
@@ -28,22 +28,56 @@ export async function createApp(
   schedule = true,
   send?: typeof webpush.sendNotification,
 ) {
-  const app = Fastify({ logger: false, bodyLimit: 4 * 1024 * 1024 }),
+  const app = Fastify({
+      logger: schedule
+        ? {
+            level: process.env.LOG_LEVEL || 'warn',
+            redact: ['req.headers.authorization', 'req.headers.cookie'],
+          }
+        : false,
+      trustProxy:
+        process.env.TRUST_PROXY === 'false'
+          ? false
+          : [
+              '127.0.0.1',
+              '::1',
+              '10.0.0.0/8',
+              '172.16.0.0/12',
+              '192.168.0.0/16',
+              'fc00::/7',
+            ],
+      bodyLimit: 4 * 1024 * 1024,
+    }),
     db = openStore(file)
+  if (
+    schedule &&
+    (!process.env.VAPID_SUBJECT ||
+      process.env.VAPID_SUBJECT.includes('example.com'))
+  ) {
+    app.log.warn(
+      'VAPID_SUBJECT is not configured with a real contact email; Web Push delivery may be rejected by push services',
+    )
+  }
   await app.register(cookie)
   await app.register(limit, { global: false })
   app.addHook('onRequest', async (r, p) => {
     p.header('X-Content-Type-Options', 'nosniff')
     if (r.url.startsWith('/api/') || r.url.startsWith('/mcp'))
       p.header('Cache-Control', 'no-store')
-    if (
-      r.method !== 'GET' &&
-      r.method !== 'HEAD' &&
-      r.url.startsWith('/api/') &&
-      r.headers['sec-fetch-site'] &&
-      r.headers['sec-fetch-site'] !== 'same-origin'
-    )
-      throw new DomainError('请在 MinTODO 页面内操作', 403)
+    if (r.method !== 'GET' && r.method !== 'HEAD' && r.url.startsWith('/api/')) {
+      if (
+        r.headers['sec-fetch-site'] &&
+        r.headers['sec-fetch-site'] !== 'same-origin'
+      )
+        throw new DomainError('请在 MinTODO 页面内操作', 403)
+      if (r.headers.origin) {
+        const expected = URL.parse(
+          (isHttps(r) ? 'https' : 'http') + '://' + r.host,
+        )?.origin
+        if (r.headers.origin !== expected)
+          throw new DomainError('请在 MinTODO 页面内操作', 403)
+      }
+    }
   })
   app.setErrorHandler((e: Error & { statusCode?: number }, r, p) => {
     const code =
@@ -91,9 +125,10 @@ export async function createApp(
       }, 10000)
     : null
   timer?.unref()
-  if (existsSync('dist/index.html'))
+  const distDir = resolve(import.meta.dirname, '../dist')
+  if (existsSync(resolve(distDir, 'index.html')))
     await app.register(serve, {
-      root: resolve('dist'),
+      root: distDir,
       setHeaders(res, path) {
         res.setHeader(
           'Cache-Control',

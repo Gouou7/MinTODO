@@ -4,7 +4,7 @@ import { v5 } from 'uuid'
 
 const id = z.string().uuid()
 const name = z.string().trim().min(1, '请输入名称').max(500)
-const zone = z
+export const zoneSchema = z
   .string()
   .max(100)
   .refine((v) => {
@@ -15,7 +15,7 @@ const zone = z
       return false
     }
   }, '时区无效')
-const date = z
+export const dateSchema = z
   .string()
   .regex(/^\d{4}-\d\d-\d\d$/)
   .refine((v) => {
@@ -26,6 +26,8 @@ const date = z
       return false
     }
   }, '日期无效')
+const zone = zoneSchema
+const date = dateSchema
 const common = { id, title: name, order: z.number().finite() }
 const listSchema = z.object({
   ...common,
@@ -195,6 +197,25 @@ export function dueLabel(t: Task, viewerZone: string) {
     ' ' +
     local.toPlainTime().toString({ smallestUnit: 'minute' })
   )
+}
+export function isOverdue(t: Task, viewerZone: string, nowDate?: string) {
+  if (!t.due) return false
+  if (!t.time) return t.due < (nowDate ?? today(viewerZone))
+  const dueInstant = Temporal.PlainDateTime.from(t.due + 'T' + t.time)
+    .toZonedDateTime(t.zone)
+    .toInstant()
+  return Temporal.Instant.compare(dueInstant, Temporal.Now.instant()) < 0
+}
+export function nextOrder(siblings: Entity[], index: number, dir: number) {
+  const neighbor = siblings[index + dir]
+  if (!neighbor) return null
+  const beyond = siblings[index + 2 * dir]?.order ?? neighbor.order + dir * 2
+  const mid = (neighbor.order + beyond) / 2
+  if (mid === neighbor.order || mid === beyond) {
+    // Re-space slightly when float64 midpoint precision is exhausted.
+    return neighbor.order + dir * 0.0001
+  }
+  return mid
 }
 export function diff(before: Workspace, after: Workspace): Delta[] {
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]

@@ -1,8 +1,14 @@
 import { Input as FormInput, Textarea } from './components/ui/input'
 import { useEffect, useState } from 'react'
-import { Bell, KeyRound, Laptop, LogOut, Users, X } from 'lucide-react'
+import { Bell, KeyRound, Laptop, LogOut, Palette, Users, X } from 'lucide-react'
 import { api, pendingCount, type User } from './cache'
-import { Modal, message } from './components/Common'
+import {
+  Modal,
+  applyTheme,
+  getTheme,
+  message,
+  type Theme,
+} from './components/Common'
 import { Button } from './components/ui/button'
 type Device = { id: string; label: string; current: number }
 type Token = { id: string; name: string; scope: string; until: number | null }
@@ -21,7 +27,8 @@ export function Settings({
     [secret, setSecret] = useState(''),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
-    [busy, setBusy] = useState(false)
+    [busy, setBusy] = useState(false),
+    [theme, setTheme] = useState<Theme>(() => getTheme())
   const call = (p: string, m = 'GET', b?: unknown) => api(p, m, b, user.id)
   async function load() {
     const d = await call('/account/devices')
@@ -53,7 +60,9 @@ export function Settings({
       throw Error('此浏览器未提供推送。iPhone 请先添加到主屏幕。')
     if ((await Notification.requestPermission()) !== 'granted')
       throw Error('请在系统设置中允许 MinTODO 发送通知。')
-    const registration = await navigator.serviceWorker.getRegistration()
+    const registration =
+      (await navigator.serviceWorker.getRegistration()) &&
+      (await navigator.serviceWorker.ready)
     if (!registration) throw Error('请在已构建的 PWA 中启用通知。')
     const { key } = await call('/push/key'),
       bytes = Uint8Array.from(
@@ -93,6 +102,24 @@ export function Settings({
       {tab === '设备' && (
         <>
           <div className="settings-row">
+            <Palette />
+            <strong>外观主题</strong>
+            <select
+              className="theme-select"
+              aria-label="外观主题"
+              value={theme}
+              onChange={(e) => {
+                const next = e.target.value as Theme
+                setTheme(next)
+                applyTheme(next)
+              }}
+            >
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </div>
+          <div className="settings-row">
             <Bell />
             <strong>时间提醒</strong>
             <Button
@@ -103,7 +130,10 @@ export function Settings({
             >
               开启通知
             </Button>
-            <button
+            <Button
+              size="small"
+              variant="ghost"
+              disabled={busy}
               onClick={() =>
                 run(async () => {
                   await call('/push', 'DELETE')
@@ -117,7 +147,7 @@ export function Settings({
               }
             >
               关闭通知
-            </button>
+            </Button>
           </div>
           <h3>已登录设备</h3>
           {devices.map((d) => (
@@ -125,7 +155,10 @@ export function Settings({
               <Laptop />
               <span title={d.label}>{d.current ? '当前设备' : d.label}</span>
               {!d.current && (
-                <button
+                <Button
+                  size="small"
+                  variant="danger"
+                  disabled={busy}
                   onClick={() =>
                     run(async () => {
                       await call('/account/devices/' + d.id, 'DELETE')
@@ -134,7 +167,7 @@ export function Settings({
                   }
                 >
                   撤销
-                </button>
+                </Button>
               )}
             </div>
           ))}
@@ -213,8 +246,11 @@ export function Settings({
               <span>
                 {t.name} · {t.scope === 'read' ? '只读' : '读写'}
               </span>
-              <button
+              <Button
+                size="icon"
+                variant="ghost"
                 aria-label={'撤销 ' + t.name}
+                disabled={busy}
                 onClick={() =>
                   run(async () => {
                     await call('/account/tokens/' + t.id, 'DELETE')
@@ -224,7 +260,7 @@ export function Settings({
                 }
               >
                 <X />
-              </button>
+              </Button>
             </div>
           ))}
         </>
