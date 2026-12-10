@@ -25,7 +25,6 @@ const mutation = z.object({
 })
 export async function createApp(
   file: string,
-  origin: string,
   schedule = true,
   send?: typeof webpush.sendNotification,
 ) {
@@ -40,11 +39,11 @@ export async function createApp(
     if (
       r.method !== 'GET' &&
       r.method !== 'HEAD' &&
-      (r.url.startsWith('/api/') ||
-        (r.url.startsWith('/mcp') && r.headers.origin)) &&
-      r.headers.origin !== origin
+      r.url.startsWith('/api/') &&
+      r.headers['sec-fetch-site'] &&
+      r.headers['sec-fetch-site'] !== 'same-origin'
     )
-      throw new DomainError('请求来源不匹配', 403)
+      throw new DomainError('请在 MinTODO 页面内操作', 403)
   })
   app.setErrorHandler((e: Error & { statusCode?: number }, r, p) => {
     const code =
@@ -63,7 +62,7 @@ export async function createApp(
             : e.message,
     })
   })
-  authRoutes(app, db, origin.startsWith('https://'))
+  authRoutes(app, db)
   app.get('/api/health', async () => ({ ok: true }))
   app.get('/api/sync', async (r) => {
     const u = requireUser(db, r),

@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process'
 const processes = [
   spawn(process.execPath, ['--watch', 'server/main.ts'], {
     stdio: 'inherit',
-    env: { ...process.env, APP_ORIGIN: 'http://localhost:5173' },
   }),
   spawn(
     process.execPath,

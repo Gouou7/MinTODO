@@ -24,7 +24,7 @@ test('persistent reminder delivery, retries, reschedule, re-subscribe, cancellat
     messages.push(JSON.parse(String(payload)))
     return { statusCode: 201, headers: {}, body: '' }
   }
-  let service = await createApp(file, origin, false, send)
+  let service = await createApp(file, false, send)
   try {
     const r = await service.app.inject({
       method: 'POST',
@@ -75,7 +75,7 @@ test('persistent reminder delivery, retries, reschedule, re-subscribe, cancellat
     )
     service.db.exec('UPDATE deliveries SET retry=0')
     await service.app.close()
-    service = await createApp(file, origin, false, send)
+    service = await createApp(file, false, send)
     await service.tick()
     assert.equal(messages.length, 1)
     assert.equal(messages[0].task, task)

@@ -4,7 +4,6 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      APP_ORIGIN: ${APP_ORIGIN:?Set the public HTTPS origin in .env}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
     ports:
       - '127.0.0.1:8788:8788'

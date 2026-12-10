@@ -10,11 +10,92 @@ import { workspace, mutate, head, openStore } from '../server/store.ts'
 import { prepare } from '../shared/model.ts'
 import type { Input } from '../shared/model.ts'
 
+test('registration needs no configured origin and uses Secure cookies behind HTTPS proxies', async () => {
+  const { app } = await createApp(':memory:', false)
+  try {
+    const payload = { username: 'Owner', secret: 'a'.repeat(64) }
+    const register = (headers: Record<string, string>) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        headers,
+        payload,
+      })
+    const denied = await register({
+      host: 'localhost:5173',
+      origin: 'https://external.example',
+      'sec-fetch-site': 'cross-site',
+    })
+    assert.equal(denied.statusCode, 403)
+    const local = await register({
+      host: '127.0.0.1:5173',
+      origin: 'http://127.0.0.1:5173',
+      'sec-fetch-site': 'same-origin',
+    })
+    assert.equal(local.statusCode, 200, local.body)
+    assert.equal(
+      local.cookies.some((cookie) => cookie.secure),
+      false,
+    )
+
+    const origins = [
+      {
+        host: '192.168.1.50:8788',
+        origin: 'http://192.168.1.50:8788',
+        secure: false,
+      },
+      {
+        host: 'todo.example.com',
+        origin: 'https://todo.example.com',
+        secure: true,
+      },
+    ]
+    for (const { host, origin, secure } of origins) {
+      const reply = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: {
+          host,
+          origin,
+          'sec-fetch-site': 'same-origin',
+          ...(secure ? { 'x-forwarded-proto': 'https' } : {}),
+        },
+        payload,
+      })
+      assert.equal(reply.statusCode, 200, reply.body)
+      assert.equal(reply.cookies.length, 2)
+      assert.ok(reply.cookies.every((cookie) => !!cookie.secure === secure))
+    }
+    const client = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload,
+    })
+    assert.equal(client.statusCode, 200, client.body)
+
+    const mcp = (origin?: string) =>
+      app.inject({
+        method: 'GET',
+        url: '/mcp',
+        headers: {
+          host: 'todo.example.com',
+          'x-forwarded-proto': 'https',
+          ...(origin ? { origin } : {}),
+        },
+      })
+    assert.equal((await mcp('https://external.example')).statusCode, 403)
+    assert.equal((await mcp('https://todo.example.com')).statusCode, 401)
+    assert.equal((await mcp()).statusCode, 401)
+  } finally {
+    await app.close()
+  }
+})
+
 test('accounts, devices, conflict detection, durable alarms, backup and restoration', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mintodo-test-')),
     file = join(dir, 'db.sqlite'),
     origin = 'http://localhost:8788'
-  const { app, db } = await createApp(file, origin, false)
+  const { app, db } = await createApp(file, false)
   try {
     const call = (
       url: string,
@@ -185,11 +266,7 @@ test('accounts, devices, conflict detection, durable alarms, backup and restorat
   }
 })
 test('two devices completing a recurring tree converge on one next occurrence', async () => {
-  const { app, db } = await createApp(
-    ':memory:',
-    'http://localhost:8788',
-    false,
-  )
+  const { app, db } = await createApp(':memory:', false)
   try {
     const reply = await app.inject({
       method: 'POST',

@@ -10,7 +10,7 @@ import { createApp } from '../server/app.ts'
 const temp = mkdtempSync(join(tmpdir(), 'mintodo-browser-')),
   port = Number(process.env.TEST_PORT || 18879),
   origin = 'http://127.0.0.1:' + port
-const api = await createApp(join(temp, 'db.sqlite'), origin, false),
+const api = await createApp(join(temp, 'db.sqlite'), false),
   clients = []
 let browser
 try {
@@ -162,7 +162,8 @@ try {
     colorScheme: 'dark',
   })
   const phone = await mobile.newPage()
-  await phone.goto(origin)
+  const mobileOrigin = 'http://localhost:' + port
+  await phone.goto(mobileOrigin)
   await phone.getByLabel('用户名').fill('Tester')
   await phone.getByLabel('密码', { exact: true }).fill('Test-Only-Password')
   await phone.getByRole('button', { name: '登录工作区' }).click()
@@ -201,7 +202,7 @@ try {
   assert.equal(trip.location, '成都')
   assert.equal(trip.due, '2030-04-09')
   assert.ok(trip.remindAt)
-  await phone.goto(origin + '/?account=' + state.user.id + '&task=' + trip.id)
+  await phone.goto(mobileOrigin + '/?account=' + state.user.id + '&task=' + trip.id)
   await expect(phone.getByLabel('标题', { exact: true })).toHaveValue(
     '查看车次',
   )

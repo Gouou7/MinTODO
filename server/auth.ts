@@ -64,13 +64,17 @@ export function appIdentity(db: DB, r: FastifyRequest) {
   if (!row) throw new DomainError('应用令牌无效或已过期', 401)
   return { uid: String(row.uid), scope: String(row.scope) }
 }
-export function authRoutes(app: FastifyInstance, db: DB, secure: boolean) {
-  const cookie = {
+export function isHttps(r: FastifyRequest) {
+  return r.protocol === 'https' || r.headers['x-forwarded-proto'] === 'https'
+}
+
+export function authRoutes(app: FastifyInstance, db: DB) {
+  const cookie = (r: FastifyRequest) => ({
     path: '/',
     httpOnly: true,
     sameSite: 'strict' as const,
-    secure,
-  }
+    secure: isHttps(r),
+  })
   function signIn(
     r: FastifyRequest,
     p: FastifyReply,
@@ -107,9 +111,9 @@ export function authRoutes(app: FastifyInstance, db: DB, secure: boolean) {
       device,
       now + 7 * day,
     )
-    p.setCookie('mt_browser', browser, { ...cookie, maxAge: 90 * 86400 })
+    p.setCookie('mt_browser', browser, { ...cookie(r), maxAge: 90 * 86400 })
     p.setCookie('mt_session', raw, {
-      ...cookie,
+      ...cookie(r),
       ...(remember ? { maxAge: 7 * 86400 } : {}),
     })
     return db.prepare('SELECT id,username,role FROM users WHERE id=?').get(uid)
@@ -203,13 +207,13 @@ export function authRoutes(app: FastifyInstance, db: DB, secure: boolean) {
     db.prepare('DELETE FROM sessions WHERE hash=?').run(
       digest(r.cookies.mt_session ?? ''),
     )
-    p.clearCookie('mt_session', cookie)
+    p.clearCookie('mt_session', cookie(r))
     return { ok: true }
   })
   app.post('/api/auth/logout', async (r, p) => {
     const u = requireUser(db, r)
     db.prepare('DELETE FROM devices WHERE id=?').run(u.device)
-    p.clearCookie('mt_session', cookie)
+    p.clearCookie('mt_session', cookie(r))
     return { ok: true }
   })
   app.post('/api/admin/invite', async (r) => {

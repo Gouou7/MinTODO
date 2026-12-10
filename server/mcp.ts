@@ -4,11 +4,12 @@ import { z } from 'zod'
 import type { FastifyInstance } from 'fastify'
 import type { DB } from './store.ts'
 import { head, mutate, receipt, workspace } from './store.ts'
-import { appIdentity } from './auth.ts'
+import { appIdentity, isHttps } from './auth.ts'
 import {
   ancestors,
   calendarDue,
   commandSchema,
+  DomainError,
   entries,
   prepare,
   progress,
@@ -31,6 +32,13 @@ function describe(w: Workspace, t: Task) {
   }
 }
 export function mcpRoutes(app: FastifyInstance, db: DB) {
+  app.addHook('onRequest', async (r) => {
+    if (r.routeOptions.url !== '/mcp' || r.headers.origin === undefined) return
+    const protocol = isHttps(r) ? 'https' : 'http'
+    const origin = URL.parse(protocol + '://' + r.host)?.origin
+    if (r.headers.origin !== origin)
+      throw new DomainError('MCP 请求来源无效', 403)
+  })
   app.post('/mcp', async (r, p) => {
     const { uid, scope } = appIdentity(db, r)
     const server = new McpServer({ name: 'MinTODO', version: '0.1.0' })
