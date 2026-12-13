@@ -6,12 +6,8 @@ import {
   useRef,
   useState,
 } from 'react'
-import type {
-  ClipboardEvent,
-  FormEvent,
-  KeyboardEvent as ReactKeyboardEvent,
-  PointerEvent as ReactPointerEvent,
-} from 'react'
+import type { ClipboardEvent, FocusEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { Temporal } from '@js-temporal/polyfill'
 import { toast } from 'sonner'
 import {
@@ -25,10 +21,8 @@ import {
   CircleCheck,
   Cloud,
   CloudOff,
-  CornerDownLeft,
   FileText,
   FolderClosed,
-  GripVertical,
   Hash,
   Inbox,
   Layers2,
@@ -45,7 +39,6 @@ import {
   Repeat,
   Search,
   Settings2,
-  SlidersHorizontal,
   Tag,
   Trash2,
   Undo2,
@@ -110,7 +103,10 @@ import {
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip'
-import { DatePicker } from './components/Pickers'
+import { Input as TextInput } from './components/ui/input'
+import { Popover, PopoverAnchor, PopoverContent } from './components/ui/popover'
+import { dropCommand, hitDropTarget } from './lib/workspaceDrop'
+import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, TrashDialog, type TaskAction } from './components/TaskActions'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
@@ -126,7 +122,6 @@ import {
 
 const EMPTY_WORKSPACE: Workspace = {}
 const ALL_TAGS = '__all_tags__'
-const NO_SECTION = '__no_section__'
 
 const smart = [
   { id: 'today', name: '今天', Icon: CalendarDays },
@@ -139,20 +134,11 @@ type DraftState = {
   sectionId: string | null
   parentId: string | null
   title: string
-  listId?: string
-  afterId?: string
-}
-type DragState = {
-  id: string
-  parentId: string | null
-  sectionId: string | null
   listId: string
-  startY: number
-  dy: number
-  overId: string | null
-  position: 'before' | 'after' | 'inside' | null
+  afterId?: string
+  ignoredTokens: Set<string>
+  key: number
 }
-
 function isEditableElement(el: HTMLElement | null) {
   return (
     !!el &&
@@ -189,10 +175,7 @@ export function WorkspaceView({
   const [taskAction, setTaskAction] = useState<TaskAction | null>(null)
   const [marked, setMarked] = useState<Set<string>>(new Set())
   const [rename, setRename] = useState<{ id: string; title: string } | null>(null)
-  const [ignoredTokens, setIgnoredTokens] = useState<Set<string>>(new Set())
-  const [mobileAdd, setMobileAdd] = useState(false)
   const [sortBy, setSortBy] = useState<'manual' | 'due' | 'title'>('manual')
-  const [searchOpen, setSearchOpen] = useState(false)
   const [isMobileViewport, setIsMobileViewport] = useState(() => matchMedia('(max-width: 680px)').matches)
   useEffect(() => {
     const media = matchMedia('(max-width: 680px)')
@@ -208,25 +191,20 @@ export function WorkspaceView({
     [manage, setManage] = useState<Collection | null>(null)
   const [query, setQuery] = useState(''),
     [tag, setTag] = useState(''),
-    [quick, setQuick] = useState(''),
-    [quickMore, setQuickMore] = useState(false),
-    [quickDue, setQuickDue] = useState(''),
-    [quickLocation, setQuickLocation] = useState(''),
-    [quickTags, setQuickTags] = useState(''),
-    [quickSection, setQuickSection] = useState(''),
     [temporarilyExpanded, setTemporarilyExpanded] = useState<Set<string>>(new Set()),
     [closedGroups, setClosedGroups] = useState<Set<string>>(new Set()),
     [feedback, setFeedback] = useState(''),
     [showFilters, setShowFilters] = useState(false)
   const [retained, setRetained] = useState(() => new Map<string, Task>())
+  const [dragExpanded, setDragExpanded] = useState<Set<string>>(new Set())
   const [enteringIds, setEnteringIds] = useState<Set<string>>(() => new Set())
   const [undoToastActive, setUndoToastActive] = useState(false)
   const [draft, setDraft] = useState<DraftState | null>(null)
-  const [drag, setDrag] = useState<DragState | null>(null)
   const [keyboardInset, setKeyboardInset] = useState(0)
 
   const searchRef = useRef<HTMLInputElement>(null),
-    quickRef = useRef<HTMLInputElement>(null),
+    workspaceRef = useRef<HTMLDivElement>(null),
+    draftKey = useRef(0),
     draftInputRef = useRef<HTMLInputElement>(null),
     mainRef = useRef<HTMLElement>(null),
     canvasRef = useRef<HTMLDivElement>(null),
@@ -235,10 +213,8 @@ export function WorkspaceView({
     detailCloseTimerRef = useRef<number | null>(null),
     flipBeforeRef = useRef<Map<string, number> | null>(null),
     undoToastIdRef = useRef<string | number | null>(null),
-    longPressTimerRef = useRef<number | null>(null),
     edgeTouchRef = useRef<{ x: number; y: number } | null>(null),
     submittingDraftRef = useRef(false),
-    quickBusy = useRef(false),
     markedAnchor = useRef<string | null>(null),
     detailsGuard = useRef<((action: () => void) => void) | null>(null),
     touchRow = useRef<{ id: string; x: number; y: number } | null>(null),
@@ -250,7 +226,8 @@ export function WorkspaceView({
   const startApplied = useRef(false)
   const w = data?.view ?? EMPTY_WORKSPACE,
     all = entries(w),
-    lists = all.filter((v): v is TaskList => v.kind === 'list'),
+    lists = all.filter((v): v is TaskList => v.kind === 'list')
+      .sort((a, b) => Number(b.inbox) - Number(a.inbox)),
     inbox = lists.find((v) => v.inbox)
   const currentSmart = preferences.smartLists?.find(item => item.id === view)
   const tasks = all.filter((v): v is Task => v.kind === 'task'),
@@ -288,8 +265,6 @@ export function WorkspaceView({
     return () => {
       if (detailCloseTimerRef.current !== null)
         window.clearTimeout(detailCloseTimerRef.current)
-      if (longPressTimerRef.current !== null)
-        window.clearTimeout(longPressTimerRef.current)
       if (rowClick.current !== null) window.clearTimeout(rowClick.current)
     }
   }, [])
@@ -297,12 +272,14 @@ export function WorkspaceView({
   // Focus inline draft input whenever a draft is opened or relocated.
   useEffect(() => {
     if (!draft) return
-    const raf = requestAnimationFrame(() => {
-      draftInputRef.current?.focus()
-      draftInputRef.current?.scrollIntoView({ block: 'nearest' })
-    })
+    const raf = requestAnimationFrame(focusDraft)
     return () => cancelAnimationFrame(raf)
-  }, [draft?.sectionId, draft?.parentId])
+  }, [draft?.key, draft?.parentId])
+
+  function focusDraft() {
+    draftInputRef.current?.focus({ preventScroll: true })
+    draftInputRef.current?.scrollIntoView({ block: 'nearest' })
+  }
 
   const filtering = !!query.trim() || !!tag
   const flat = (!selected && view !== 'all') || filtering
@@ -369,12 +346,7 @@ export function WorkspaceView({
     document.documentElement.dataset.motion = displayPrefs.motion
     return () => { delete document.documentElement.dataset.motion }
   }, [displayPrefs.motion])
-  function focusQuick() {
-    setMobileAdd(true)
-    requestAnimationFrame(() => quickRef.current?.focus())
-  }
   function focusSearch() {
-    setSearchOpen(true)
     requestAnimationFrame(() => searchRef.current?.focus())
   }
   function updatePreferences(change: Parameters<typeof savePreference>[1]) {
@@ -388,7 +360,7 @@ export function WorkspaceView({
     updatePreferences({ collapsed: ids.map(id => [id, closed]) })
   }
   function branchOpen(id: string) {
-    return !collapsed.has(id) || temporarilyExpanded.has(id)
+    return !collapsed.has(id) || temporarilyExpanded.has(id) || dragExpanded.has(id)
   }
 
   const markEntering = useCallback((id: string) => {
@@ -422,6 +394,8 @@ export function WorkspaceView({
     detailStackRef.current = []
     if (focusId) {
       requestAnimationFrame(() => {
+        const active = document.activeElement
+        if (active && active !== document.body && !active.closest('.details')) return
         const btn = canvasRef.current?.querySelector<HTMLButtonElement>(
           `[data-task-row="${focusId}"] .task-label`,
         )
@@ -462,22 +436,14 @@ export function WorkspaceView({
     markedAnchor.current = null
     setRename(null)
     setSortBy('manual')
-    setMobileAdd(false)
     writeLocalPreference('lastView', v)
     setTemporarilyExpanded(new Set())
     setClosedGroups(new Set())
     setDraft(null)
     closeDetailImmediate()
     setMobileMenu(false)
-    setSearchOpen(false)
     setQuery('')
     setTag('')
-    setQuick('')
-    setQuickMore(false)
-    setQuickDue('')
-    setQuickLocation('')
-    setQuickTags('')
-    setQuickSection('')
   }
 
   function openTarget(next: Target, pushHistory = true) {
@@ -672,23 +638,8 @@ export function WorkspaceView({
     [w, user.id, showUndoToast],
   )
 
-  function newTask(sectionId: string | null = null) {
-    if (selected || inbox)
-      openTarget({
-        id: crypto.randomUUID(),
-        listId: (selected ?? inbox)!.id,
-        sectionId,
-        parentId: null,
-        due: view === 'today' || view === 'scheduled' ? now : null,
-        fresh: true,
-      })
-  }
-
   const inputZone = localZone
   const initialDue = view === 'today' || view === 'scheduled' ? now : null
-  const quickExplicit = quickDue ? { due: quickDue } : {}
-  const preview = parseTaskInput(quick, now, inputZone, ignoredTokens, quickExplicit)
-
   function createCommand(title: string, listId: string, sectionId: string | null, parentId: string | null,
     explicit: Fields = {}, extraTags: string[] = [], ignore = new Set<string>(), order?: number): Input {
     const parsed = parseTaskInput(title, now, inputZone, ignore, explicit)
@@ -709,33 +660,6 @@ export function WorkspaceView({
     return dispatch({ action: 'batch', id: commands[0].id, commands: items })
   }
 
-  async function addQuick(lines: string[]) {
-    if (!lines.length || !inbox || quickBusy.current) return
-    quickBusy.current = true
-    try {
-      const section = selected && sections.some(s => s.id === quickSection) ? quickSection : null
-      const labels = quickTags.split(/[,，]/u).map(s => s.trim()).filter(Boolean)
-      const commands = lines.map(line => createCommand(line, (selected ?? inbox).id, section, null,
-        { ...quickExplicit, location: quickLocation.trim() }, labels, ignoredTokens))
-      if (await dispatchBatch(commands)) {
-        if (commands.length === 1) markEntering(commands[0].id)
-        else toast.success('已添加 ' + commands.length + ' 项')
-        setQuick('')
-        setQuickDue('')
-        setQuickLocation('')
-        setQuickTags('')
-        setQuickSection('')
-        setIgnoredTokens(new Set())
-        requestAnimationFrame(() => quickRef.current?.focus())
-      }
-    } finally { quickBusy.current = false }
-  }
-
-  async function add(e: FormEvent) {
-    e.preventDefault()
-    await addQuick([quick.trim()].filter(Boolean))
-  }
-
   // Open an inline draft row (Apple Reminders style).
   function openInlineDraft(
     sectionId: string | null,
@@ -743,13 +667,29 @@ export function WorkspaceView({
     listId?: string,
     afterId?: string,
   ) {
-    if (!inbox || view === 'done') return
-    if (parentId) {
-      reveal([parentId])
+    const parent = parentId ? w[parentId] : null
+    const destinationList = parent?.kind === 'task' ? parent.listId : listId ?? (selected ?? inbox)?.id
+    if (!destinationList) return
+    if (parent?.kind === 'task') {
+      sectionId = parent.sectionId
+      reveal([...ancestors(w, parent).map(t => t.id), parent.id])
     }
-    if (sectionId && closedGroups.has(sectionId))
-      setClosedGroups(previous => new Set([...previous].filter(id => id !== sectionId)))
-    setDraft({ sectionId, parentId, title: '', listId, afterId })
+    openDraftGroups(destinationList, sectionId)
+    setDraft({ sectionId, parentId, title: '', listId: destinationList, afterId, ignoredTokens: new Set(), key: ++draftKey.current })
+  }
+
+  function openDraftGroups(listId: string, sectionId: string | null) {
+    setClosedGroups(previous => new Set([...previous].filter(id => id !== listId && id !== (sectionId ?? 'root'))))
+  }
+
+  function openDefaultDraft() {
+    if (view !== 'done') openInlineDraft(null)
+  }
+
+  function blurDraft(e: FocusEvent<HTMLElement>) {
+    if (!draft || (e.relatedTarget as HTMLElement | null)?.closest?.('[data-draft-focus]')) return
+    if (draft.title.trim()) void commitDraft(false)
+    else setDraft(current => current?.key === draft.key ? null : current)
   }
 
   async function commitDraft(keepOpen: boolean) {
@@ -764,10 +704,12 @@ export function WorkspaceView({
       const commands = draftCommands([title])
       if (await dispatchBatch(commands)) {
         markEntering(commands[0].id)
-        if (keepOpen) {
-          setDraft({ ...draft, title: '', afterId: draft.afterId ? commands[0].id : undefined })
-          requestAnimationFrame(() => draftInputRef.current?.focus())
-        } else setDraft(null)
+        setDraft(current => current?.key !== draft.key ? current : keepOpen
+          ? { ...current, title: '', ignoredTokens: new Set(), afterId: draft.afterId ? commands[0].id : undefined }
+          : null)
+        if (keepOpen && draftKey.current === draft.key) {
+          requestAnimationFrame(focusDraft)
+        }
       }
     } finally { submittingDraftRef.current = false }
   }
@@ -775,12 +717,12 @@ export function WorkspaceView({
   function draftCommands(lines: string[]) {
     if (!draft || !inbox) return []
     const parent = draft.parentId ? w[draft.parentId] : null
-    const listId = parent?.kind === 'task' ? parent.listId : draft.listId ?? (selected ?? inbox).id
+    const listId = parent?.kind === 'task' ? parent.listId : draft.listId
     const sectionId = parent?.kind === 'task' ? parent.sectionId : draft.sectionId
     const after = draft.afterId ? w[draft.afterId] : null
     const next = after && all.find(row => row.kind === 'task' && row.order > after.order &&
       row.parentId === draft.parentId && row.listId === listId && row.sectionId === sectionId)
-    return lines.map((line, index) => createCommand(line, listId, sectionId, draft.parentId, {}, [], new Set(),
+    return lines.map((line, index) => createCommand(line, listId, sectionId, draft.parentId, {}, [], lines.length === 1 ? draft.ignoredTokens : new Set(),
       after ? after.order + ((next ? next.order - after.order : 1000) * (index + 1)) / (lines.length + 1) : undefined))
   }
 
@@ -792,9 +734,11 @@ export function WorkspaceView({
     try {
       const commands = draftCommands(lines)
       if (await dispatchBatch(commands)) {
-        setDraft({ ...draft, title: '', afterId: draft.afterId ? commands.at(-1)?.id : undefined })
+        setDraft(current => current?.key === draft.key
+          ? { ...current, title: '', ignoredTokens: new Set(), afterId: draft.afterId ? commands.at(-1)?.id : undefined }
+          : current)
         toast.success('已添加 ' + lines.length + ' 项')
-        requestAnimationFrame(() => draftInputRef.current?.focus())
+        requestAnimationFrame(focusDraft)
       }
     } finally { submittingDraftRef.current = false }
   }
@@ -911,28 +855,25 @@ export function WorkspaceView({
       setDraft(null)
       return
     }
-    if (e.key === 'Tab' && draft && !flat) {
+    if (e.key === 'ArrowDown' && draft) {
+      const firstChip = document.querySelector<HTMLButtonElement>('[data-draft-preview] button')
+      if (firstChip) { e.preventDefault(); firstChip.focus() }
+    }
+    if (e.key === 'Tab' && draft) {
       e.preventDefault()
       if (e.shiftKey) {
         if (!draft.parentId) return
         const parent = w[draft.parentId]
-        const nextParentId = parent?.kind === 'task' ? parent.parentId : null
-        setDraft((prev) =>
-          prev ? { ...prev, parentId: nextParentId, afterId: undefined } : null,
-        )
+        if (parent?.kind === 'task')
+          setDraft({ ...draft, parentId: parent.parentId, afterId: parent.id })
       } else {
         // Indent draft under the last visible sibling in the same container.
-        const sibs = visible
-          .filter(
-            (t) =>
-              t.parentId === draft.parentId &&
-              t.sectionId === draft.sectionId,
-          )
-          .sort((a, b) => a.order - b.order)
-        const prevSib = sibs[sibs.length - 1]
+        const sibs = visible.filter(t =>
+          t.listId === draft.listId && t.parentId === draft.parentId && t.sectionId === draft.sectionId)
+        const prevSib = draft.afterId ? sibs.find(t => t.id === draft.afterId) : sibs.at(-1)
         if (!prevSib) return
         reveal([prevSib.id])
-        setDraft((prev) => (prev ? { ...prev, parentId: prevSib.id, afterId: undefined } : null))
+        setDraft({ ...draft, parentId: prevSib.id, afterId: undefined })
       }
     }
   }
@@ -983,14 +924,64 @@ export function WorkspaceView({
   if (!flat) visible.sort(compareTree)
   const visibleIds = new Set(visible.map(t => t.id))
   const modalOpen = manage || settings || palette || help || taskAction || smartEditor || templatesOpen || trashOpen
-
+  const canDragTasks = !flat && sortBy === 'manual'
+  const drag = useWorkspaceDrag({
+    canDrag(source) {
+      const item = w[source.id]
+      if (!item || modalOpen) return false
+      if (item.kind === 'task') return canDragTasks && !mobileMenu && visibleIds.has(item.id) &&
+        displayW[item.id] === item && rename?.id !== item.id
+      return item.kind === 'section' ? !flat && !mobileMenu : !item.inbox
+    },
+    resolve(source, point, ringX) {
+      const root = workspaceRef.current
+      if (!root) return null
+      return hitDropTarget(root, source, point.x, point.y, ringX, destination =>
+        displayW[destination.id] === w[destination.id] && !!dropCommand(w, pinned, source, destination))
+    },
+    onStart() {
+      setRowMenu(null)
+      if (rowClick.current !== null) {
+        window.clearTimeout(rowClick.current)
+        rowClick.current = null
+      }
+    },
+    onEnd() {
+      setDragExpanded(new Set())
+    },
+    reveal(id) {
+      if (w[id]?.kind === 'task' && !branchOpen(id))
+        setDragExpanded(previous => new Set([...previous, id]))
+    },
+    async commit(source, { destination }) {
+      const command = dropCommand(w, pinned, source, destination)
+      if (!command) return
+      if (source.kind === 'task') captureForFlip()
+      if (await dispatch(command) && source.kind === 'task') {
+        const target = w[destination.id]
+        if (target?.kind === 'task')
+          reveal([...ancestors(w, target).map(t => t.id), ...(destination.kind === 'inside' ? [target.id] : [])])
+        else if (destination.kind === 'inside') setClosedGroups(previous => new Set([...previous].filter(id => id !== destination.id &&
+          (target?.kind !== 'list' || id !== 'root'))))
+      }
+    },
+  })
+  const dragPreview = drag.preview
+  const insideTarget = dragPreview?.target?.destination.kind === 'inside' ? dragPreview.target.destination.id : null
+  const dropLine = dragPreview?.target?.line
 
   function foldableGroup(id: string, title: string, items: React.ReactNode) {
     const closed = closedGroups.has(id)
-    return <section className="task-section" key={id}>
-      <header data-move-section={w[id]?.kind === 'section' ? id : undefined}
-        data-move-list={w[id]?.kind === 'list' ? id : undefined}>
-        <h2><button className="group-toggle" aria-expanded={!closed} onClick={() =>
+    const group = w[id]
+    const section = group?.kind === 'section' ? group : null
+    return <section className="task-section" data-task-group={group?.id} key={id}>
+      <header data-drop-task={group?.id} data-sort-section={section?.id}
+        data-drag-origin={dragPreview?.source.id === section?.id && !!section ? '' : undefined}
+        data-drop-inside={insideTarget === id ? '' : undefined}
+        onPointerDown={section ? e => drag.start(section, e) : undefined}
+        onContextMenu={e => { if (drag.holdingTouch() || drag.dragging()) e.preventDefault() }}>
+        <h2><button className="group-toggle" data-drag-surface={section ? '' : undefined}
+          aria-expanded={!closed} onClick={() =>
         setClosedGroups(previous => {
           const next = new Set(previous)
           if (closed) next.delete(id)
@@ -1101,8 +1092,7 @@ export function WorkspaceView({
   }
   function showTask(task: Task) {
     pick(task.listId, () => {
-      setSearchOpen(false)
-      setQuery('')
+        setQuery('')
       setTag('')
       setClosedGroups(previous => new Set([...previous].filter(id => id !== (task.sectionId ?? 'root'))))
       reveal(ancestors(w, task).map(t => t.id))
@@ -1136,111 +1126,6 @@ export function WorkspaceView({
     })
   }
 
-  // Reorder via drag-and-drop among siblings.
-  async function reorderToTarget(
-    draggedId: string,
-    targetId: string,
-    position: 'before' | 'after' | 'inside',
-  ) {
-    const dragged = w[draggedId]
-    const target = w[targetId]
-    if (dragged?.kind !== 'task' || target?.kind !== 'task') return
-    if (subtree(w, dragged).some(task => task.id === target.id)) return
-    const parentId = position === 'inside' ? target.id : target.parentId
-    if (position === 'inside') {
-      reveal([...ancestors(w, target).map(t => t.id), target.id])
-      captureForFlip()
-      await dispatch({ action: 'edit', id: dragged.id, values: { parentId,
-        order: (children(w,target.id).at(-1)?.order ?? 0) + 1000 } })
-      return
-    }
-    const siblings = all
-      .filter(
-        (e): e is Task =>
-          e.kind === 'task' &&
-          e.listId === target.listId &&
-          e.sectionId === target.sectionId &&
-          e.parentId === parentId &&
-          e.id !== dragged.id,
-      )
-      .sort((a, b) => a.order - b.order)
-    const idx = siblings.findIndex((s) => s.id === targetId)
-    if (idx < 0) return
-    const insertIdx = position === 'before' ? idx : idx + 1
-    const prev = siblings[insertIdx - 1]
-    const next = siblings[insertIdx]
-    const order =
-      prev && next
-        ? (prev.order + next.order) / 2
-        : prev
-          ? prev.order + 1000
-          : next
-            ? next.order - 1000
-            : 0
-    captureForFlip()
-    await dispatch({
-      action: 'edit',
-      id: dragged.id,
-      kind: 'task',
-      values: { listId: target.listId, sectionId: target.sectionId, parentId, order },
-    })
-  }
-
-  function startDrag(t: Task, startY: number) {
-    if (flat || sortBy !== 'manual') return
-    setDrag({
-      id: t.id,
-      parentId: t.parentId,
-      sectionId: t.sectionId,
-      listId: t.listId,
-      startY,
-      dy: 0,
-      overId: null,
-      position: null,
-    })
-  }
-
-  useEffect(() => {
-    if (!drag) return
-    const onMove = (e: PointerEvent) => {
-      const dy = e.clientY - drag.startY
-      const under = document.elementsFromPoint(e.clientX, e.clientY)
-      const row = under.map(el => el.closest<HTMLElement>('[data-task-row]')).find(el => el && el.dataset.taskRow !== drag.id)
-      const rect = row?.getBoundingClientRect()
-      const fraction = rect ? (e.clientY - rect.top) / rect.height : 0
-      const overId = row?.dataset.taskRow ?? null
-      const position = overId ? fraction < .27 ? 'before' : fraction > .73 ? 'after' : 'inside' : null
-      setDrag(previous => previous ? { ...previous, dy, overId, position } : null)
-    }
-    const onUp = (e: PointerEvent) => {
-      const destination = document.elementsFromPoint(e.clientX, e.clientY)
-        .map(el => el.closest<HTMLElement>('[data-move-list], [data-move-section]')).find(Boolean)
-      setDrag(null)
-      if (destination?.dataset.moveList)
-        void dispatch({ action: 'edit', id: drag.id, values: { listId: destination.dataset.moveList, sectionId: null, parentId: null } })
-      else if (destination?.dataset.moveSection) {
-        const section = w[destination.dataset.moveSection]
-        if (section?.kind === 'section') void dispatch({ action: 'edit', id: drag.id,
-          values: { listId: section.listId, sectionId: section.id, parentId: null } })
-      }
-      else if (drag.overId && drag.position)
-        void reorderToTarget(drag.id, drag.overId, drag.position)
-    }
-    const cancel = () => setDrag(null)
-    const preventScroll = (e: TouchEvent) => { if (touchRow.current && e.cancelable) e.preventDefault() }
-    window.addEventListener('touchmove', preventScroll, { passive: false })
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', cancel)
-    return () => {
-      window.removeEventListener('touchmove', preventScroll)
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', cancel)
-    }
-  }, [drag])
-
-  // Global keyboard shortcuts & roving focus navigation.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
@@ -1284,12 +1169,6 @@ export function WorkspaceView({
           setMarked(new Set())
           return
         }
-        if (quickMore) {
-          e.preventDefault()
-          setQuickMore(false)
-          quickRef.current?.blur()
-          return
-        }
         if (showFilters) {
           e.preventDefault()
           setShowFilters(false)
@@ -1322,7 +1201,7 @@ export function WorkspaceView({
       }
       if (e.key.toLowerCase() === 'n' && view !== 'done') {
         e.preventDefault()
-        focusQuick()
+        openDefaultDraft()
         return
       }
 
@@ -1385,58 +1264,61 @@ export function WorkspaceView({
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  function handleRowPointerDown(t: Task, e: ReactPointerEvent<HTMLDivElement>) {
-    if (e.pointerType !== 'touch') return
-    touchRow.current = { id: t.id, x: e.clientX, y: e.clientY }
-    if (flat || sortBy !== 'manual' || (e.target as HTMLElement).closest('.progress-ring, .row-actions, .row-date, .task-tags')) return
-    if (e.clientX < 20) return
-    const startY = e.clientY
-    if (longPressTimerRef.current !== null)
-      window.clearTimeout(longPressTimerRef.current)
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTimerRef.current = null
-      startDrag(t, startY)
-    }, 350)
-  }
-
-  function cancelLongPress() {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current)
-      longPressTimerRef.current = null
-    }
-  }
-
   function renderDraftRow(depth = 0) {
     if (!draft) return null
+    const { chips } = parseTaskInput(draft.title, now, inputZone, draft.ignoredTokens)
     return (
-      <div
-        className="task-row draft-row"
-        style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}
-      >
-        <span className="draft-ring" aria-hidden="true" />
-        <input
-          ref={draftInputRef}
-          className="draft-input"
-          aria-label="行内新建事项"
-          placeholder={
-            draft.parentId
-              ? '输入子事项标题，Enter 连续添加，Shift+Tab 取消缩进…'
-              : '输入待办标题，Enter 连续添加，Tab 缩进为子项…'
-          }
-          value={draft.title}
-          onChange={(e) =>
-            setDraft((prev) =>
-              prev ? { ...prev, title: e.target.value } : null,
-            )
-          }
-          onKeyDown={handleDraftKeyDown}
-          onPaste={(e) => void handleDraftPaste(e)}
-          onBlur={() => {
-            if (draft.title.trim()) void commitDraft(false)
-            else setDraft(null)
+      <Popover open={chips.length > 0}>
+        <PopoverAnchor asChild>
+          <div className="task-row draft-row" style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}>
+            <span className="progress-ring draft-ring" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20">
+                <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
+              </svg>
+            </span>
+            <input
+              ref={draftInputRef}
+              className="draft-input"
+              data-draft-focus
+              aria-label="行内新建事项"
+              placeholder={draft.parentId ? '输入子事项标题…' : '输入待办标题…'}
+              value={draft.title}
+              onChange={e => {
+                const title = e.target.value
+                setDraft(previous => previous ? { ...previous, title, ignoredTokens: new Set() } : null)
+              }}
+              onKeyDown={handleDraftKeyDown}
+              onPaste={e => void handleDraftPaste(e)}
+              onBlur={blurDraft}
+            />
+          </div>
+        </PopoverAnchor>
+        <PopoverContent align="start" sideOffset={5} aria-label="识别结果" data-draft-preview data-draft-focus
+          className="flex w-auto max-w-[min(24rem,calc(100vw-24px))] flex-wrap gap-1.5 p-2"
+          onOpenAutoFocus={e => e.preventDefault()} onCloseAutoFocus={e => e.preventDefault()}
+          onEscapeKeyDown={e => {
+            e.preventDefault()
+            if (e.target !== draftInputRef.current && (e.target as Element)?.closest('[data-draft-preview]')) {
+              e.stopPropagation()
+              draftInputRef.current?.focus()
+            }
           }}
-        />
-      </div>
+          onBlur={blurDraft}>
+          {chips.map(chip => {
+            const key = chip.field + ':' + chip.index
+            const enabled = !draft.ignoredTokens.has(key)
+            return <Button type="button" size="small" variant="outline" key={key} aria-pressed={enabled}
+              onPointerDown={e => e.preventDefault()}
+              onClick={() => setDraft(previous => {
+                if (!previous) return null
+                const ignoredTokens = new Set(previous.ignoredTokens)
+                if (ignoredTokens.has(key)) ignoredTokens.delete(key)
+                else ignoredTokens.add(key)
+                return { ...previous, ignoredTokens }
+              })}>{chip.text} {enabled ? '×' : '+'}</Button>
+          })}
+        </PopoverContent>
+      </Popover>
     )
   }
 
@@ -1457,18 +1339,13 @@ export function WorkspaceView({
           ]
         : [],
       trail = trailParts.join(' / '),
-      isEntering = enteringIds.has(t.id),
-      isDragging = drag?.id === t.id,
-      dropClass =
-        drag?.overId === t.id && drag.position
-          ? drag.position === 'before'
-            ? ' drop-before'
-            : drag.position === 'inside' ? ' drop-inside' : ' drop-after'
-          : ''
+      isEntering = enteringIds.has(t.id)
 
     return (
       <div
         key={t.id}
+        data-task-node={t.id}
+        data-drag-origin={dragPreview?.source.id === t.id ? '' : undefined}
         className={
           'task-node' +
           (isEntering ? ' is-entering' : '')
@@ -1482,51 +1359,37 @@ export function WorkspaceView({
             className={
               'task-row ' +
               (p.complete ? 'is-complete ' : '') +
-              (detail?.id === t.id || marked.has(t.id) ? 'is-selected' : '') +
-              (isDragging ? ' is-dragging' : '') +
-              dropClass
+              (detail?.id === t.id || marked.has(t.id) ? 'is-selected' : '')
             }
-            style={{
-              '--task-depth': Math.min(depth, 6),
-              ...(isDragging
-                ? { transform: `translateY(${drag.dy}px)` }
-                : undefined),
-            } as React.CSSProperties}
-            onPointerDown={e => { lastSwipe.current = null; handleRowPointerDown(t, e) }}
-            onPointerMove={e => {
-              const touch = touchRow.current
-              if (touch && (Math.abs(touch.x - e.clientX) > 8 || Math.abs(touch.y - e.clientY) > 8)) cancelLongPress()
+            data-drop-inside={insideTarget === t.id ? '' : undefined}
+            data-draggable={canDragTasks && rename?.id !== t.id ? '' : undefined}
+            style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}
+            onPointerDown={e => {
+              lastSwipe.current = null
+              const target = e.target as Element
+              if (e.pointerType === 'touch' && e.isPrimary && e.clientX > 20 &&
+                  !target.closest('input, [data-no-drag], button:not(.task-label)')) {
+                touchRow.current = { id: t.id, x: e.clientX, y: e.clientY }
+              }
+              drag.start(t, e)
             }}
             onPointerUp={e => {
-              cancelLongPress()
               const touch = touchRow.current
               touchRow.current = null
-              if (!touch || touch.x <= 20 || touch.id !== t.id || drag) return
+              if (!touch || e.pointerType !== 'touch' || touch.id !== t.id || drag.dragging()) return
               const dx = e.clientX - touch.x
               if (Math.abs(dx) < 65 || Math.abs(e.clientY - touch.y) > 28) return
               lastSwipe.current = t.id
               if (dx > 0 && !p.complete) void handleToggleTask(t, true)
               if (dx < 0) setRowMenu(t.id)
             }}
-            onPointerCancel={() => { touchRow.current = null; cancelLongPress() }}
-            onContextMenu={e => { e.preventDefault(); if (!drag) setRowMenu(t.id) }}
+            onPointerCancel={() => { touchRow.current = null }}
+            onContextMenu={e => {
+              if ((e.target as Element).closest('input')) return
+              e.preventDefault()
+              if (!drag.dragging() && !drag.holdingTouch()) setRowMenu(t.id)
+            }}
           >
-            {!flat && (
-              <button
-                type="button"
-                className="drag-handle"
-                aria-label={'拖动排序 ' + t.title}
-                disabled={sortBy !== 'manual'}
-                tabIndex={-1}
-                onPointerDown={(e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  startDrag(t, e.clientY)
-                }}
-              >
-                <GripVertical />
-              </button>
-            )}
             <Ring
               percent={p.percent}
               complete={p.complete}
@@ -1550,7 +1413,7 @@ export function WorkspaceView({
                 if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
               }} /> :
               <div className="task-copy">
-                <button className="task-label" onClick={e => {
+                <button className="task-label" data-drag-surface title={t.title} onClick={e => {
                   if (lastSwipe.current === t.id) { lastSwipe.current = null; return }
                   if (e.ctrlKey || e.metaKey || e.shiftKey) { selectTask(t.id, e.shiftKey); return }
                   if (e.detail === 0 || isMobileViewport) { open(t); return }
@@ -1565,7 +1428,7 @@ export function WorkspaceView({
                   <span className="task-name">{t.title}</span>
                   {!focusMode && (trail || t.repeat || t.notes.trim() || t.remindAt || pinned.has(t.id)) &&
                     <span className="task-meta">
-                      {trail && <span>{trail}</span>}
+                      {trail && <span className="task-trail" title={trail}>{trail}</span>}
                       {pinned.has(t.id) && <Pin aria-label="已置顶" />}
                       {t.repeat && <Repeat aria-label="重复事项" />}
                       {t.notes.trim() && <FileText aria-label="有备注" />}
@@ -1573,13 +1436,14 @@ export function WorkspaceView({
                     </span>}
                 </button>
                 {!focusMode && (t.tags.length > 0 || t.location) && <span className="task-tags task-meta">
-                  {t.location && <span><MapPin />{t.location}</span>}
+                  {t.location && <span title={t.location}><MapPin /><span>{t.location}</span></span>}
                   {t.tags.slice(0,2).map(label => <button key={label} aria-label={'筛选标签 ' + label}
-                    onClick={() => { setTag(tag === label ? '' : label); setShowFilters(true) }}><Hash />{label}</button>)}
+                    onClick={() => { setTag(tag === label ? '' : label); setShowFilters(true) }} title={label}><Hash /><span>{label}</span></button>)}
                   {t.tags.length > 2 && <span>+{t.tags.length - 2}</span>}
                 </span>}
               </div>}
             {date && <button className={'row-date' + (overdue ? ' overdue' : '')}
+              title={relativeDue(t, localZone, now)}
               aria-label={'改期 ' + t.title + '，' + relativeDue(t, localZone, now)}
               onClick={() => actionFor('date', [t])}>{relativeDue(t, localZone, now)}</button>}
             <div className="row-actions">
@@ -1587,24 +1451,6 @@ export function WorkspaceView({
                 <span className="count-pill" title={p.done + '/' + p.total}>
                   {p.done}/{p.total}
                 </span>
-              )}
-              {!flat && view !== 'done' && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      className="row-action-btn row-subtask-button"
-                      aria-label={'添加子事项 ' + t.title}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        openInlineDraft(t.sectionId, t.id)
-                      }}
-                    >
-                      <Plus />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>添加子事项</TooltipContent>
-                </Tooltip>
               )}
               <DropdownMenu open={rowMenu === t.id} onOpenChange={open => setRowMenu(open ? t.id : null)}>
                 <DropdownMenuTrigger asChild>
@@ -1690,6 +1536,10 @@ export function WorkspaceView({
     )
   }
 
+  function rootDraftHere(listId: string, sectionId: string | null) {
+    return draft?.listId === listId && draft.sectionId === sectionId && !draft.parentId && !draft.afterId
+  }
+
   function renderSiblings(rows: Task[], depth = 0) {
     return rows.map(t => <Fragment key={t.id}>
       {renderTask(t, depth)}
@@ -1705,9 +1555,11 @@ export function WorkspaceView({
   const detailActive = !!(detail && (detail.fresh || w[detail.id]))
   const mainInert = mobileMenu || (detailActive && isMobileViewport)
   const allTags = [...new Set(tasks.flatMap((t) => t.tags))].sort()
+  const showEmptyDropGroups = dragPreview?.source.kind === 'task'
 
   return (
     <div
+      ref={workspaceRef}
       className={
         'workspace density-' + displayPrefs.density + (displayPrefs.sidebar === 'closed' || focusMode ? ' sidebar-collapsed ' : ' ') + (detailActive && !detailClosing ? 'with-details' : '')
       }
@@ -1746,6 +1598,7 @@ export function WorkspaceView({
       />
       <nav
         className={'sidebar' + (mobileMenu ? ' visible' : '')}
+        data-drag-scroll
         aria-label="工作区导航"
         inert={(isMobileViewport ? !mobileMenu : (displayPrefs.sidebar === 'closed' || focusMode)) || undefined}
       >
@@ -1794,10 +1647,16 @@ export function WorkspaceView({
           </header>
           {lists.map((l) => (
             <div
-              className={'list-nav ' + (selected?.id === l.id ? 'active' : '')} data-move-list={l.id}
+              className={'list-nav ' + (selected?.id === l.id ? 'active' : '')}
+              data-drop-task={l.id}
+              data-sort-list={l.inbox ? undefined : l.id}
+              data-drop-inside={insideTarget === l.id ? '' : undefined}
+              data-drag-origin={dragPreview?.source.id === l.id ? '' : undefined}
+              onPointerDown={e => drag.start(l, e)}
+              onContextMenu={e => { if (drag.holdingTouch() || drag.dragging()) e.preventDefault() }}
               key={l.id}
             >
-              <button className="nav-item" onClick={() => pick(l.id)}>
+              <button className="nav-item" data-drag-surface={l.inbox ? undefined : ''} onClick={() => pick(l.id)}>
                 {l.inbox ? <Inbox /> : <FolderClosed />}
                 <span>{l.title}</span>
               </button>
@@ -1832,6 +1691,7 @@ export function WorkspaceView({
       </nav>
       <main
         className="main"
+        data-drag-scroll
         ref={mainRef}
         inert={mainInert || undefined}
         style={
@@ -1862,10 +1722,8 @@ export function WorkspaceView({
                   ? ((data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)) + ' 项待同步'
                   : error ? '等待同步' : data?.initialized ? <span className="sr-only">已同步</span> : '正在连接'}
             </span>
-            <Button variant="ghost" size="icon" aria-label="搜索事项" aria-expanded={searchOpen}
-              onClick={() => searchOpen ? (setSearchOpen(false), setQuery('')) : focusSearch()}>
-              <Search />
-            </Button>
+            {view !== 'done' && <Button variant="ghost" size="icon" aria-label="添加事项"
+              disabled={!inbox} onClick={openDefaultDraft}><Plus /></Button>}
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="视图选项"><MoreHorizontal /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end"><DropdownMenuGroup>
@@ -1882,7 +1740,6 @@ export function WorkspaceView({
                 {!flat && <DropdownMenuItem onSelect={() => setSortBy(sortBy === 'manual' ? 'due' : sortBy === 'due' ? 'title' : 'manual')}>
                   {sortBy === 'manual' ? '按日期排序' : sortBy === 'due' ? '按标题排序' : '恢复手动排序'}
                 </DropdownMenuItem>}
-                {inbox && view !== 'done' && <DropdownMenuItem onSelect={() => newTask()}><Plus />新建并填写详情</DropdownMenuItem>}
                 {selected && <DropdownMenuItem onSelect={() => setManage({ kind: 'section' })}><ListPlus />添加分区</DropdownMenuItem>}
                 {!flat && <>
                   <DropdownMenuItem onSelect={() => changeCollapsed(visible.filter(t => children(w,t.id).length > 0).map(t => t.id), false)}>全部展开</DropdownMenuItem>
@@ -1891,15 +1748,18 @@ export function WorkspaceView({
               </DropdownMenuGroup></DropdownMenuContent>
             </DropdownMenu>
           </div>
-          {searchOpen && <div className="search view-search">
-            <Search /><input ref={searchRef} aria-label="搜索事项" placeholder="搜索事项"
+          <div className="search view-search" role="search">
+            <Search aria-hidden="true" />
+            <TextInput ref={searchRef} type="search" aria-label="搜索事项" placeholder="搜索当前视图…"
               value={query} onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
-                e.stopPropagation()
-                setQuery('')
-                setSearchOpen(false)
-              } }} />
-          </div>}
+              onKeyDown={e => {
+                if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setQuery('')
+                }
+              }} />
+          </div>
           <Collapsible open={showFilters}>
             <div className="filters">
               <Tag />
@@ -1996,117 +1856,6 @@ export function WorkspaceView({
             <Button size="small" variant="ghost" onClick={() => requestDelete(selectedTasks)}>删除</Button>
             <Button size="small" variant="ghost" onClick={() => setMarked(new Set())}>取消选择</Button>
           </div>}
-          {view !== 'done' && (
-            <form
-              className={'quick-add-box' + (mobileAdd ? ' mobile-composer-open' : '')}
-              style={{ '--keyboard-inset': keyboardInset + 'px' } as React.CSSProperties}
-              onSubmit={add}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.stopPropagation()
-                  setQuickMore(false)
-                  setMobileAdd(false)
-                  quickRef.current?.blur()
-                }
-              }}
-            >
-              <div className="quick-add">
-                <Plus />
-                <input
-                  ref={quickRef}
-                  aria-label="快速添加事项"
-                  placeholder="添加一项待办…"
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault()
-                  }}
-                  value={quick}
-                  onChange={e => { setQuick(e.target.value); setIgnoredTokens(new Set()) }}
-                  onPaste={e => {
-                    const lines = textLines(e.clipboardData.getData('text/plain'))
-                    if (lines.length < 2 || quick.trim()) return
-                    e.preventDefault()
-                    void addQuick(lines)
-                  }}
-                  disabled={!inbox}
-                />
-                <button
-                  type="button"
-                  aria-label="展开快速添加选项"
-                  aria-expanded={quickMore}
-                  onClick={() => {
-                    const next = !quickMore
-                    setQuickMore(next)
-                    if (next)
-                      requestAnimationFrame(() => quickRef.current?.focus())
-                  }}
-                  disabled={!inbox}
-                >
-                  <SlidersHorizontal />
-                </button>
-                <button aria-label="添加事项" disabled={!quick.trim()}><CornerDownLeft /></button>
-                <button type="button" className="mobile-only" aria-label="收起添加框" onClick={() => setMobileAdd(false)}><X /></button>
-              </div>
-              {preview.chips.length > 0 && <div className="parsed-options">
-                {preview.chips.map(chip => {
-                  const key = chip.field + ':' + chip.index
-                  return <Button type="button" size="small" variant="outline" key={key}
-                    aria-pressed={!ignoredTokens.has(key)} onClick={() => setIgnoredTokens(previous => {
-                      const next = new Set(previous)
-                      if (next.has(key)) next.delete(key)
-                      else next.add(key)
-                      return next
-                    })}>{chip.text} {ignoredTokens.has(key) ? '+' : '×'}</Button>
-                })}
-              </div>}
-              <Collapsible open={quickMore}>
-                <div className="quick-extras">
-                  <DatePicker
-                    ariaLabel="快速设置截止日期"
-                    value={quickDue || null}
-                    onChange={(d) => setQuickDue(d ?? '')}
-                    compact
-                  />
-                  <input
-                    aria-label="快速设置地点"
-                    placeholder="地点"
-                    value={quickLocation}
-                    onChange={(e) => setQuickLocation(e.target.value)}
-                  />
-                  <input
-                    aria-label="快速设置标签"
-                    placeholder="标签（逗号分隔）"
-                    value={quickTags}
-                    onChange={(e) => setQuickTags(e.target.value)}
-                  />
-                  {selected && sections.length > 0 && (
-                    <Select
-                      value={quickSection || NO_SECTION}
-                      onValueChange={(v) =>
-                        setQuickSection(v === NO_SECTION ? '' : v)
-                      }
-                    >
-                      <SelectTrigger
-                        aria-label="快速选择分区"
-                        className="w-full h-8"
-                      >
-                        <SelectValue placeholder="未分区" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value={NO_SECTION}>未分区</SelectItem>
-                          {sections.map((s) => (
-                            <SelectItem key={s.id} value={s.id}>
-                              {s.title}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </div>
-              </Collapsible>
-            </form>
-          )}
           {flat ? (
             <>
               {smartGroups[view] ? smartGroups[view].map(group => {
@@ -2114,38 +1863,49 @@ export function WorkspaceView({
                   data?.completionTimes?.[t.id], currentRetained.has(t.id), localZone, now) === group)
                 return rows.length > 0 && foldableGroup(group, group, rows.map(t => renderTask(t)))
               }) : visible.map(t => renderTask(t))}
-              {draft && !draft.parentId && renderDraftRow(0)}
+              {draft && renderDraftRow()}
             </>
           ) : view === 'all' ? (
             <>{lists.map(list => {
               const listTasks = visible.filter(t => t.listId === list.id && !t.parentId)
-              if (!listTasks.length) return null
+              if (!listTasks.length && draft?.listId !== list.id && !showEmptyDropGroups) return null
               return foldableGroup(list.id, list.title, <>
                 {renderSiblings(listTasks.filter(t => !t.sectionId))}
+                {rootDraftHere(list.id, null) && renderDraftRow()}
                 {all.filter((section): section is Section => section.kind === 'section' && section.listId === list.id)
                   .map(section => {
                     const rows = listTasks.filter(t => t.sectionId === section.id)
-                    return rows.length > 0 && foldableGroup(section.id, section.title, renderSiblings(rows))
+                    const hasDraft = rootDraftHere(list.id, section.id)
+                    return (rows.length > 0 || hasDraft || showEmptyDropGroups) && foldableGroup(section.id, section.title, <>
+                      {renderSiblings(rows)}
+                      {hasDraft && renderDraftRow()}
+                    </>)
                   })}
               </>)
-            })}{draft && !draft.parentId && !draft.afterId && renderDraftRow()}</>
+            })}</>
           ) : (
             [null, ...sections].map((section) => {
               const secId = section?.id ?? null
               const roots = visible.filter(
                 (t) => !t.parentId && t.sectionId === secId,
               )
-              const hasDraftHere =
-                draft && !draft.parentId && !draft.afterId && draft.sectionId === secId
+              const hasDraftHere = !!selected && rootDraftHere(selected.id, secId)
               return (
                 <section
                   className="task-section"
+                  data-task-group={secId ?? ''}
                   key={section?.id ?? 'unsectioned'}
                 >
                   {(section || roots.length > 0 || hasDraftHere) && (
-                    <header data-move-section={section?.id}>
+                    <header data-drop-task={section?.id ?? selected?.id}
+                      data-sort-section={section?.id}
+                      data-drag-origin={section && dragPreview?.source.id === section.id ? '' : undefined}
+                      data-drop-inside={insideTarget && insideTarget === (section?.id ?? selected?.id) ? '' : undefined}
+                      onPointerDown={section ? e => drag.start(section, e) : undefined}
+                      onContextMenu={e => { if (drag.holdingTouch() || drag.dragging()) e.preventDefault() }}>
                       <h2>
-                        <button className="group-toggle" aria-expanded={!closedGroups.has(secId ?? 'root')}
+                        <button className="group-toggle" data-drag-surface={section ? '' : undefined}
+                          aria-expanded={!closedGroups.has(secId ?? 'root')}
                           onClick={() => setClosedGroups(previous => {
                             const next = new Set(previous), id = secId ?? 'root'
                             if (next.has(id)) next.delete(id)
@@ -2158,12 +1918,6 @@ export function WorkspaceView({
                       </h2>
                       {section && (
                         <div>
-                          <button
-                            aria-label={'在' + section.title + '中添加事项'}
-                            onClick={() => newTask(section.id)}
-                          >
-                            <Plus />
-                          </button>
                           <button
                             aria-label={'管理 ' + section.title}
                             onClick={() =>
@@ -2187,7 +1941,7 @@ export function WorkspaceView({
                       onClick={(e) => {
                         if (
                           e.target !== e.currentTarget ||
-                          drag ||
+                          drag.dragging() ||
                           detailActive ||
                           window.getSelection()?.toString()
                         )
@@ -2215,7 +1969,7 @@ export function WorkspaceView({
                       : '暂无事项'}
               </h2>
               {!filtering && view !== 'done' && (
-                <p>在上方输入或点击下方空白处直接添加待办。</p>
+                <p>点击右上角加号或下方空白处添加待办。</p>
               )}
             </div>
           )}
@@ -2223,10 +1977,11 @@ export function WorkspaceView({
             <div
               className="canvas-blank-zone"
               data-blank-add="root"
+              data-task-end-gap
               onClick={(e) => {
                 if (
                   e.target !== e.currentTarget ||
-                  drag ||
+                  drag.dragging() ||
                   detailActive ||
                   window.getSelection()?.toString()
                 )
@@ -2258,14 +2013,27 @@ export function WorkspaceView({
           )}
         </div>
       </main>
-      {view !== 'done' && !mobileAdd && !mainInert && <Button className="mobile-only mobile-compose"
-        onClick={focusQuick} disabled={!inbox}><Plus />添加事项</Button>}
+      {dragPreview && createPortal(
+        <div className="drag-overlay" aria-hidden="true">
+          {dropLine && <div className="drag-drop-line"
+            style={{ left: dropLine.x, top: dropLine.y, width: dropLine.width }} />}
+          <div className="drag-preview" style={{
+            left: Math.max(8, Math.min(dragPreview.point.x + 12, window.innerWidth - 208)),
+            top: Math.max(8, Math.min(dragPreview.point.y + 12, window.innerHeight - 48)),
+          }}>
+            {dragPreview.source.title}
+          </div>
+        </div>, document.body,
+      )}
       {palette && <Modal title="命令面板" close={() => setPalette(false)}>
         <Command><CommandInput placeholder="搜索任务、列表或命令…" aria-label="搜索命令" />
           <CommandList><CommandEmpty>没有匹配的结果</CommandEmpty>
             <CommandGroup heading="操作">
               {([
-                ['快速添加', () => { if (view === 'done') pick('inbox', focusQuick); else focusQuick() }],
+                ['快速添加', () => {
+                  if (view === 'done') pick('inbox', () => openInlineDraft(null, null, inbox?.id))
+                  else openDefaultDraft()
+                }],
                 ['搜索当前视图', focusSearch], ['快捷键', () => setHelp(true)],
                 ['回收站', () => setTrashOpen(true)], ['模板', () => setTemplatesOpen(true)],
                 ['新建智能列表', () => setSmartEditor('new')],

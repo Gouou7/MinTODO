@@ -2,8 +2,51 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { changePreferences, changesSince, head, initialize, mutate, openStore, preferences, trash, workspace } from '../server/store.ts'
-import { prepare, progress, type Input, type Task } from '../shared/model.ts'
+import { prepare, progress, type Input, type Task, type Workspace } from '../shared/model.ts'
 import { parseTaskInput, reschedule } from '../src/lib/taskInput.ts'
+import { dropCommand } from '../src/lib/workspaceDrop.ts'
+
+test('drop commands preserve task trees and validate the requested placement', () => {
+  const inbox = randomUUID(), list = randomUUID(), section = randomUUID()
+  const otherList = randomUUID(), otherSection = randomUUID()
+  const a = randomUUID(), child = randomUUID(), leaf = randomUUID(), b = randomUUID()
+  const items: Input[] = [
+    { action: 'create', id: inbox, kind: 'list', values: { title: '收件箱' } },
+    { action: 'create', id: list, kind: 'list', values: { title: '出行' } },
+    { action: 'create', id: otherList, kind: 'list', values: { title: '购物' } },
+    { action: 'create', id: section, kind: 'section', values: { title: '途中', listId: list } },
+    { action: 'create', id: otherSection, kind: 'section', values: { title: '返程', listId: list } },
+    { action: 'create', id: a, values: { title: 'A', listId: inbox } },
+    { action: 'create', id: child, values: { title: 'A1', parentId: a } },
+    { action: 'create', id: leaf, values: { title: 'A1a', parentId: child } },
+    { action: 'create', id: b, values: { title: 'B', listId: list, sectionId: section } },
+  ]
+  let w = items.reduce<Workspace>((current, input) => prepare(current, input, 0).result, {})
+  w[inbox] = { ...w[inbox], kind: 'list', inbox: true }
+  const drop = (source: string, target: string, side?: 'before' | 'after') => dropCommand(
+    w, new Set(), w[source], side ? { kind: 'relative', id: target, side } : { kind: 'inside', id: target },
+  )
+  assert.equal(drop(a, leaf), null)
+  w = prepare(w, drop(child, a, 'after')!, 0).result
+  assert.equal((w[child] as Task).parentId, null)
+  const inside = drop(child, b)!
+  w = prepare(w, inside, 0).result
+  assert.equal((w[child] as Task).parentId, b)
+  assert.equal((w[leaf] as Task).parentId, child)
+  assert.equal((w[leaf] as Task).listId, list)
+  assert.equal((w[leaf] as Task).sectionId, section)
+  assert.equal(drop(child, b), null)
+  const repeat = { repeat: 'day', due: '2030-04-09' }
+  w = prepare(w, { action: 'edit', id: a, values: repeat }, 0).result
+  w = prepare(w, { action: 'edit', id: leaf, values: repeat }, 0).result
+  assert.equal(drop(child, a), null)
+  assert.equal(drop(section, list, 'after'), null)
+  assert.equal(drop(inbox, list, 'after'), null)
+  w = prepare(w, drop(otherList, list, 'before')!, 0).result
+  assert.ok(w[otherList].order < w[list].order)
+  w = prepare(w, drop(otherSection, section, 'before')!, 0).result
+  assert.ok(w[otherSection].order < w[section].order)
+})
 
 test('completion timestamps, batch undo, preference patches and trash stay scoped to the account', () => {
   const db = openStore(':memory:')
