@@ -41,7 +41,7 @@ try {
   await expect(
     p.getByRole('heading', { name: '收件箱', exact: true }),
   ).toBeVisible()
-  await p.evaluate(() => navigator.serviceWorker.ready)
+  await p.waitForFunction(() => navigator.serviceWorker.controller !== null)
   const state = await p.evaluate(() =>
     fetch('/api/auth/state').then((r) => r.json()),
   )
@@ -113,13 +113,13 @@ try {
     (await invoke(ro, 'get_subtree', { id: root }))[0].progress.percent,
     50,
   )
-  await expect(p.getByText('50%', { exact: true })).toBeVisible({
+  await expect(p.getByText('1/2', { exact: true })).toBeVisible({
     timeout: 15000,
   })
   await p.getByRole('button', { name: '准备旅行，1/2，完成' }).click()
   await p.getByRole('button', { name: '撤销上次勾选' }).click()
-  await expect(p.getByText('50%', { exact: true })).toBeVisible()
-  await expect(p.getByText('已同步', { exact: true })).toBeVisible()
+  await expect(p.getByText('1/2', { exact: true })).toBeVisible()
+  await expect(p.getByTitle('已同步', { exact: true })).toBeVisible()
   assert.equal(
     (await invoke(ro, 'get_subtree', { id: root }))[0].progress.done,
     1,
@@ -127,12 +127,10 @@ try {
   // A second online client edits the same field while the installed PWA is offline.
   await context.setOffline(true)
   await p.reload()
-  await expect(
-    p.getByRole('heading', { name: '收件箱', exact: true }),
-  ).toBeVisible()
+  await expect(p.getByRole('heading', { name: '收件箱', exact: true })).toBeVisible()
   await p.getByRole('button', { name: '准备旅行', exact: true }).click()
   await p.getByLabel('标题', { exact: true }).fill('本机旅行计划')
-  await p.getByRole('button', { name: '保存事项' }).click()
+  await p.getByRole('button', { name: '关闭详情', exact: true }).click()
   await p.getByRole('textbox', { name: '快速添加事项' }).fill('离线新增')
   await p.getByRole('textbox', { name: '快速添加事项' }).press('Enter')
   await expect(
@@ -140,11 +138,11 @@ try {
   ).toBeVisible()
   await change('edit', root, { title: '远程旅行计划' })
   await context.setOffline(false)
-  await expect(p.getByText('同步冲突', { exact: true })).toBeVisible({
+  await expect(p.getByRole('alert').getByText('同步冲突', { exact: true })).toBeVisible({
     timeout: 15000,
   })
   await p.getByRole('button', { name: '保留本机修改' }).click()
-  await expect(p.getByText('已同步', { exact: true })).toBeVisible({
+  await expect(p.getByTitle('已同步', { exact: true })).toBeVisible({
     timeout: 15000,
   })
   assert.equal(
@@ -169,7 +167,7 @@ try {
   await phone.getByLabel('用户名').fill('Tester')
   await phone.getByLabel('密码', { exact: true }).fill('Test-Only-Password')
   await phone.getByRole('button', { name: '登录工作区' }).click()
-  await expect(phone.getByText('50%', { exact: true })).toBeVisible()
+  await expect(phone.getByText('1/2', { exact: true })).toBeVisible()
   await phone.getByRole('button', { name: '打开导航' }).click()
   await phone.getByRole('button', { name: '新建列表' }).click()
   await phone.getByLabel('列表名称').fill('周末')
@@ -186,7 +184,8 @@ try {
       path: join(process.env.PREVIEW_DIR, 'mobile.png'),
     })
   }
-  await phone.getByRole('button', { name: '添加分区' }).click()
+  await phone.getByRole('button', { name: '视图选项' }).click()
+  await phone.getByRole('menuitem', { name: '添加分区' }).click()
   await phone.getByLabel('分区名称').fill('出发前')
   await phone.getByRole('button', { name: '保存分区' }).click()
   await phone.getByRole('button', { name: '在出发前中添加事项' }).click()
@@ -194,9 +193,10 @@ try {
   await phone.getByLabel('截止日期').fill('2030-04-09')
   await phone.getByLabel('时间', { exact: true }).fill('08:45')
   await phone.getByLabel('提醒时间').fill('2030-04-09T08:15')
+  await phone.getByText('更多属性', { exact: true }).click()
   await phone.getByLabel('地点', { exact: true }).fill('成都')
   await phone.getByLabel('标签', { exact: true }).fill('出行，周末')
-  await phone.getByRole('button', { name: '保存事项' }).click()
+  await phone.getByRole('button', { name: '新建事项' }).click()
   await expect
     .poll(async () => (await invoke(ro, 'search_tasks', { tag: '出行' })).total)
     .toBe(1)
@@ -220,7 +220,13 @@ try {
   await mp.getByLabel('用户名').fill('Tester')
   await mp.getByLabel('密码', { exact: true }).fill('Test-Only-Password')
   await mp.getByRole('button', { name: '登录工作区' }).click()
-  await expect(mp.getByText('50%', { exact: true })).toBeVisible()
+  await expect(mp.getByText('1/2', { exact: true })).toBeVisible()
+  await expect(mp.getByRole('button', { name: '订车票', exact: true })).toBeVisible()
+  await mp.getByRole('button', { name: '折叠 本机旅行计划' }).click()
+  await expect(mp.getByRole('button', { name: '订车票', exact: true })).toBeHidden()
+  await expect.poll(async () => (await call('/account/preferences')).data.collapsedTaskIds).toContain(root)
+  await mp.reload()
+  await expect(mp.getByRole('button', { name: '展开 本机旅行计划' })).toBeVisible()
   await mp.getByRole('button', { name: '展开 本机旅行计划' }).click()
   await expect(mp.getByRole('button', { name: '收拾行李', exact: true })).toBeVisible()
   await mp.getByRole('button', { name: '收拾行李', exact: true }).click()
@@ -231,9 +237,19 @@ try {
   await mp.getByRole('button', { name: '关闭详情' }).click()
   await expect(mp.getByRole('complementary', { name: '事项详情' })).toBeHidden()
   await mp.getByRole('button', { name: '本机旅行计划，1/2，完成' }).click()
-  await expect(mp.getByRole('status')).toContainText('及 2 个子项')
+  await expect(mp.getByText('已完成「本机旅行计划」及 2 个子项', { exact: true })).toBeVisible()
+  await expect(mp.getByRole('button', { name: '本机旅行计划，2/2，重开' })).toBeVisible()
   await mp.getByRole('button', { name: '撤销上次勾选' }).click()
-  await expect(mp.getByText('50%', { exact: true })).toBeVisible()
+  await expect(mp.getByText('1/2', { exact: true })).toBeVisible()
+  await mp.getByRole('button', { name: '本机旅行计划，1/2，完成' }).click()
+  const sidebar = mp.getByRole('navigation', { name: '工作区导航' })
+  await sidebar.getByRole('button', { name: /^全部/ }).click()
+  await sidebar.getByRole('button', { name: '收件箱', exact: true }).click()
+  await expect(mp.getByRole('button', { name: '本机旅行计划', exact: true })).toBeHidden()
+  await mp.getByRole('button', { name: /Tester/ }).click()
+  await mp.getByRole('switch', { name: '显示已完成任务' }).click()
+  await mp.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(mp.getByRole('button', { name: '本机旅行计划，2/2，重开' })).toBeVisible()
   // Apple-style blank-area inline add: click blank zone, Enter to add continuously, Esc to discard empty draft.
   await mp.locator('[data-blank-add="root"]').click()
   const inlineInput = mp.getByRole('textbox', { name: '行内新建事项' })

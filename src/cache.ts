@@ -6,7 +6,10 @@ import {
   prepare,
   validateWorkspace,
   DomainError,
+  equal,
 } from '../shared/model.ts'
+import { completionDelta, type CompletionDelta, type CompletionTimes } from '../shared/completions.ts'
+import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences } from '../shared/preferences.ts'
 import type {
   Delta,
   Input,
@@ -41,7 +44,14 @@ export async function api<T = any>(
   if (!r.ok) throw new ApiError(r.status, json.error || '请求失败')
   return json as T
 }
-type Pending = { mutation: Mutation; delta: Delta[]; undoDelta?: Delta[] }
+type Pending = {
+  mutation: Mutation
+  delta: Delta[]
+  undoDelta?: Delta[]
+  undoTimes?: CompletionTimes
+  completion?: CompletionDelta
+}
+type UndoEntry = { op: string; id: string; delta: Delta[]; completion?: CompletionDelta }
 export type Local = {
   uid: string
   cursor: number
@@ -50,7 +60,12 @@ export type Local = {
   confirmed: Workspace
   view: Workspace
   queue: Pending[]
-  undo?: { op: string; id: string; delta: Delta[] }
+  undo?: UndoEntry
+  undoHistory?: UndoEntry[]
+  completionTimes?: CompletionTimes
+  confirmedCompletionTimes?: CompletionTimes
+  preferences?: Preferences
+  preferenceQueue?: PreferenceChange[]
   conflict?: string
 }
 const db = new Dexie('mintodo-v1') as Dexie & { accounts: Table<Local, string> }
@@ -65,6 +80,7 @@ const empty = (uid: string): Local => ({
 })
 function rebuild(row: Local) {
   let view = row.confirmed
+  const times = { ...row.confirmedCompletionTimes }
   for (const pending of row.queue) {
     const next = applyDelta(view, pending.delta)
     try {
@@ -75,9 +91,19 @@ function rebuild(row: Local) {
       if (e instanceof DomainError) break
       throw e
     }
+    const completion = completionDelta(view, next, times,
+      pending.mutation.occurredAt ?? new Date().toISOString(), pending.undoTimes)
+    updateCompletionTimes(times, completion.after)
     view = next
   }
   row.view = view
+  row.completionTimes = times
+}
+function updateCompletionTimes(times: CompletionTimes, updates: CompletionTimes) {
+  for (const [id, at] of Object.entries(updates)) {
+    if (at) times[id] = at
+    else delete times[id]
+  }
 }
 async function write(uid: string, fn: (s: Local) => void) {
   await db.transaction('rw', db.accounts, async () => {
@@ -89,6 +115,8 @@ async function write(uid: string, fn: (s: Local) => void) {
 export async function edit(uid: string, input: Input, original?: Fields) {
   await write(uid, (row) => {
     const undo = input.action === 'undo' ? row.undo : undefined
+    if (input.action === 'undo' && (!undo || (input.target && input.target !== undo.op)))
+      throw new DomainError('该操作已无法撤销', 409)
     const { mutation, result, changes } = prepare(
       row.view,
       { ...input, ...(undo ? { target: undo.op } : {}) },
@@ -100,11 +128,20 @@ export async function edit(uid: string, input: Input, original?: Fields) {
       if (guard?.fields) Object.assign(guard.fields, original)
       else mutation.guards.push({ id: input.id, fields: original })
     }
+    if (!changes.length) return
+    mutation.occurredAt = new Date().toISOString()
+    const times = row.completionTimes ??= {}
+    const undoTimes = undo ? undo.completion?.before ?? {} : undefined
+    const completion = completionDelta(row.view, result, times, mutation.occurredAt, undoTimes)
+    updateCompletionTimes(times, completion.after)
     row.view = result
-    row.queue.push({ mutation, delta: changes, undoDelta: undo?.delta })
-    if (input.action === 'toggle')
-      row.undo = { op: mutation.opId, id: input.id, delta: changes }
-    else delete row.undo
+    row.queue.push({ mutation, delta: changes, undoDelta: undo?.delta, undoTimes, completion })
+    const history = [...(row.undoHistory ?? (row.undo ? [row.undo] : []))]
+    if (undo) history.pop()
+    else if (input.kind === undefined || input.kind === 'task')
+      history.push({ op: mutation.opId, id: input.id, delta: changes, completion })
+    row.undoHistory = history.slice(-20)
+    row.undo = row.undoHistory.at(-1)
   })
 }
 export function undoLast(row: Local) {
@@ -117,19 +154,22 @@ export function undoLast(row: Local) {
 }
 export const forgetCache = (uid: string) => db.accounts.delete(uid)
 export async function pendingCount(uid: string) {
-  return (await db.accounts.get(uid))?.queue.length ?? 0
+  const row = await db.accounts.get(uid)
+  return (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0)
 }
 type Sync = {
   cursor: number
   anchor?: string
   workspace?: Workspace
   updates?: Record<string, Workspace[string] | null>
+  completionTimes?: CompletionTimes
 }
 async function pull(uid: string) {
   const row = await db.accounts.get(uid)
+  const initialized = row?.initialized && row.confirmedCompletionTimes !== undefined
   const result = await api<Sync>(
     '/sync' +
-      (row?.initialized
+      (initialized
         ? '?since=' + row.cursor + (row.anchor ? '&anchor=' + row.anchor : '')
         : ''),
     'GET',
@@ -146,7 +186,11 @@ async function pull(uid: string) {
   await write(uid, (s) => {
     if (s.initialized && (s.cursor !== row?.cursor || s.anchor !== row?.anchor))
       return
-    if (result.workspace) s.confirmed = result.workspace
+    if (result.workspace) {
+      s.confirmed = result.workspace
+      s.confirmedCompletionTimes = {}
+    }
+    updateCompletionTimes(s.confirmedCompletionTimes ??= {}, result.completionTimes ?? {})
     for (const [id, value] of Object.entries(result.updates ?? {})) {
       if (value) s.confirmed[id] = value
       else delete s.confirmed[id]
@@ -273,17 +317,74 @@ export async function resolveConflict(uid: string, local: boolean) {
         s.cursor,
         first.undoDelta,
       )
-      s.queue[0] = { mutation, delta: changes, undoDelta: first.undoDelta }
-      if (s.undo?.op === first.mutation.opId)
-        s.undo = { id: mutation.command.id, op: mutation.opId, delta: changes }
+      mutation.occurredAt = first.mutation.occurredAt
+      const completion = completionDelta(s.confirmed, applyDelta(s.confirmed, changes),
+        s.confirmedCompletionTimes ?? {}, mutation.occurredAt ?? new Date().toISOString(),
+        first.undoTimes)
+      s.queue[0] = { ...first, mutation, delta: changes, completion }
+      s.undoHistory = (s.undoHistory ?? (s.undo ? [s.undo] : [])).map(entry =>
+        entry.op === first.mutation.opId
+          ? { id: mutation.command.id, op: mutation.opId, delta: changes, completion }
+          : entry)
+      s.undo = s.undoHistory.at(-1)
     } else {
       s.queue.shift()
-      if (s.undo?.op === first.mutation.opId) delete s.undo
+      s.undoHistory = (s.undoHistory ?? (s.undo ? [s.undo] : []))
+        .filter(entry => entry.op !== first.mutation.opId)
+      s.undo = s.undoHistory.at(-1)
     }
     delete s.conflict
     rebuild(s)
   })
 }
+export function effectivePreferences(data?: Local) {
+  return (data?.preferenceQueue ?? []).reduce(applyPreference, data?.preferences ?? defaultPreferences)
+}
+
+export async function savePreference(uid: string, change: Omit<PreferenceChange, 'opId'>) {
+  await write(uid, row => {
+    (row.preferenceQueue ??= []).push({ ...change, opId: crypto.randomUUID() })
+  })
+  void syncPreferences(uid).catch(() => {})
+}
+
+const preferenceSync = new Map<string, Promise<void>>()
+function syncPreferences(uid: string): Promise<void> {
+  const active = preferenceSync.get(uid)
+  if (active) return active
+  async function work() {
+    if (!navigator.onLine) return
+    let next = await api<Preferences>('/account/preferences', 'GET', undefined, uid)
+    for (;;) {
+      const row = await db.accounts.get(uid)
+      const change = row?.preferenceQueue?.[0]
+      if (!change) break
+      const newTasks = new Set(row.queue.flatMap(p => p.delta
+        .filter(d => !d.before && d.after?.kind === 'task').map(d => d.id)))
+      if ((change.collapsed ?? []).concat(change.pinned ? [change.pinned] : [])
+        .some(([id, enabled]) => enabled && newTasks.has(id) && !row.confirmed[id]))
+        break
+      next = await api<Preferences>('/account/preferences', 'PATCH', change, uid)
+      await write(uid, latest => {
+        latest.preferences = next
+        latest.preferenceQueue = latest.preferenceQueue?.filter(p => p.opId !== change.opId)
+      })
+    }
+    await db.transaction('rw', db.accounts, async () => {
+      const row = (await db.accounts.get(uid)) ?? empty(uid)
+      if (equal(row.preferences, next)) return
+      row.preferences = next
+      await db.accounts.put(row)
+    })
+  }
+  const task = (async () => {
+    if (navigator.locks) await navigator.locks.request('mintodo-preferences-' + uid, work)
+    else await work()
+  })().finally(() => preferenceSync.delete(uid))
+  preferenceSync.set(uid, task)
+  return task
+}
+
 export function useWorkspace(uid: string, onAuth: () => void) {
   const [data, setData] = useState<Local>(),
     [error, setError] = useState(''),
@@ -296,6 +397,7 @@ export function useWorkspace(uid: string, onAuth: () => void) {
     const refresh = async () => {
       if (!alive) return
       setOffline(!navigator.onLine)
+      void syncPreferences(uid).catch(() => {})
       try {
         await sync(uid)
         if (alive) setError('')

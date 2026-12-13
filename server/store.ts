@@ -11,6 +11,8 @@ import {
   progress,
 } from '../shared/model.ts'
 import type { Delta, Entity, Mutation, Workspace } from '../shared/model.ts'
+import { completionDelta, type CompletionTimes } from '../shared/completions.ts'
+import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences } from '../shared/preferences.ts'
 
 export function openStore(file: string) {
   if (file !== ':memory:')
@@ -21,7 +23,7 @@ export function openStore(file: string) {
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
   )
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-  if (version > 3) {
+  if (version > 4) {
     db.close()
     throw new Error('数据库版本高于当前程序支持的版本')
   }
@@ -52,6 +54,16 @@ export function openStore(file: string) {
     ALTER TABLE deliveries ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
     PRAGMA user_version=3;
     COMMIT;`)
+  if (version < 4)
+    db.exec(`BEGIN IMMEDIATE;
+    CREATE TABLE preferences(uid TEXT PRIMARY KEY REFERENCES users, data TEXT NOT NULL);
+    CREATE TABLE preference_operations(uid TEXT NOT NULL REFERENCES users, op TEXT NOT NULL, PRIMARY KEY(uid, op));
+    CREATE TABLE task_completion(uid TEXT NOT NULL REFERENCES users, id TEXT NOT NULL, at TEXT, seq INTEGER NOT NULL, PRIMARY KEY(uid, id));
+    CREATE INDEX task_completion_seq ON task_completion(uid, seq);
+    CREATE TABLE trash(uid TEXT NOT NULL REFERENCES users, op TEXT NOT NULL, deleted_at TEXT NOT NULL, PRIMARY KEY(uid, op));
+    ALTER TABLE revisions ADD COLUMN completion_before TEXT NOT NULL DEFAULT '{}';
+    PRAGMA user_version=4;
+    COMMIT;`)
   return db
 }
 export type DB = DatabaseSync
@@ -76,6 +88,34 @@ export function workspace(db: DB, uid: string): Workspace {
 }
 export function head(db: DB, uid: string) {
   return Number(db.prepare('SELECT head FROM users WHERE id=?').get(uid)!.head)
+}
+export function preferences(db: DB, uid: string): Preferences {
+  const row = db.prepare('SELECT data FROM preferences WHERE uid=?').get(uid)
+  return row ? JSON.parse(String(row.data)) : defaultPreferences
+}
+
+export function changePreferences(db: DB, uid: string, change: PreferenceChange) {
+  return atomic(db, () => {
+    const current = preferences(db, uid)
+    const inserted = db.prepare('INSERT OR IGNORE INTO preference_operations VALUES(?,?)')
+      .run(uid, change.opId)
+    if (!inserted.changes) return current
+    const check = db.prepare("SELECT 1 FROM objects WHERE uid=? AND id=? AND json_extract(data, '$.kind')='task'")
+    const next = applyPreference(current, {
+      ...change,
+      collapsed: change.collapsed?.filter(([id, closed]) => !closed || check.get(uid, id)),
+      pinned: change.pinned?.[1] && !check.get(uid, change.pinned[0]) ? undefined : change.pinned,
+    })
+    db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?)').run(uid, JSON.stringify(next))
+    return next
+  })
+}
+
+function completionTimes(db: DB, uid: string, since?: number): CompletionTimes {
+  const rows = since === undefined
+    ? db.prepare('SELECT id,at FROM task_completion WHERE uid=? AND at IS NOT NULL').all(uid)
+    : db.prepare('SELECT id,at FROM task_completion WHERE uid=? AND seq>?').all(uid, since)
+  return Object.fromEntries(rows.map(r => [r.id, r.at]))
 }
 export function initialize(db: DB, uid: string) {
   const inbox: Entity = {
@@ -111,7 +151,7 @@ export function changesSince(
     (!knownAnchor && since === 0) ||
     (knownAnchor && anchorAt(since) !== knownAnchor)
   ) {
-    return { cursor, anchor, workspace: workspace(db, uid) }
+    return { cursor, anchor, workspace: workspace(db, uid), completionTimes: completionTimes(db, uid) }
   }
   const updates = new Map<string, Entity | null>()
   for (const row of db
@@ -120,11 +160,11 @@ export function changesSince(
     for (const d of JSON.parse(String(row.changes)) as Delta[])
       updates.set(d.id, d.after ?? null)
   }
-  return { cursor, anchor, updates: Object.fromEntries(updates) }
+  return { cursor, anchor, updates: Object.fromEntries(updates), completionTimes: completionTimes(db, uid, since) }
 }
 export function receipt(db: DB, uid: string, op: string) {
   return db
-    .prepare('SELECT seq,request,changes FROM revisions WHERE uid=? AND op=?')
+    .prepare('SELECT seq,request,changes,completion_before FROM revisions WHERE uid=? AND op=?')
     .get(uid, op)
 }
 export function mutate(db: DB, uid: string, m: Mutation) {
@@ -156,18 +196,26 @@ export function mutate(db: DB, uid: string, m: Mutation) {
       m.command.action === 'undo' && m.command.target
         ? receipt(db, uid, m.command.target)
         : undefined
+    const targetChanges: Delta[] | undefined = target ? JSON.parse(String(target.changes)) : undefined
+    const restoresDeleted = targetChanges?.some(d => d.before && !d.after)
+    if (restoresDeleted && !trashEntry(db, uid, m.command.target!))
+      throw new DomainError('此删除记录已过期或已被永久删除', 409)
     const next = alreadyApplied
       ? w
       : execute(
           w,
           m.command,
-          target ? JSON.parse(String(target.changes)) : undefined,
+          targetChanges,
         )
     const changes = diff(w, next)
-    if (m.base < rev && ['toggle', 'remove'].includes(m.command.action)) {
+    const now = new Date().toISOString()
+    const at = m.occurredAt && m.occurredAt <= now ? m.occurredAt : now
+    const completion = completionDelta(w, next, completionTimes(db, uid), at,
+      target ? JSON.parse(String(target.completion_before)) : undefined)
+    if (m.base < rev && ['toggle', 'remove', 'skip', 'batch'].includes(m.command.action)) {
       const guarded = new Set(m.guards.map((g) => g.id))
       const affected =
-        m.command.action === 'remove'
+        m.command.action !== 'toggle'
           ? changes
           : changes.filter(
               (d) =>
@@ -211,13 +259,50 @@ export function mutate(db: DB, uid: string, m: Mutation) {
         db.prepare('INSERT INTO alarms VALUES(?,?,?)').run(uid, row.id, due)
     }
     db.prepare('UPDATE users SET head=head+1 WHERE id=?').run(uid)
-    db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(
+    const completionUpdate = db.prepare('INSERT OR REPLACE INTO task_completion VALUES(?,?,?,?)')
+    for (const [id, time] of Object.entries(completion.after))
+      completionUpdate.run(uid, id, time, rev + 1)
+    const removed = new Set(changes.filter(d => d.before?.kind === 'task' && !d.after).map(d => d.id))
+    if (removed.size) {
+      const prefs = preferences(db, uid)
+      if (prefs.collapsedTaskIds.some(id => removed.has(id)) || prefs.pinnedTaskIds?.some(id => removed.has(id))) {
+        prefs.collapsedTaskIds = prefs.collapsedTaskIds.filter(id => !removed.has(id))
+        prefs.pinnedTaskIds = prefs.pinnedTaskIds?.filter(id => !removed.has(id))
+        db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?)').run(uid, JSON.stringify(prefs))
+      }
+    }
+    db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?,?)').run(
       uid,
       rev + 1,
       m.opId,
       signature,
       JSON.stringify(changes),
+      JSON.stringify(completion.before),
     )
+    if (restoresDeleted) db.prepare('DELETE FROM trash WHERE uid=? AND op=?').run(uid, m.command.target!)
+    if (m.command.action !== 'undo' && changes.some(d => d.before && !d.after))
+      db.prepare('INSERT INTO trash VALUES(?,?,?)').run(uid, m.opId, now)
+    db.prepare("DELETE FROM trash WHERE deleted_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')").run()
     return { cursor: rev + 1 }
   })
+}
+
+const liveTrash = "deleted_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')"
+export function trashEntry(db: DB, uid: string, op: string) {
+  return db.prepare('SELECT 1 FROM trash WHERE uid=? AND op=? AND ' + liveTrash).get(uid, op)
+}
+export function trash(db: DB, uid: string) {
+  return db.prepare(`SELECT trash.op,deleted_at,changes FROM trash
+    JOIN revisions ON revisions.uid=trash.uid AND revisions.op=trash.op
+    WHERE trash.uid=? AND ${liveTrash} ORDER BY deleted_at DESC`).all(uid).map(row => {
+    const deleted: Delta[] = (JSON.parse(String(row.changes)) as Delta[]).filter(d => d.before && !d.after)
+    const ids = new Set(deleted.map(item => item.id))
+    const root = deleted.find(({ before }) => before &&
+      (before.kind === 'list' || (before.kind === 'section' && !ids.has(before.listId)) ||
+        (before.kind === 'task' && !ids.has(before.listId) && (!before.parentId || !ids.has(before.parentId)))))
+    return { op: String(row.op), deletedAt: String(row.deleted_at), title: root?.before?.title ?? '已删除事项', count: deleted.length }
+  })
+}
+export function purgeTrash(db: DB, uid: string, op: string) {
+  db.prepare('DELETE FROM trash WHERE uid=? AND op=?').run(uid, op)
 }

@@ -10,18 +10,29 @@ import {
   type Theme,
 } from './components/Common'
 import { Button } from './components/ui/button'
+import { Switch } from './components/ui/switch'
+import type { PreferenceChange, Preferences } from '../shared/preferences'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './components/ui/select'
 type Device = { id: string; label: string; current: number }
 type Token = { id: string; name: string; scope: string; until: number | null }
 export function Settings({
   user,
   close,
   leave,
+  preferences,
+  updatePreferences,
+  display,
+  setDisplay,
 }: {
   user: User
   close: () => void
   leave: (logout: boolean) => Promise<void>
+  preferences: Preferences
+  updatePreferences: (change: Omit<PreferenceChange, 'opId'>) => void
+  display: { density: string; motion: string }
+  setDisplay: (key: 'density' | 'motion', value: string) => void
 }) {
-  const [tab, setTab] = useState('设备'),
+  const [tab, setTab] = useState('通用'),
     [devices, setDevices] = useState<Device[]>([]),
     [tokens, setTokens] = useState<Token[]>([]),
     [secret, setSecret] = useState(''),
@@ -37,8 +48,9 @@ export function Settings({
     setTokens(t)
   }
   useEffect(() => {
-    load().catch((e) => setError(message(e)))
-  }, [user.id])
+    if (tab === '设备' || tab === '应用连接')
+      load().catch((e) => setError(message(e)))
+  }, [user.id, tab])
   async function run(fn: () => Promise<void>) {
     setError('')
     setNotice('')
@@ -81,7 +93,7 @@ export function Settings({
   return (
     <Modal title="设置" close={close}>
       <div className="settings-tabs">
-        {['设备', '应用连接', ...(user.role === 'admin' ? ['邀请'] : [])].map(
+        {['通用', '设备', '应用连接', ...(user.role === 'admin' ? ['邀请'] : [])].map(
           (t) => (
             <Button
               variant={tab === t ? 'outline' : 'ghost'}
@@ -99,7 +111,7 @@ export function Settings({
           ),
         )}
       </div>
-      {tab === '设备' && (
+      {tab === '通用' && (
         <>
           <div className="settings-row">
             <Palette />
@@ -119,6 +131,33 @@ export function Settings({
               <option value="dark">深色</option>
             </select>
           </div>
+          <div className="settings-row">
+            <strong>显示已完成任务</strong>
+            <Switch aria-label="显示已完成任务" checked={preferences.showCompleted}
+              onCheckedChange={showCompleted => updatePreferences({ showCompleted })} />
+          </div>
+          <div className="settings-row">
+            <strong>启动时打开</strong>
+            <PreferenceSelect label="启动时打开" value={preferences.startView}
+              options={{ inbox: '收件箱', today: '今天', last: '上次打开的列表' }}
+              onChange={startView => updatePreferences({ startView })} />
+          </div>
+          <div className="settings-row">
+            <strong>列表密度</strong>
+            <PreferenceSelect label="列表密度" value={display.density}
+              options={{ compact: '紧凑', standard: '标准', comfortable: '宽松' }}
+              onChange={value => setDisplay('density', value)} />
+          </div>
+          <div className="settings-row">
+            <strong>动画效果</strong>
+            <PreferenceSelect label="动画效果" value={display.motion}
+              options={{ system: '跟随系统', reduced: '减少动态效果' }}
+              onChange={value => setDisplay('motion', value)} />
+          </div>
+        </>
+      )}
+      {tab === '设备' && (
+        <>
           <div className="settings-row">
             <Bell />
             <strong>时间提醒</strong>
@@ -307,4 +346,18 @@ export function Settings({
       )}
     </Modal>
   )
+}
+
+function PreferenceSelect<T extends string>({ label, value, options, onChange }: {
+  label: string
+  value: T
+  options: Record<T, string>
+  onChange: (value: T) => void
+}) {
+  return <Select value={value} onValueChange={value => onChange(value as T)}>
+    <SelectTrigger aria-label={label}><SelectValue /></SelectTrigger>
+    <SelectContent><SelectGroup>
+      {(Object.keys(options) as T[]).map(key => <SelectItem key={key} value={key}>{options[key]}</SelectItem>)}
+    </SelectGroup></SelectContent>
+  </Select>
 }

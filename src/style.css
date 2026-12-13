@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@layer base {
+  :root[data-motion='reduced'] *, :root[data-motion='reduced'] *::before, :root[data-motion='reduced'] *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 @theme inline {
@@ -74,7 +82,7 @@
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
   --d-micro: 120ms;
   --d-short: 200ms;
-  --d-panel: 260ms;
+  --d-panel: 240ms;
   color: var(--fg);
   background: var(--bg);
   font-size: 14px;
@@ -766,24 +774,9 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.task-node {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows var(--d-short) var(--ease-in),
-    opacity var(--d-short) var(--ease-in);
-}
 .task-node-inner {
   min-height: 0;
   overflow: visible;
-}
-.task-node.is-exiting {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  pointer-events: none;
-}
-.task-node.is-exiting > .task-node-inner {
-  overflow: hidden;
 }
 .task-node.is-entering > .task-node-inner > .task-row {
   animation: row-in var(--d-short) var(--ease-out);
@@ -801,7 +794,7 @@
   position: relative;
   gap: 8px;
   border-bottom: 1px solid var(--line);
-  min-height: 46px;
+  min-height: var(--task-row-height, 48px);
   padding-right: 4px;
   touch-action: manipulation;
   border-radius: 6px;
@@ -919,9 +912,11 @@
 }
 .is-complete .task-name {
   color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
 }
 .is-complete .task-name::after {
-  transform: scaleX(1);
+  display: none;
 }
 .disclosure {
   display: grid;
@@ -951,7 +946,12 @@
   transform: scale(0.92);
 }
 .progress-ring.is-popping {
-  animation: ring-pop 200ms var(--ease-pop);
+  animation: ring-pop 180ms var(--ease-pop);
+}
+.progress-ring.is-popping .ring-check { animation: ring-draw 180ms var(--ease-out); }
+@keyframes ring-draw {
+  from { stroke-dasharray: 1; stroke-dashoffset: 1; }
+  to { stroke-dasharray: 1; stroke-dashoffset: 0; }
 }
 .ring-pie-wrap {
   transform-origin: 12px 12px;
@@ -2014,4 +2014,81 @@
   .sonner-undo-btn:hover {
     background: var(--soft);
   }
+}
+
+.workspace.density-compact { --task-row-height: 40px; }
+.workspace.density-comfortable { --task-row-height: 56px; }
+.workspace .heading { justify-content: flex-start; gap: 6px; margin-bottom: 18px; }
+.heading-copy { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-inline-end: auto; min-width: 0; }
+.heading-copy h1 { overflow-wrap: anywhere; }
+.heading-copy .date-line { margin: 0; white-space: nowrap; }
+.heading .sync-state { display: inline-flex; gap: 5px; align-items: center; }
+.heading .sync-state svg { width: 16px; }
+.view-search { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; padding-inline: 10px; }
+.group-toggle { display: inline-flex; align-items: center; gap: 5px; text-align: left; }
+.group-toggle svg { flex: none; transition: transform var(--d-micro) var(--ease-out); }
+.group-toggle .turned { transform: rotate(90deg); }
+@media (min-width: 681px) {
+  .workspace.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .workspace.sidebar-collapsed .sidebar { display: none; }
+  .workspace .canvas { max-width: 880px; }
+}
+@media (min-width: 1161px) {
+  .workspace.sidebar-collapsed.with-details { grid-template-columns: minmax(0, 1fr) minmax(300px, 356px); }
+}
+@media (max-width: 680px) {
+  .desktop-only { display: none !important; }
+  .workspace .heading { gap: 3px; }
+  .heading-copy { gap: 4px 8px; }
+  .heading-copy h1 { font-size: 26px; }
+  .heading .sync-state { font-size: 11px; }
+  .workspace .task-row { min-height: max(48px, var(--task-row-height, 48px)); }
+}
+
+.task-copy { flex: 1; min-width: 0; }
+.task-copy .task-label { display: block; width: 100%; }
+.task-meta, .task-tags { min-width: 0; overflow-wrap: anywhere; }
+.task-tags { display: flex; align-items: center; flex-wrap: wrap; margin: -5px 0 6px; }
+.task-tags button, .task-tags > span { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); }
+.task-tags button:hover, .row-date:hover { color: var(--accent); }
+.row-date { flex: none; border-radius: 6px; padding: 6px 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.row-date.overdue { color: var(--danger); }
+.row-rename { min-width: 0; flex: 1; }
+.task-row.is-dragging { pointer-events: none; }
+.task-row.drop-inside { background: var(--tint); outline: 1px solid var(--accent); }
+.task-row { touch-action: pan-y; padding-inline-start: calc(8px + var(--task-depth, 0) * 17px); }
+.parsed-options, .quick-date-options, .batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.parsed-options, .batch-actions { margin-block: 8px; }
+.parsed-options button[aria-pressed='false'] { opacity: .65; }
+.detail-extra summary { margin-block: 4px 10px; overflow-wrap: anywhere; }
+.detail-extra summary small { color: var(--muted); }
+.detail-progress .progress-ring { grid-row: span 2; }
+.shortcut-list, .conflict-item dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; }
+.conflict-item dd { grid-column: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.conflict-item { margin-block: 14px; }
+.mobile-compose { position: absolute; inset-inline-end: 14px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 1; }
+@media (min-width: 681px) {
+  .mobile-compose { display: none !important; }
+}
+@media (max-width: 680px) {
+  .workspace .quick-add-box:not(.mobile-composer-open) { display: none; }
+  .mobile-composer-open {
+    position: fixed;
+    z-index: 2;
+    bottom: max(var(--keyboard-inset, 0px), env(safe-area-inset-bottom));
+    left: 0;
+    right: 0;
+    padding: 8px 12px;
+    margin: 0;
+    background: var(--bg);
+    box-shadow: var(--shadow);
+  }
+  .row-date, .task-tags button, .task-row .row-action-btn { min-height: 44px; }
+  .task-row .row-action-btn { width: 44px; }
+  .task-row .row-subtask-button { display: none; }
+  .heading .sync-state { max-width: 6.5em; }
+  .task-row { gap: 4px; padding-inline-start: calc(4px + var(--task-depth, 0) * 8px); }
+  .row-date { max-width: 85px; white-space: normal; text-align: right; }
+  .task-row .row-actions .count-pill { padding-inline: 3px; }
+  .details .task-label { min-height: 44px; }
 }

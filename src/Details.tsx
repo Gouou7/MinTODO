@@ -1,10 +1,11 @@
 import { Input as FormInput, Textarea } from './components/ui/input'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   Plus,
   Trash2,
   X,
   ListTree,
+  MoreHorizontal,
   ArrowUp,
   ArrowDown,
   ChevronRight,
@@ -37,17 +38,7 @@ import {
   SelectValue,
 } from './components/ui/select'
 import { Separator } from './components/ui/separator'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from './components/ui/alert-dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from './components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip'
 
 export type Dispatch = (c: Input, original?: Fields) => Promise<boolean>
@@ -97,13 +88,30 @@ type DetailsProps = {
   closing?: boolean
   onToggleTask?: (t: Task, completed: boolean) => void
   onBeforeReorder?: () => void
+  guardRef?: RefObject<((action: () => void) => void) | null>
+  onRemove?: (task: Task) => void
+  onAddSubtasks?: (task: Task, lines: string[]) => Promise<boolean>
 }
 export default function Details(props: DetailsProps) {
+  const touch = useRef<{ x: number; y: number } | null>(null)
   return (
     <aside
       className={'details' + (props.closing ? ' is-closing' : '')}
       aria-label="事项详情"
       inert={props.closing || undefined}
+      onTouchStart={e => {
+        const point = e.touches[0]
+        touch.current = point && point.clientX < 25 ? { x: point.clientX, y: point.clientY } : null
+      }}
+      onTouchEnd={e => {
+        const start = touch.current
+        touch.current = null
+        const point = e.changedTouches[0]
+        if (start && point && point.clientX - start.x > 70 && Math.abs(point.clientY - start.y) < 40) {
+          if (props.guardRef?.current) props.guardRef.current(props.close)
+          else props.close()
+        }
+      }}
     >
       <DetailsBody key={props.target.id} {...props} />
     </aside>
@@ -119,6 +127,9 @@ function DetailsBody({
   offline = false,
   onToggleTask,
   onBeforeReorder,
+  guardRef,
+  onRemove,
+  onAddSubtasks,
 }: DetailsProps) {
   const existing = w[target.id],
     initial =
@@ -299,28 +310,11 @@ function DetailsBody({
     return [{ value: NONE, label: '顶层事项' }, ...items]
   }, [all, form.listId, descendants, w])
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault()
-    if (await commit()) close()
-  }
-
   async function addInlineSubtask(e: React.FormEvent) {
     e.preventDefault()
     const title = subDraft.trim()
     if (!title || existing?.kind !== 'task') return
-    if (
-      await dispatch({
-        action: 'create',
-        id: crypto.randomUUID(),
-        values: {
-          title,
-          listId: form.listId,
-          sectionId: form.sectionId,
-          parentId: existing.id,
-          zone: localZone,
-        },
-      })
-    ) {
+    if (await onAddSubtasks?.(existing, [title])) {
       setSubDraft('')
       requestAnimationFrame(() => subInputRef.current?.focus())
     }
@@ -342,6 +336,12 @@ function DetailsBody({
     if (dirty && form.title.trim()) setPendingNav(() => action)
     else action()
   }
+
+  useLayoutEffect(() => {
+    if (!guardRef) return
+    guardRef.current = action => { void guarded(action) }
+    return () => { guardRef.current = null }
+  })
 
   const siblings = all.filter(
     (t): t is Task =>
@@ -390,6 +390,7 @@ function DetailsBody({
     <div
       className="detail-content-fade"
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return
         if (e.key === 'Escape') {
           e.stopPropagation()
           void guarded(close)
@@ -504,7 +505,7 @@ function DetailsBody({
           </div>
         </div>
       )}
-      <form onSubmit={save} className="fields detail-form">
+      <div className="fields detail-form">
         <label>
           标题
           <FormInput
@@ -512,22 +513,114 @@ function DetailsBody({
             required
             maxLength={500}
             value={form.title}
+            onKeyDown={e => {
+              if (target.fresh && e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                e.preventDefault()
+                void commit().then(ok => { if (ok) close() })
+              }
+            }}
             onChange={(e) => update({ title: e.target.value })}
             onBlur={handleFieldBlur}
           />
         </label>
-        {p && (
+        {p && existing?.kind === 'task' && (
           <div className="detail-progress">
-            <span>完成进度</span>
-            <strong>
-              {p.done}/{p.total} · {p.percent}%
-            </strong>
-            <i>
-              <b style={{ transform: `scaleX(${p.percent / 100})` }} />
-            </i>
+            <Ring percent={p.percent} complete={p.complete}
+              label={p.complete ? '重开此事项' : '完成此事项'}
+              onClick={() => onToggleTask?.(existing, !p.complete)} />
+            <span>完成进度</span><strong>{p.done}/{p.total} · {p.percent}%</strong>
+            {p.total > 1 && <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>}
           </div>
         )}
 
+        <label>备注
+          <Textarea rows={2} value={form.notes} onChange={e => update({ notes: e.target.value })} onBlur={handleFieldBlur} />
+        </label>
+
+      {existing && (
+        <div className="detail-subtasks">
+          <h3>子事项{subtasks.length > 0 ? `（${subtasks.length}）` : ''}</h3>
+          {subtasks.map((sub) => {
+            const sp = progress(w, sub)
+            return (
+              <div
+                className={
+                  'detail-subtask-row ' + (sp.complete ? 'is-complete' : '')
+                }
+                key={sub.id}
+              >
+                <Ring
+                  percent={sp.percent}
+                  complete={sp.complete}
+                  label={
+                    sub.title +
+                    '，' +
+                    sp.done +
+                    '/' +
+                    sp.total +
+                    '，' +
+                    (sp.complete ? '重开' : '完成')
+                  }
+                  onClick={() => {
+                    if (onToggleTask) onToggleTask(sub, !sp.complete)
+                    else
+                      void dispatch({
+                        action: 'toggle',
+                        id: sub.id,
+                        completed: !sp.complete,
+                      })
+                  }}
+                />
+                <button
+                  type="button"
+                  className="detail-subtask-link"
+                  onClick={() =>
+                    void guarded(() =>
+                      open({
+                        id: sub.id,
+                        listId: sub.listId,
+                        sectionId: sub.sectionId,
+                        parentId: sub.parentId,
+                      }),
+                    )
+                  }
+                >
+                  <span className="task-name">{sub.title}</span>
+                  {sp.percent > 0 && sp.percent < 100 && (
+                    <span className="count-pill">{sp.percent}%</span>
+                  )}
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )
+          })}
+          <form className="inline-subtask-form" onSubmit={addInlineSubtask}>
+            <Plus className="size-4 text-muted-foreground shrink-0" />
+            <input
+              ref={subInputRef}
+              aria-label="添加子事项输入框"
+              placeholder="添加子事项…"
+              value={subDraft}
+              onChange={e => setSubDraft(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault() }}
+              onPaste={e => {
+                const lines = e.clipboardData.getData('text/plain').split(/\r?\n/u).map(line => line.trim()).filter(Boolean)
+                if (lines.length < 2 || subDraft.trim() || existing.kind !== 'task') return
+                e.preventDefault()
+                void onAddSubtasks?.(existing, lines)
+              }}
+            />
+            <button
+              type="submit"
+              aria-label="提交子事项"
+              disabled={!subDraft.trim()}
+              className="inline-subtask-submit"
+            >
+              <CornerDownLeft className="size-3.5" />
+            </button>
+          </form>
+        </div>
+      )}
         <Separator />
 
         <div className="pair">
@@ -595,30 +688,16 @@ function DetailsBody({
               </SelectContent>
             </Select>
           </div>
+        </div>
+        <details className="detail-extra">
+          <summary>更多属性{[form.location, tags].filter(Boolean).length > 0 && <small> · {[form.location, tags].filter(Boolean).join(' · ')}</small>}</summary>
+          <div className="fields">
           <div className="field-block">
             <span className="field-label">时区</span>
-            <SearchableCombobox
-              ariaLabel="时区"
-              value={form.zone}
-              options={zoneOptions}
-              searchPlaceholder="搜索时区…"
-              onChange={(z) => update({ zone: z })}
-            />
+            <SearchableCombobox ariaLabel="时区" value={form.zone} options={zoneOptions}
+              searchPlaceholder="搜索时区…" onChange={zone => update({ zone })} />
           </div>
-        </div>
-
-        <Separator />
-
-        <label>
-          备注
-          <Textarea
-            rows={3}
-            value={form.notes}
-            onChange={(e) => update({ notes: e.target.value })}
-            onBlur={handleFieldBlur}
-          />
-        </label>
-        <div className="pair">
+          <div className="pair">
           <label>
             地点
             <FormInput
@@ -722,85 +801,11 @@ function DetailsBody({
             }}
           />
         </div>
-        <Button>保存事项</Button>
-      </form>
-      {existing && (
-        <div className="detail-subtasks">
-          <h3>子事项{subtasks.length > 0 ? `（${subtasks.length}）` : ''}</h3>
-          {subtasks.map((sub) => {
-            const sp = progress(w, sub)
-            return (
-              <div
-                className={
-                  'detail-subtask-row ' + (sp.complete ? 'is-complete' : '')
-                }
-                key={sub.id}
-              >
-                <Ring
-                  percent={sp.percent}
-                  complete={sp.complete}
-                  label={
-                    sub.title +
-                    '，' +
-                    sp.done +
-                    '/' +
-                    sp.total +
-                    '，' +
-                    (sp.complete ? '重开' : '完成')
-                  }
-                  onClick={() => {
-                    if (onToggleTask) onToggleTask(sub, !sp.complete)
-                    else
-                      void dispatch({
-                        action: 'toggle',
-                        id: sub.id,
-                        completed: !sp.complete,
-                      })
-                  }}
-                />
-                <button
-                  type="button"
-                  className="detail-subtask-link"
-                  onClick={() =>
-                    void guarded(() =>
-                      open({
-                        id: sub.id,
-                        listId: sub.listId,
-                        sectionId: sub.sectionId,
-                        parentId: sub.parentId,
-                      }),
-                    )
-                  }
-                >
-                  <span className="task-name">{sub.title}</span>
-                  {sp.percent > 0 && sp.percent < 100 && (
-                    <span className="count-pill">{sp.percent}%</span>
-                  )}
-                  <ChevronRight size={14} />
-                </button>
-              </div>
-            )
-          })}
-          <form className="inline-subtask-form" onSubmit={addInlineSubtask}>
-            <Plus className="size-4 text-muted-foreground shrink-0" />
-            <input
-              ref={subInputRef}
-              aria-label="添加子事项输入框"
-              placeholder="添加子事项…"
-              value={subDraft}
-              onChange={(e) => setSubDraft(e.target.value)}
-            />
-            <button
-              type="submit"
-              aria-label="提交子事项"
-              disabled={!subDraft.trim()}
-              className="inline-subtask-submit"
-            >
-              <CornerDownLeft className="size-3.5" />
-            </button>
-          </form>
-        </div>
-      )}
+          </div>
+        </details>
+        {target.fresh && <Button type="button" disabled={!form.title.trim()}
+          onClick={() => void commit().then(ok => { if (ok) close() })}>新建事项</Button>}
+      </div>
       {existing && (
         <div className="detail-actions">
           <Button
@@ -811,64 +816,18 @@ function DetailsBody({
             <Plus />
             添加子事项
           </Button>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label="上移事项"
-                disabled={index <= 0}
-                onClick={() => shift(-1)}
-              >
-                <ArrowUp />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>上移 (Alt+↑)</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label="下移事项"
-                disabled={index < 0 || index === siblings.length - 1}
-                onClick={() => shift(1)}
-              >
-                <ArrowDown />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>下移 (Alt+↓)</TooltipContent>
-          </Tooltip>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button type="button" variant="danger">
-                <Trash2 />
-                删除
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>删除此事项？</AlertDialogTitle>
-                <AlertDialogDescription>
-                  将同时删除「{form.title || '未命名事项'}」及其全部子事项，此操作不可撤销。
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>取消</AlertDialogCancel>
-                <AlertDialogAction
-                  variant="danger"
-                  onClick={async () => {
-                    if (await dispatch({ action: 'remove', id: form.id }))
-                      close()
-                  }}
-                >
-                  确认删除
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label="事项操作"><MoreHorizontal /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuGroup>
+                <DropdownMenuItem disabled={index <= 0} onSelect={() => void guarded(() => void shift(-1))}><ArrowUp />上移</DropdownMenuItem>
+                <DropdownMenuItem disabled={index < 0 || index === siblings.length - 1}
+                  onSelect={() => void guarded(() => void shift(1))}><ArrowDown />下移</DropdownMenuItem>
+                {existing.kind === 'task' && <DropdownMenuItem variant="destructive"
+                  onSelect={() => void guarded(() => onRemove?.(existing))}><Trash2 />删除</DropdownMenuItem>}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       )}
       {notice && (

@@ -71,9 +71,9 @@ export type Entity = Task | List | Section
 export type Workspace = Record<string, Entity>
 export type Delta = { id: string; before?: Entity; after?: Entity }
 export type Fields = Record<string, unknown>
-export const commandSchema = z
+const singleCommand = z
   .object({
-    action: z.enum(['create', 'edit', 'remove', 'toggle', 'undo']),
+    action: z.enum(['create', 'edit', 'remove', 'toggle', 'undo', 'skip']),
     id,
     kind: z.enum(['list', 'section', 'task']).default('task'),
     values: z.record(z.unknown()).default({}),
@@ -81,6 +81,10 @@ export const commandSchema = z
     target: id.optional(),
   })
   .strict()
+export const commandSchema = singleCommand.extend({
+  action: z.enum(['create', 'edit', 'remove', 'toggle', 'undo', 'skip', 'batch']),
+  commands: z.array(singleCommand.refine(c => c.action !== 'undo')).min(1).max(500).optional(),
+}).refine(c => (c.action === 'batch') === Boolean(c.commands), '批量操作需要事项命令')
 export type Command = z.infer<typeof commandSchema>
 export type Input = z.input<typeof commandSchema>
 export type Guard = { id: string; fields: Fields | null }
@@ -89,6 +93,7 @@ export type Mutation = {
   base: number
   command: Command
   guards: Guard[]
+  occurredAt?: string
 }
 export class DomainError extends Error {
   status: number
@@ -269,7 +274,7 @@ export function applyDelta(
   }
   return next
 }
-function nextOccurrence(w: Workspace, root: Task) {
+function nextOccurrence(w: Workspace, root: Task, skip = false) {
   const start = Temporal.PlainDate.from(root.due!)
   const anchor = root.anchor ?? start.day
   let next = start.add(
@@ -283,27 +288,27 @@ function nextOccurrence(w: Workspace, root: Task) {
     next = next.with({ day: Math.min(anchor, next.daysInMonth) })
   const days = start.until(next).days
   const tree = subtree(w, root)
-  const nextId = (id: string) => v5(next.toString() + ':' + id, root.id)
+  const nextId = (id: string) => skip ? id : v5(next.toString() + ':' + id, root.id)
   if (
-    Object.values(w).some((e) => e.kind === 'task' && e.previousId === root.id)
+    !skip && Object.values(w).some((e) => e.kind === 'task' && e.previousId === root.id)
   )
     return
   const parent = root.parentId ? w[root.parentId] : null
   const parentComplete = parent?.kind === 'task' && progress(w, parent).complete
   // A finished group stays finished. An ongoing group keeps only its current occurrence.
-  if (parent && !parentComplete) w[root.id] = { ...root, parentId: null }
+  if (!skip && parent && !parentComplete) w[root.id] = { ...root, parentId: null }
   for (const node of tree) {
     const clone = {
       ...node,
       id: nextId(node.id),
       parentId:
-        node.id === root.id
+        skip ? node.parentId : node.id === root.id
           ? parentComplete
             ? null
             : node.parentId
           : nextId(node.parentId!),
       done: false,
-      previousId: node.id,
+      previousId: skip ? node.previousId : node.id,
     }
     if (node.due)
       clone.due = Temporal.PlainDate.from(node.due).add({ days }).toString()
@@ -354,6 +359,10 @@ export function execute(
   cmd: Command,
   undo?: Delta[],
 ): Workspace {
+  if (cmd.action === 'batch') {
+    if (!cmd.commands?.length) throw new DomainError('没有可执行的批量操作')
+    return cmd.commands.reduce((workspace, command) => execute(workspace, command), current)
+  }
   let w = { ...current }
   const row = w[cmd.id],
     v = { ...cmd.values }
@@ -446,6 +455,12 @@ export function execute(
         for (const t of descendants)
           w[t.id] = { ...t, listId: next.listId, sectionId: next.sectionId }
       }
+    } else if (cmd.action === 'skip') {
+      if (row.kind !== 'task' || !row.repeat || progress(w, row).complete)
+        throw new DomainError('只能跳过尚未完成的重复事项')
+      if (Object.values(w).some(item => item.kind === 'task' && item.previousId === row.id))
+        throw new DomainError('此事项已有下一期，请在下一期执行跳过操作')
+      nextOccurrence(w, row, true)
     } else if (cmd.action === 'toggle') {
       if (row.kind !== 'task' || typeof cmd.completed !== 'boolean')
         throw new DomainError('请选择事项完成状态')

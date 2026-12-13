@@ -7,7 +7,8 @@ import { existsSync } from 'node:fs'
 import { z } from 'zod'
 import { commandSchema, DomainError } from '../shared/model.ts'
 import { authRoutes, isHttps, requireUser } from './auth.ts'
-import { changesSince, mutate, openStore } from './store.ts'
+import { changePreferences, changesSince, mutate, openStore, preferences, purgeTrash, trash, trashEntry } from './store.ts'
+import { preferenceChange } from '../shared/preferences.ts'
 import { mcpRoutes } from './mcp.ts'
 import type webpush from 'web-push'
 import { pushService } from './push.ts'
@@ -22,6 +23,7 @@ const mutation = z.object({
       fields: z.record(z.unknown()).nullable(),
     }),
   ),
+  occurredAt: z.string().datetime().transform(s => new Date(s).toISOString()).optional(),
 })
 export async function createApp(
   file: string,
@@ -98,6 +100,26 @@ export async function createApp(
   })
   authRoutes(app, db)
   app.get('/api/health', async () => ({ ok: true }))
+  app.get('/api/account/preferences', async r => preferences(db, requireUser(db, r).id))
+  app.patch('/api/account/preferences', async r =>
+    changePreferences(db, requireUser(db, r).id, preferenceChange.parse(r.body)),
+  )
+  app.get('/api/account/trash', async r => trash(db, requireUser(db, r).id))
+  app.delete('/api/account/trash/:op', async r => {
+    const uid = requireUser(db, r).id
+    const { op } = z.object({ op: z.string().uuid() }).parse(r.params)
+    purgeTrash(db, uid, op)
+    return { ok: true }
+  })
+  app.post('/api/account/trash/:op/restore', async r => {
+    const uid = requireUser(db, r).id
+    const { op } = z.object({ op: z.string().uuid() }).parse(r.params)
+    if (!trashEntry(db, uid, op)) throw new DomainError('找不到可恢复的删除记录', 404)
+    return mutate(db, uid, {
+      opId: crypto.randomUUID(), base: 0, guards: [],
+      command: { action: 'undo', target: op, id: op, kind: 'task', values: {} },
+    })
+  })
   app.get('/api/sync', async (r) => {
     const u = requireUser(db, r),
       q = z

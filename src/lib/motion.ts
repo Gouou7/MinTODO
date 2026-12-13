@@ -2,16 +2,16 @@
 export const MOTION = {
   micro: 120,
   short: 200,
-  panel: 260,
+  panel: 240,
   exitShort: 150,
   exitPanel: 180,
-  linger: 500,
   toast: 6000,
 } as const
 
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return document.documentElement.dataset.motion === 'reduced' ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 export function motionDuration(ms: number, reducedMs = 80): number {

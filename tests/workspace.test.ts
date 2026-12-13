@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { changePreferences, changesSince, head, initialize, mutate, openStore, preferences, trash, workspace } from '../server/store.ts'
+import { prepare, progress, type Input, type Task } from '../shared/model.ts'
+import { parseTaskInput, reschedule } from '../src/lib/taskInput.ts'
+
+test('completion timestamps, batch undo, preference patches and trash stay scoped to the account', () => {
+  const db = openStore(':memory:')
+  try {
+    const uid = randomUUID(), other = randomUUID()
+    for (const id of [uid, other]) {
+      db.prepare("INSERT INTO users(id,username,role,password,recovery) VALUES(?,?,'user','','')").run(id, id)
+      initialize(db, id)
+    }
+    const listId = Object.keys(workspace(db, uid))[0]
+    const root = randomUUID(), a = randomUUID(), b = randomUUID()
+    const run = (input: Input, occurredAt?: string) => {
+      const { mutation } = prepare(workspace(db, uid), input, head(db, uid))
+      mutate(db, uid, { ...mutation, occurredAt })
+      return mutation.opId
+    }
+    run({ action: 'batch', id: root, commands: [
+      { action: 'create', id: root, values: { title: '整组', listId } },
+      { action: 'create', id: a, values: { title: '甲', parentId: root } },
+      { action: 'create', id: b, values: { title: '乙', parentId: root } },
+    ] })
+    const collapse = { opId: randomUUID(), collapsed: [[root, true] as [string, boolean]] }
+    changePreferences(db, uid, collapse)
+    changePreferences(db, uid, { opId: randomUUID(), showCompleted: true })
+    changePreferences(db, uid, { opId: randomUUID(), collapsed: [[root, false]] })
+    changePreferences(db, uid, collapse)
+    assert.deepEqual(preferences(db, uid), { collapsedTaskIds: [], showCompleted: true, startView: 'inbox' })
+    assert.equal(preferences(db, other).showCompleted, false)
+    const at = '2025-01-01T00:00:00.000Z'
+    run({ action: 'toggle', id: a, completed: true }, at)
+    assert.equal(changesSince(db, uid, undefined).completionTimes[a], at)
+    assert.equal(changesSince(db, uid, undefined).completionTimes[root], undefined)
+    const complete = run({ action: 'toggle', id: root, completed: true }, at)
+    assert.equal(changesSince(db, uid, undefined).completionTimes[root], at)
+    const undo = { action: 'undo', id: root, target: complete } as const
+    mutate(db, uid, { opId: randomUUID(), base: head(db, uid), command: { ...undo, kind: 'task', values: {} }, guards: [] })
+    const current = workspace(db, uid)
+    assert.equal(progress(current, current[root] as Task).done, 1)
+    const remove = run({ action: 'remove', id: root })
+    assert.equal(trash(db, uid)[0].count, 3)
+    assert.equal(trash(db, other).length, 0)
+    mutate(db, uid, { opId: randomUUID(), base: head(db, uid), command: { action: 'undo', target: remove, id: root, kind: 'task', values: {} }, guards: [] })
+    assert.equal(trash(db, uid).length, 0)
+    assert.equal(changesSince(db, uid, undefined).completionTimes[a], at)
+  } finally { db.close() }
+})
+
+test('Chinese quick entry leaves the task title and keeps reminder offsets on reschedule', () => {
+  const parsed = parseTaskInput('明天下午3点 开组会 #科研 提前30分钟提醒', '2026-12-13', 'Asia/Shanghai')
+  assert.equal(parsed.title, '开组会')
+  assert.deepEqual(parsed.tags, ['科研'])
+  assert.deepEqual(parsed.fields, { due: '2026-12-14', time: '15:00', remindAt: '2026-12-14T06:30:00Z' })
+  const moved = reschedule({ ...parsed.fields, zone: 'Asia/Shanghai' } as Task, '2026-12-15')
+  assert.equal(moved.remindAt, '2026-12-15T06:30:00Z')
+})

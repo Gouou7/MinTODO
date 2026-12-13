@@ -94,7 +94,10 @@ export function Ring({
           stroke="var(--green)"
           strokeWidth={large ? 1.8 : 2}
         />
-        <g className="ring-pie-wrap">
+        {complete && <circle cx="12" cy="12" r="10" fill="var(--green)" />}
+        {complete && <path className="ring-check" d="m7.5 12 3 3 6-6" pathLength="1" fill="none"
+          stroke="var(--bg)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
+        <g className="ring-pie-wrap" opacity={complete ? 0 : 1}>
           <circle
             className="ring-pie"
             cx="12"
