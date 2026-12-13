@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { api, derivedSecret, pendingCounts, type User } from './cache'
 import { message } from './components/Common'
+import { UserAvatar } from './components/UserAvatar'
 import { authT, useLanguage, type AuthMessageKey, type LanguagePreference } from './lib/i18n'
 import { Button } from './components/ui/button'
 import { Input as FormInput } from './components/ui/input'
@@ -193,9 +194,7 @@ export function Auth({
                   disabled={busy}
                   onClick={() => void chooseRemembered(a)}
                 >
-                  <span className="account-picker-avatar">
-                    {label.slice(0, 1).toUpperCase()}
-                  </span>
+                  <UserAvatar user={a} className="account-picker-avatar" />
                   <span className="account-picker-meta">
                     <strong>{label}</strong>
                     <small className={pending > 0 ? 'is-pending' : ''}>

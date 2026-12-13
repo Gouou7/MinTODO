@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { UserRoundPlus, Users } from 'lucide-react'
 import type { User } from '../cache'
+import { UserAvatar } from './UserAvatar'
 import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
@@ -87,9 +88,7 @@ export function SidebarAccountSwitcher({
                 disabled={busy}
                 onClick={() => void choose(account)}
               >
-                <span className={'account-mini-avatar' + (isCurrent ? ' is-current' : '')}>
-                  {label.slice(0, 1).toUpperCase()}
-                </span>
+                <UserAvatar user={account} className={'account-mini-avatar' + (isCurrent ? ' is-current' : '')} />
                 <span className="account-switch-name">{label}</span>
                 {isCurrent && <span className="account-current-pill">当前</span>}
               </button>

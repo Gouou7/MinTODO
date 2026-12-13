@@ -37,10 +37,30 @@ const name = z
     '用户名可使用文字、数字、点、下划线或短横线',
   )
 const displayNameSchema = z.string().trim().max(64).optional()
+const secretSchema = z.string().regex(/^[a-f0-9]{64}$/)
 const credentials = z.object({
   username: name,
-  secret: z.string().regex(/^[a-f0-9]{64}$/),
+  secret: secretSchema,
   remember: z.boolean().default(false),
+})
+const avatarSchema = z.string().max(100_000).refine((value) => {
+  const prefix = 'data:image/png;base64,'
+  if (!value.startsWith(prefix)) return false
+  const encoded = value.slice(prefix.length)
+  if (encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return false
+  const png = Buffer.from(encoded, 'base64')
+  return png.length >= 45 &&
+    png.subarray(0, 16).toString('hex') === '89504e470d0a1a0a0000000d49484452' &&
+    png.readUInt32BE(16) === 128 && png.readUInt32BE(20) === 128 &&
+    png.subarray(-12).toString('hex') === '0000000049454e44ae426082'
+}, '头像格式无效')
+const profileUpdate = z.object({
+  expectedUsername: name,
+  username: name.optional(),
+  displayName: displayNameSchema,
+  avatar: avatarSchema.nullable().optional(),
+  currentSecret: secretSchema.optional(),
+  newSecret: secretSchema.optional(),
 })
 export function allowRegistration() {
   return /^(1|true|yes|on)$/i.test(
@@ -53,6 +73,7 @@ export type Identity = {
   displayName: string
   role: string
 }
+type Profile = Identity & { avatar: string | null }
 type Session = Identity & { device: string; remember: number }
 function toIdentity(row: Record<string, unknown>): Identity {
   const username = String(row.username)
@@ -63,6 +84,19 @@ function toIdentity(row: Record<string, unknown>): Identity {
     displayName,
     role: String(row.role),
   }
+}
+function toProfile(row: Record<string, unknown>): Profile {
+  return {
+    ...toIdentity(row),
+    displayName: String(row.display_name ?? '').trim(),
+    avatar: typeof row.avatar === 'string' ? row.avatar : null,
+  }
+}
+function profileById(db: DB, uid: string) {
+  const row = db
+    .prepare('SELECT id,username,display_name,role,avatar FROM users WHERE id=?')
+    .get(uid) as Record<string, unknown>
+  return toProfile(row)
 }
 export function session(db: DB, r: FastifyRequest): Session | undefined {
   const row = db
@@ -162,17 +196,14 @@ export function authRoutes(app: FastifyInstance, db: DB) {
       ...cookie(r),
       ...(remember ? { maxAge: 7 * 86400 } : {}),
     })
-    const row = db
-      .prepare('SELECT id,username,display_name,role FROM users WHERE id=?')
-      .get(uid) as Record<string, unknown>
-    return toIdentity(row)
+    return profileById(db, uid)
   }
   const limit = { config: { rateLimit: { max: 24, timeWindow: '5 minutes' } } }
   app.get('/api/auth/state', async (r) => {
     const u = session(db, r)
     const rows = db
       .prepare(
-        'SELECT u.id,u.username,u.display_name,u.role FROM users u JOIN devices d ON d.uid=u.id WHERE d.browser=? AND d.until>? AND u.disabled=0',
+        'SELECT u.id,u.username,u.display_name,u.role,u.avatar FROM users u JOIN devices d ON d.uid=u.id WHERE d.browser=? AND d.until>? AND u.disabled=0',
       )
       .all(digest(r.cookies.mt_browser ?? ''), Date.now()) as Record<
       string,
@@ -181,17 +212,49 @@ export function authRoutes(app: FastifyInstance, db: DB) {
     return {
       bootstrap: !db.prepare('SELECT 1 FROM users LIMIT 1').get(),
       allowRegistration: allowRegistration(),
-      user: u
-        ? {
-            id: u.id,
-            username: u.username,
-            displayName: u.displayName,
-            role: u.role,
-          }
-        : null,
+      user: u ? profileById(db, u.id) : null,
       remembered: !!u && u.remember > Date.now(),
-      accounts: rows.map(toIdentity),
+      accounts: rows.map(toProfile),
     }
+  })
+  app.patch('/api/account/profile', limit, async (r) => {
+    const user = requireUser(db, r)
+    const b = profileUpdate.parse(r.body)
+    const staleProfile = () => new DomainError('用户名或密码已更新，请刷新页面后再试', 409)
+    if (b.expectedUsername !== user.username) throw staleProfile()
+
+    const username = b.username ?? user.username
+    let previousPassword: string | undefined
+    let password: string | null = null
+    if (username !== user.username) {
+      if (!b.currentSecret || !b.newSecret)
+        throw new DomainError('修改用户名需要验证当前密码', 400)
+      const row = db.prepare('SELECT password FROM users WHERE id=?').get(user.id)
+      if (typeof row?.password !== 'string') throw staleProfile()
+      previousPassword = row.password
+      if (!(await matches(b.currentSecret, previousPassword)))
+        throw new DomainError('当前密码不正确', 403)
+      password = await hash(b.newSecret)
+    }
+
+    return atomic(db, () => {
+      const active = requireUser(db, r)
+      if (active.username !== user.username) throw staleProfile()
+      if (previousPassword !== undefined) {
+        const row = db.prepare('SELECT password FROM users WHERE id=?').get(user.id)
+        if (row?.password !== previousPassword) throw staleProfile()
+        const taken = db.prepare('SELECT 1 FROM users WHERE username=? AND id<>?').get(username, user.id)
+        const reserved = db.prepare('SELECT 1 FROM invites WHERE username=? AND until>?').get(username, Date.now())
+        if (taken || reserved) throw new DomainError('用户名已被占用', 409)
+      }
+      db.prepare(`
+        UPDATE users
+        SET username=?, display_name=COALESCE(?, display_name),
+            avatar=CASE WHEN ? THEN ? ELSE avatar END, password=COALESCE(?, password)
+        WHERE id=?
+      `).run(username, b.displayName ?? null, Number(b.avatar !== undefined), b.avatar ?? null, password, user.id)
+      return { user: profileById(db, user.id) }
+    })
   })
   app.post('/api/auth/register', limit, async (r, p) => {
     const b = credentials
@@ -225,7 +288,7 @@ export function authRoutes(app: FastifyInstance, db: DB) {
         throw new DomainError('用户名已使用', 409)
       const uid = randomUUID()
       const displayName =
-        (b.displayName && b.displayName.trim()) || inviteDisplayName || b.username
+        (b.displayName && b.displayName.trim()) || inviteDisplayName
       db.prepare(
         'INSERT INTO users(id,username,display_name,role,password,recovery) VALUES(?,?,?,?,?,?)',
       ).run(

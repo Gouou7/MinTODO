@@ -105,6 +105,7 @@ import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, type TaskAction } from './components/TaskActions'
 import { ListMenuItems, SmartListMenuItems, TaskMenuItems, WorkspaceActionMenu, type ListSort, type MenuAnchor } from './components/WorkspaceMenus'
 import { SidebarAccountSwitcher } from './components/AccountSwitcher'
+import { UserAvatar } from './components/UserAvatar'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
 import type { SmartList, TaskTemplate } from '../shared/preferences'
 import Details, { type Target } from './Details'
@@ -154,6 +155,7 @@ export function WorkspaceView({
   user,
   accounts,
   onAuth,
+  onProfileChange,
   onSwitchAccount,
   onLoginOther,
   leave,
@@ -161,6 +163,7 @@ export function WorkspaceView({
   user: User
   accounts: User[]
   onAuth: () => void
+  onProfileChange: (user: User) => void
   onSwitchAccount: (account: User) => Promise<void>
   onLoginOther: () => Promise<void>
   leave: (logout: boolean) => Promise<void>
@@ -1752,9 +1755,7 @@ export function WorkspaceView({
         </ScrollArea>
         <div className="side-bottom">
           <button className="profile" onClick={() => setSettingsTab('通用')}>
-            <span className="avatar">
-              {(user.displayName || user.username).slice(0, 1).toUpperCase()}
-            </span>
+            <UserAvatar user={user} className="avatar" />
             <span>
               {user.displayName || user.username}
               <small>{user.role === 'admin' ? '管理员' : '个人账号'}</small>
@@ -2270,7 +2271,7 @@ export function WorkspaceView({
         min={RIGHT_PANE_MIN} max={rightDragLimit} controls="workspace-details" onResize={width => resizePane('right', width)} />}
       </div>
       {settingsTab && (
-        <Settings user={user} initialTab={settingsTab} close={() => setSettingsTab(null)} leave={leave}
+        <Settings user={user} onProfileChange={onProfileChange} initialTab={settingsTab} close={() => setSettingsTab(null)} leave={leave}
           preferences={preferences} updatePreferences={updatePreferences} display={displayPrefs} setDisplay={setDisplay} />
       )}
       {manage && (

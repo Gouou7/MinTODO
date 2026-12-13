@@ -144,6 +144,24 @@ function App() {
     })
   }
 
+  function updateProfile(profile: User) {
+    try {
+      const active = JSON.parse(localStorage.getItem(activeKey) ?? 'null') as StoredAccount | null
+      if (active?.user.id === profile.id)
+        localStorage.setItem(activeKey, JSON.stringify({ ...active, user: profile }))
+    } catch {
+      // The active session can still use the saved profile when storage is unavailable.
+    }
+    const stored = readStoredAccounts()
+    if (stored.some((account) => account.id === profile.id)) upsertStoredAccount(profile)
+    setUser((current) => current?.id === profile.id ? profile : current)
+    setState((current) => current && ({
+      ...current,
+      user: current.user?.id === profile.id ? profile : current.user,
+      accounts: current.accounts.map((account) => account.id === profile.id ? profile : account),
+    }))
+  }
+
   async function start() {
     try {
       const s = await api<AuthState>('/auth/state')
@@ -285,6 +303,7 @@ function App() {
           user={user}
           accounts={rememberedAccounts}
           onAuth={onAuth}
+          onProfileChange={updateProfile}
           onSwitchAccount={switchAccount}
           onLoginOther={() => leave(false, 'login')}
           leave={leave}

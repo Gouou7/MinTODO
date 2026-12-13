@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Bell,
   Check,
-  Cloud,
   Copy,
   ExternalLink,
   Info,
@@ -11,6 +10,7 @@ import {
   Lock,
   LogOut,
   Monitor,
+  Pencil,
   Plus,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -58,6 +58,8 @@ import {
 import type { PreferenceChange, Preferences } from '../shared/preferences'
 import { useLanguage, type LanguagePreference } from './lib/i18n'
 import { ScrollArea } from './components/ScrollArea'
+import { EditProfileDialog } from './components/EditProfileDialog'
+import { UserAvatar } from './components/UserAvatar'
 
 type Device = { id: string; label: string; current: number; until?: number }
 type Token = { id: string; name: string; scope: string; until: number | null }
@@ -82,6 +84,7 @@ export type SettingsTab = '通用' | '设备与通知' | '回收站' | '应用�
 
 export function Settings({
   user,
+  onProfileChange,
   close,
   leave,
   preferences,
@@ -91,6 +94,7 @@ export function Settings({
   initialTab = '通用',
 }: {
   user: User
+  onProfileChange: (user: User) => void
   close: () => void
   leave: (logout: boolean) => Promise<void>
   preferences: Preferences
@@ -100,6 +104,7 @@ export function Settings({
   initialTab?: SettingsTab
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const [editingProfile, setEditingProfile] = useState(false)
   const [devices, setDevices] = useState<Device[]>([])
   const [tokens, setTokens] = useState<Token[]>([])
   const [adminUsers, setAdminUsers] = useState<ManagedUser[]>([])
@@ -316,6 +321,19 @@ export function Settings({
 
               {tab === '通用' && (
                 <>
+                  <section className="settings-card settings-profile-card">
+                    <div className="settings-profile-left">
+                      <UserAvatar user={user} className="settings-profile-avatar" />
+                      <div className="settings-profile-meta">
+                        <strong>{displayName}</strong>
+                        <small>@{user.username} · {user.role === 'admin' ? '管理员' : '个人账号'}</small>
+                      </div>
+                    </div>
+                    <Button size="small" variant="secondary" onClick={() => setEditingProfile(true)}>
+                      <Pencil size={14} />
+                      编辑用户信息
+                    </Button>
+                  </section>
                   <section className="settings-card">
                     <h3>外观与显示</h3>
                     <div className="settings-item">
@@ -474,35 +492,6 @@ export function Settings({
                     </div>
                   </section>
 
-                  <section className="settings-card settings-profile-card">
-                    <div className="settings-profile-left">
-                      <span className="settings-profile-avatar">
-                        {displayName.slice(0, 1).toUpperCase()}
-                      </span>
-                      <div className="settings-profile-meta">
-                        <strong>{displayName}</strong>
-                        <small>
-                          @{user.username} ·{' '}
-                          {user.role === 'admin' ? '管理员' : '个人账号'} ·
-                          支持离线编辑与多端同步
-                        </small>
-                      </div>
-                    </div>
-                    <Button
-                      size="small"
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() =>
-                        run(async () => {
-                          await sync(user.id)
-                          setNotice('已完成最新同步。')
-                        })
-                      }
-                    >
-                      <Cloud size={14} />
-                      立即同步
-                    </Button>
-                  </section>
                 </>
               )}
 
@@ -1204,6 +1193,17 @@ export function Settings({
           </ScrollArea>
         </div>
       </div>
+      {editingProfile && (
+        <EditProfileDialog
+          user={user}
+          close={() => setEditingProfile(false)}
+          onSaved={(profile) => {
+            onProfileChange(profile)
+            setEditingProfile(false)
+            setNotice('已保存用户信息。')
+          }}
+        />
+      )}
     </Modal>
   )
 }
