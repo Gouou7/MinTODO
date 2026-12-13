@@ -54,6 +54,7 @@ import {
 } from './components/ui/alert-dialog'
 import type { PreferenceChange, Preferences } from '../shared/preferences'
 import { useLanguage, type LanguagePreference } from './lib/i18n'
+import { ScrollArea } from './components/ScrollArea'
 
 type Device = { id: string; label: string; current: number; until?: number }
 type Token = { id: string; name: string; scope: string; until: number | null }
@@ -91,8 +92,8 @@ export function Settings({
   leave: (logout: boolean) => Promise<void>
   preferences: Preferences
   updatePreferences: (change: Omit<PreferenceChange, 'opId'>) => void
-  display: { density: string; motion: string }
-  setDisplay: (key: 'density' | 'motion', value: string) => void
+  display: { density: string; motion: string; scrollbar: string }
+  setDisplay: (key: 'density' | 'motion' | 'scrollbar', value: string) => void
   initialTab?: SettingsTab
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
@@ -227,7 +228,7 @@ export function Settings({
             <SettingsIcon size={16} />
             <span>设置</span>
           </div>
-          <nav className="settings-tabs" aria-label="设置导航">
+          <ScrollArea label="设置导航" viewportProps={{ className: 'settings-tabs', role: 'navigation', 'aria-label': '设置导航' }}>
             {navItems.map(({ id, label, Icon }) => (
               <button
                 type="button"
@@ -245,7 +246,7 @@ export function Settings({
                 <span>{label}</span>
               </button>
             ))}
-          </nav>
+          </ScrollArea>
         </aside>
 
         <div className="settings-logout-section">
@@ -305,7 +306,7 @@ export function Settings({
             </Button>
           </header>
 
-          <div className="settings-content">
+          <ScrollArea label="设置内容" className="scroll-area-fill settings-scroll-area" viewportProps={{ className: 'settings-content' }} quickScroll>
             <div className="settings-page">
               {notice && (
                 <div className="settings-banner is-info" role="status">
@@ -418,6 +419,20 @@ export function Settings({
                           value={display.motion}
                           options={{ system: '跟随系统', reduced: '减少动态效果' }}
                           onChange={(value) => setDisplay('motion', value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">滚动条</span>
+                        <span className="settings-help">选择自适应显示、始终显示或使用系统原生滚动条</span>
+                      </div>
+                      <div className="settings-item-control">
+                        <PreferenceSelect
+                          label="滚动条"
+                          value={display.scrollbar}
+                          options={{ adaptive: '自适应', always: '始终显示', system: '系统原生' }}
+                          onChange={(value) => setDisplay('scrollbar', value)}
                         />
                       </div>
                     </div>
@@ -1173,7 +1188,7 @@ export function Settings({
                 </section>
               )}
             </div>
-          </div>
+          </ScrollArea>
         </div>
       </div>
     </Modal>

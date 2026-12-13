@@ -2,6 +2,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import type { ComponentProps } from 'react'
 import { cn } from '@/lib/utils'
+import { ScrollArea } from '@/components/ScrollArea'
 export const Dialog = DialogPrimitive.Root
 export const DialogTitle = DialogPrimitive.Title
 export const DialogDescription = DialogPrimitive.Description
@@ -32,7 +33,9 @@ export function DialogContent({
         aria-describedby={undefined}
         {...props}
       >
-        {children}
+        <ScrollArea label="弹窗内容" viewportProps={{ className: 'dialog-viewport' }}>
+          {children}
+        </ScrollArea>
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   )

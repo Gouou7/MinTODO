@@ -2,6 +2,7 @@ import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { cn } from "@/lib/utils"
 import { SearchIcon } from "lucide-react"
+import { ScrollArea } from "@/components/ScrollArea"
 
 import {
   Dialog,
@@ -85,13 +86,13 @@ function CommandList({
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.List>) {
   return (
-    <CommandPrimitive.List
-      data-slot="command-list"
-      className={cn(
-        "max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto",
-        className
-      )}
-      {...props}
+    <ScrollArea
+      label="命令结果"
+      viewportProps={{
+        ...props,
+        className: cn("max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto", className),
+      }}
+      renderViewport={(viewportProps) => <CommandPrimitive.List data-slot="command-list" {...viewportProps} />}
     />
   )
 }

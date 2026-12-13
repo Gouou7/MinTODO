@@ -1,4 +1,5 @@
 import { Input as FormInput, Textarea } from './components/ui/input'
+import { ScrollArea } from './components/ScrollArea'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   Plus,
@@ -430,7 +431,7 @@ function DetailsBody({
           <TooltipContent>关闭详情 (Esc)</TooltipContent>
         </Tooltip>
       </div>
-      <div className="detail-scroll">
+      <ScrollArea label="事项详情" className="scroll-area-fill" viewportProps={{ className: 'detail-scroll' }} quickScroll>
       {(parentList || chain.length > 0) && (
         <nav className="detail-breadcrumbs" aria-label="事项层级">
           {parentList && <span>{parentList}</span>}
@@ -860,7 +861,7 @@ function DetailsBody({
           {notice}
         </p>
       )}
-      </div>
+      </ScrollArea>
     </div>
   )
 }

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { ScrollArea } from './ScrollArea'
 import { Calendar } from './ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import {
@@ -264,7 +265,7 @@ export function TimePicker({
             )}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <div className="flex flex-col gap-0.5 max-h-44 overflow-y-auto pr-1">
+            <ScrollArea label="小时" viewportProps={{ className: 'flex flex-col gap-0.5 max-h-44 overflow-y-auto pr-1' }}>
               <span className="text-[11px] text-muted-foreground px-2 py-0.5">
                 小时
               </span>
@@ -278,8 +279,8 @@ export function TimePicker({
                   {h} 时
                 </button>
               ))}
-            </div>
-            <div className="flex flex-col gap-0.5 max-h-44 overflow-y-auto pr-1">
+            </ScrollArea>
+            <ScrollArea label="分钟" viewportProps={{ className: 'flex flex-col gap-0.5 max-h-44 overflow-y-auto pr-1' }}>
               <span className="text-[11px] text-muted-foreground px-2 py-0.5">
                 分钟
               </span>
@@ -296,7 +297,7 @@ export function TimePicker({
                   {m} 分
                 </button>
               ))}
-            </div>
+            </ScrollArea>
           </div>
         </PopoverContent>
       </Popover>

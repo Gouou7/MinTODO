@@ -8,6 +8,7 @@ import {
 } from 'react'
 import type { ClipboardEvent, FocusEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { ScrollArea } from './components/ScrollArea'
 import { Temporal } from '@js-temporal/polyfill'
 import { toast } from 'sonner'
 import {
@@ -170,6 +171,7 @@ export function WorkspaceView({
   const [displayPrefs, setDisplayPrefs] = useState(() => ({
     density: readLocalPreference('density', 'standard'),
     motion: readLocalPreference('motion', 'system'),
+    scrollbar: readLocalPreference('scrollbar', 'adaptive'),
     sidebar: readLocalPreference('sidebar', 'open'),
   }))
   const [rowMenu, setRowMenu] = useState<string | null>(null)
@@ -212,7 +214,7 @@ export function WorkspaceView({
     workspaceRef = useRef<HTMLDivElement>(null),
     draftKey = useRef(0),
     draftInputRef = useRef<HTMLInputElement>(null),
-    mainRef = useRef<HTMLElement>(null),
+    mainRef = useRef<HTMLDivElement>(null),
     canvasRef = useRef<HTMLDivElement>(null),
     lastFocusedTaskRef = useRef<string | null>(null),
     detailStackRef = useRef<Target[]>([]),
@@ -352,6 +354,10 @@ export function WorkspaceView({
     document.documentElement.dataset.motion = displayPrefs.motion
     return () => { delete document.documentElement.dataset.motion }
   }, [displayPrefs.motion])
+  useEffect(() => {
+    document.documentElement.dataset.scrollbar = displayPrefs.scrollbar
+    return () => { delete document.documentElement.dataset.scrollbar }
+  }, [displayPrefs.scrollbar])
   function focusSearch() {
     requestAnimationFrame(() => searchRef.current?.focus())
   }
@@ -1607,7 +1613,6 @@ export function WorkspaceView({
       />
       <nav
         className={'sidebar' + (mobileMenu ? ' visible' : '')}
-        data-drag-scroll
         aria-label="工作区导航"
         inert={(isMobileViewport ? !mobileMenu : (displayPrefs.sidebar === 'closed' || focusMode)) || undefined}
       >
@@ -1637,7 +1642,7 @@ export function WorkspaceView({
           <span>搜索或命令…</span>
           <kbd className="desktop-only">Ctrl K</kbd>
         </button>
-        <div className="nav-scroll">
+        <ScrollArea label="工作区导航" className="scroll-area-fill" viewportProps={{ className: 'nav-scroll', 'data-drag-scroll': true }} quickScroll>
         <div className="nav-group nav-block">
           <h2 className="sr-only">工作区</h2>
           {smart.map(({ id, name, Icon }) => {
@@ -1705,7 +1710,7 @@ export function WorkspaceView({
             className={'nav-item ' + (view === item.id ? 'active' : '')}
             onClick={() => pick(item.id)}><ListFilter /><span>{item.title}</span></button>)}
         </div>}
-        </div>
+        </ScrollArea>
         <div className="side-bottom">
           <button className="profile" onClick={() => setSettingsTab('通用')}>
             <span className="avatar">
@@ -1816,15 +1821,16 @@ export function WorkspaceView({
             </DropdownMenu>
           </div>
         </header>
-        <div
-          className="canvas-surface"
-          data-drag-scroll
-          ref={mainRef as React.RefObject<HTMLDivElement>}
-          style={
-            keyboardInset > 0
-              ? { paddingBottom: keyboardInset + 24 }
-              : undefined
-          }
+        <ScrollArea
+          label="任务列表"
+          className="scroll-area-fill canvas-scroll-area"
+          viewportProps={{
+            className: 'canvas-surface',
+            'data-drag-scroll': true,
+            ref: mainRef,
+            style: keyboardInset > 0 ? { paddingBottom: keyboardInset + 24 } : undefined,
+          }}
+          quickScroll
         >
         <div className="canvas" ref={canvasRef}>
           <Collapsible open={showFilters}>
@@ -2079,7 +2085,7 @@ export function WorkspaceView({
             </Button>
           )}
         </div>
-        </div>
+        </ScrollArea>
         <footer className="status-bar">
           <span
             className={'sync-state' + (offline ? ' is-offline' : data?.conflict ? ' is-error' : '')}

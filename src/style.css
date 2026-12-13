@@ -12,6 +12,164 @@
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
+:root {
+  --scroll-idle: light-dark(#26322d66, #e3f4e875);
+  --scroll-active: light-dark(#26322da3, #e3f4e8a8);
+  --scroll-pressed: light-dark(#22332bd6, #effdf1e0);
+  --scroll-track: light-dark(#243d2918, #d6f4df20);
+  --scroll-bubble: light-dark(#20392d, #dbf6e6);
+  --scroll-bubble-text: light-dark(#f3fcf7, #142b1d);
+}
+
+@media (forced-colors: none) and (not (prefers-contrast: more)) {
+  :root:not([data-scrollbar='system']) {
+    scrollbar-color: var(--scroll-active) transparent;
+  }
+}
+
+.scroll-area {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.scroll-area-fill {
+  flex: 1;
+}
+.scroll-viewport {
+  min-width: 0;
+  min-height: 0;
+}
+.scroll-area[data-scroll-enhanced] > .scroll-viewport {
+  scrollbar-width: none;
+}
+.scroll-area[data-scroll-enhanced] > .scroll-viewport::-webkit-scrollbar {
+  display: none;
+}
+.scroll-rail {
+  --scroll-hit: 16px;
+  --scroll-thickness: 5px;
+  --scroll-color: var(--scroll-idle);
+  position: absolute;
+  z-index: 2;
+  opacity: 1;
+  transition: opacity 160ms ease-out;
+}
+.scroll-rail[data-axis='vertical'] {
+  top: 6px;
+  right: 0;
+  bottom: 6px;
+  width: var(--scroll-hit);
+}
+.scroll-rail[data-axis='horizontal'] {
+  bottom: 0;
+  left: 6px;
+  right: 6px;
+  height: var(--scroll-hit);
+}
+.scroll-area[data-scroll-both] > [data-axis='vertical'] { bottom: 22px; }
+.scroll-area[data-scroll-both] > [data-axis='horizontal'] { right: 22px; }
+.scroll-rail::before,
+.scroll-thumb::before {
+  content: '';
+  position: absolute;
+  border-radius: 999px;
+  pointer-events: none;
+}
+.scroll-rail::before {
+  opacity: 0;
+  background: var(--scroll-track);
+  transition: opacity 120ms ease-out;
+}
+.scroll-thumb::before {
+  background: var(--scroll-color);
+  transition: width 120ms ease-out, height 120ms ease-out, background-color 120ms ease-out;
+}
+.scroll-rail[data-axis='vertical']::before { inset: 0 1px 0 auto; width: 10px; }
+.scroll-rail[data-axis='horizontal']::before { inset: auto 0 1px; height: 10px; }
+[data-axis='vertical'] > .scroll-thumb::before {
+  inset: 0 6px 0 auto;
+  width: var(--scroll-thickness);
+  transform: translateX(50%);
+}
+[data-axis='horizontal'] > .scroll-thumb::before {
+  inset: auto 0 6px;
+  height: var(--scroll-thickness);
+  transform: translateY(50%);
+}
+.scroll-thumb {
+  position: absolute;
+  touch-action: none;
+  user-select: none;
+}
+[data-axis='vertical'] > .scroll-thumb {
+  top: var(--scroll-offset);
+  width: 100%;
+  height: var(--scroll-length);
+}
+[data-axis='horizontal'] > .scroll-thumb {
+  left: var(--scroll-offset);
+  width: var(--scroll-length);
+  height: 100%;
+}
+.scroll-thumb:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+  border-radius: 5px;
+}
+.scroll-rail:focus-within,
+:root:not([data-scroll-input='touch']) .scroll-rail:hover {
+  --scroll-color: var(--scroll-active);
+}
+.scroll-rail:focus-within,
+.scroll-rail[data-dragging],
+:root:not([data-scroll-input='touch']) .scroll-rail:hover {
+  --scroll-thickness: 10px;
+}
+.scroll-rail:focus-within::before,
+:root:not([data-scroll-input='touch']) .scroll-rail:hover::before { opacity: 1; }
+.scroll-rail[data-dragging] { --scroll-color: var(--scroll-pressed); }
+:root[data-scroll-input='touch'] .scroll-rail {
+  opacity: 0;
+  pointer-events: none;
+}
+:root[data-scroll-input='touch'] .scroll-rail[data-axis='vertical'] {
+  --scroll-hit: 32px;
+  right: max(12px, env(safe-area-inset-right));
+}
+:root[data-scroll-input='touch'] :is([data-scrolling] > .scroll-rail, .scroll-rail[data-dragging], .scroll-rail:focus-within),
+:root[data-scroll-input='touch'][data-scrollbar='always'] .scroll-rail {
+  opacity: 1;
+}
+:root[data-scroll-input='touch'] [data-scrolling] > .scroll-rail[data-quick-scroll] > .scroll-thumb,
+:root[data-scroll-input='touch'][data-scrollbar='always'] .scroll-rail[data-quick-scroll] > .scroll-thumb,
+:root[data-scroll-input='touch'] .scroll-rail[data-dragging] > .scroll-thumb {
+  pointer-events: auto;
+}
+.scroll-progress {
+  display: none;
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 42px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--scroll-bubble);
+  color: var(--scroll-bubble-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+[data-dragging='touch'] .scroll-progress { display: block; }
+
+@media (prefers-reduced-motion: reduce) {
+  .scroll-rail, .scroll-rail::before, .scroll-thumb::before { transition: none; }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -1020,8 +1178,6 @@
 }
 
 .nav-scroll {
-  flex: 1;
-  min-height: 0;
   overflow-y: auto;
   padding: 0 14px 12px;
   display: flex;
@@ -1295,13 +1451,14 @@
 }
 
 /* Inset L0 Task Canvas */
+.canvas-scroll-area {
+  border-radius: 16px;
+  overflow: hidden;
+}
 .canvas-surface {
-  flex: 1;
-  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--surface);
-  border-radius: 16px;
 }
 .canvas {
   container-type: inline-size;
@@ -1903,8 +2060,6 @@
   background: var(--warning-bg);
 }
 .detail-scroll {
-  flex: 1;
-  min-height: 0;
   overflow-y: auto;
   padding: 0 14px 18px;
 }
@@ -2253,13 +2408,19 @@
   transform: translate(-50%, -50%);
   width: min(500px, calc(100% - 28px));
   max-height: 88dvh;
-  overflow: auto;
+  overflow: hidden;
   border: 0;
   padding: 0;
   border-radius: 18px;
   background: var(--surface-raised);
   color: var(--text);
   box-shadow: var(--overlay-shadow);
+}
+.modal > .scroll-area {
+  max-height: inherit;
+}
+.dialog-viewport {
+  overflow: auto;
 }
 .modal-inner {
   padding: 20px 22px 22px;
@@ -2297,6 +2458,12 @@
   padding: 12px;
   border-radius: 20px;
   background: var(--settings-outer);
+}
+.settings-modal > .scroll-area {
+  height: 100%;
+}
+.settings-modal > .scroll-area > .dialog-viewport {
+  overflow: hidden;
 }
 .settings-layout {
   display: grid;
@@ -2434,12 +2601,13 @@
   border-radius: 9px !important;
 }
 .settings-content {
-  flex: 1;
-  min-height: 0;
   overflow-y: auto;
-  border-radius: 14px;
   background: var(--settings-well);
   padding: 20px;
+}
+.settings-scroll-area {
+  border-radius: 14px;
+  overflow: hidden;
 }
 .settings-page {
   display: flex;
@@ -2863,10 +3031,6 @@
     flex-direction: row;
     overflow-x: auto;
     padding: 4px 0 6px;
-    scrollbar-width: none;
-  }
-  .settings-tabs::-webkit-scrollbar {
-    display: none;
   }
   .settings-tabs button {
     flex: none;
@@ -2968,7 +3132,7 @@
     width: 34px;
     padding: 0;
   }
-  .canvas-surface {
+  .canvas-scroll-area {
     border-radius: 14px;
   }
   .canvas {
