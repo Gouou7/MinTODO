@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { ClipboardEvent, CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import type { ClipboardEvent, CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { PaneResizeHandle } from './components/PaneResizeHandle'
 import { ScrollArea } from './components/ScrollArea'
@@ -33,7 +33,6 @@ import {
   MapPin,
   Pin,
   Menu,
-  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightOpen,
@@ -103,7 +102,7 @@ import { dropCommand, hitDropTarget } from './lib/workspaceDrop'
 import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, type TaskAction } from './components/TaskActions'
-import { ListMenuItems, SmartListMenuItems, TaskMenuItems, WorkspaceActionMenu, type ListSort, type MenuAnchor } from './components/WorkspaceMenus'
+import { ListMenuItems, SectionMenuItems, SmartListMenuItems, TaskMenuItems, WorkspaceActionMenu, type ListSort, type MenuAnchor } from './components/WorkspaceMenus'
 import { SidebarAccountSwitcher } from './components/AccountSwitcher'
 import { UserAvatar } from './components/UserAvatar'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
@@ -131,7 +130,7 @@ const smart = [
   { id: 'done', name: '已完成', Icon: CircleCheck },
 ]
 type Collection = { kind: 'list' | 'section'; row?: TaskList | Section; intent?: 'rename' | 'delete' }
-type MenuTarget = { kind: 'list' | 'task' | 'smart'; id: string }
+type MenuTarget = { kind: 'list' | 'task' | 'smart' | 'section'; id: string }
 type DraftState = {
   sectionId: string | null
   parentId: string | null
@@ -232,6 +231,8 @@ export function WorkspaceView({
     markedAnchor = useRef<string | null>(null),
     detailsGuard = useRef<((action: () => void) => void) | null>(null),
     touchRow = useRef<{ id: string; x: number; y: number } | null>(null),
+    longPressCleanup = useRef<(() => void) | null>(null),
+    suppressLongPressClick = useRef(0),
     rowClick = useRef<number | null>(null),
     lastSwipe = useRef<string | null>(null),
     restoreScroll = useRef(new Map<string, number>())
@@ -381,12 +382,68 @@ export function WorkspaceView({
     setTemporarilyExpanded(previous => new Set([...previous].filter(id => !ids.includes(id))))
     updatePreferences({ collapsed: ids.map(id => [id, closed]) })
   }
+  useEffect(() => {
+    const suppressClick = (event: MouseEvent) => {
+      if (performance.now() > suppressLongPressClick.current || event.detail === 0) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    window.addEventListener('click', suppressClick, true)
+    return () => {
+      longPressCleanup.current?.()
+      window.removeEventListener('click', suppressClick, true)
+    }
+  }, [])
+  function cancelTouchLongPress() {
+    longPressCleanup.current?.()
+    longPressCleanup.current = null
+  }
+  function startTouchLongPress(target: MenuTarget, event: ReactPointerEvent<HTMLElement>) {
+    if (event.pointerType !== 'touch' || !event.isPrimary) return
+    const source = event.target instanceof Element ? event.target : null
+    if (source?.closest('input, textarea, select, [contenteditable="true"]')) return
+    cancelTouchLongPress()
+    const pointerId = event.pointerId
+    const startX = event.clientX
+    const startY = event.clientY
+    const focus = source?.closest<HTMLElement>('button, [tabindex]') ?? event.currentTarget.querySelector('button')
+    const cleanup = () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pointermove', onMove, true)
+      window.removeEventListener('pointerup', onEnd, true)
+      window.removeEventListener('pointercancel', onEnd, true)
+      window.removeEventListener('scroll', onCancel, true)
+      if (longPressCleanup.current === cleanup) longPressCleanup.current = null
+    }
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) cleanup()
+    }
+    const onEnd = (e: PointerEvent) => {
+      if (e.pointerId === pointerId) cleanup()
+    }
+    const onCancel = () => cleanup()
+    const timer = window.setTimeout(() => {
+      cleanup()
+      touchRow.current = null
+      suppressLongPressClick.current = performance.now() + 600
+      setObjectMenu({ ...target, anchor: { x: startX, y: startY, align: 'start', focus } })
+    }, 450)
+    window.addEventListener('pointermove', onMove, true)
+    window.addEventListener('pointerup', onEnd, true)
+    window.addEventListener('pointercancel', onEnd, true)
+    window.addEventListener('scroll', onCancel, true)
+    longPressCleanup.current = cleanup
+  }
   function openObjectMenuFromButton(target: MenuTarget, button: HTMLElement) {
     const { right, bottom } = button.getBoundingClientRect()
     setObjectMenu({ ...target, anchor: { x: right, y: bottom, align: 'end', focus: button } })
   }
   function objectMenuHandlers(target: MenuTarget) {
     return {
+      onPointerDown(event: ReactPointerEvent<HTMLElement>) {
+        startTouchLongPress(target, event)
+      },
       onContextMenu(event: ReactMouseEvent<HTMLElement>) {
         const source = event.target instanceof Element ? event.target : null
         if (event.defaultPrevented || source?.closest('input, textarea, select, [contenteditable="true"]')) return
@@ -975,8 +1032,9 @@ export function WorkspaceView({
   const menuEntity = objectMenu ? w[objectMenu.id] : undefined
   const menuList = objectMenu?.kind === 'list' && menuEntity?.kind === 'list' ? menuEntity : undefined
   const menuTask = objectMenu?.kind === 'task' && menuEntity?.kind === 'task' ? menuEntity : undefined
+  const menuSection = objectMenu?.kind === 'section' && menuEntity?.kind === 'section' ? menuEntity : undefined
   const menuSmart = objectMenu?.kind === 'smart' ? preferences.smartLists?.find(item => item.id === objectMenu.id) : undefined
-  const menuTitle = (menuList ?? menuTask ?? menuSmart)?.title
+  const menuTitle = (menuList ?? menuTask ?? menuSection ?? menuSmart)?.title
   const modalOpen = manage || settingsTab || palette || help || taskAction || smartEditor || templateList || removingSmart || menuTitle
   const canDragTasks = !flat && sortBy === 'manual'
   const drag = useWorkspaceDrag({
@@ -1032,8 +1090,11 @@ export function WorkspaceView({
       <header data-drop-task={group?.id} data-sort-section={section?.id}
         data-drag-origin={dragPreview?.source.id === section?.id && !!section ? '' : undefined}
         data-drop-inside={insideTarget === id ? '' : undefined}
-        onPointerDown={section ? e => drag.start(section, e) : undefined}
-        onContextMenu={e => { if (drag.holdingTouch() || drag.dragging()) e.preventDefault() }}>
+        {...(section ? objectMenuHandlers({ kind: 'section', id: section.id }) : {})}
+        onPointerDown={section ? e => {
+          startTouchLongPress({ kind: 'section', id: section.id }, e)
+          drag.start(section, e)
+        } : undefined}>
         <h2><button className="group-toggle" data-drag-surface={section ? '' : undefined}
           aria-expanded={!closed} onClick={() =>
         setClosedGroups(previous => {
@@ -1419,6 +1480,7 @@ export function WorkspaceView({
             data-drop-inside={insideTarget === t.id ? '' : undefined}
             data-draggable={canDragTasks && rename?.id !== t.id ? '' : undefined}
             style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}
+            {...objectMenuHandlers({ kind: 'task', id: t.id })}
             onPointerDown={e => {
               lastSwipe.current = null
               const target = e.target as Element
@@ -1426,6 +1488,7 @@ export function WorkspaceView({
                   !target.closest('input, [data-no-drag], button:not(.task-label)')) {
                 touchRow.current = { id: t.id, x: e.clientX, y: e.clientY }
               }
+              startTouchLongPress({ kind: 'task', id: t.id }, e)
               drag.start(t, e)
             }}
             onPointerUp={e => {
@@ -1437,12 +1500,11 @@ export function WorkspaceView({
               lastSwipe.current = t.id
               if (dx > 0 && !p.complete) void handleToggleTask(t, true)
               if (dx < 0) {
-                const button = e.currentTarget.querySelector<HTMLElement>('.row-action-btn')
-                if (button) openObjectMenuFromButton({ kind: 'task', id: t.id }, button)
+                const focus = e.currentTarget.querySelector<HTMLElement>('button')
+                setObjectMenu({ kind: 'task', id: t.id, anchor: { x: e.clientX, y: e.clientY, align: 'end', focus } })
               }
             }}
             onPointerCancel={() => { touchRow.current = null }}
-            {...objectMenuHandlers({ kind: 'task', id: t.id })}
           >
             <Ring
               percent={p.percent}
@@ -1507,19 +1569,6 @@ export function WorkspaceView({
                   {p.done}/{p.total}
                 </span>
               )}
-              <button
-                type="button"
-                className="row-action-btn"
-                aria-label={'更多操作 ' + t.title}
-                aria-haspopup="menu"
-                aria-expanded={menuTask?.id === t.id}
-                onClick={e => {
-                  e.stopPropagation()
-                  openObjectMenuFromButton({ kind: 'task', id: t.id }, e.currentTarget)
-                }}
-              >
-                <MoreHorizontal />
-              </button>
               {!flat && subs.length > 0 && (
                 <button
                   className={'disclosure' + (isOpen ? ' is-open' : '')}
@@ -1705,8 +1754,11 @@ export function WorkspaceView({
               data-sort-list={l.inbox ? undefined : l.id}
               data-drop-inside={insideTarget === l.id ? '' : undefined}
               data-drag-origin={dragPreview?.source.id === l.id ? '' : undefined}
-              onPointerDown={e => drag.start(l, e)}
               {...objectMenuHandlers({ kind: 'list', id: l.id })}
+              onPointerDown={e => {
+                startTouchLongPress({ kind: 'list', id: l.id }, e)
+                drag.start(l, e)
+              }}
               key={l.id}
             >
               <button className="nav-item" data-drag-surface={l.inbox ? undefined : ''} onClick={() => pick(l.id)}>
@@ -1714,16 +1766,6 @@ export function WorkspaceView({
                 <span>{l.title}</span>
               </button>
               {listCount > 0 && <small className="list-count" aria-hidden="true">{listCount}</small>}
-              <button
-                type="button"
-                className="list-more"
-                aria-label={'列表操作 ' + l.title}
-                aria-haspopup="menu"
-                aria-expanded={menuList?.id === l.id}
-                onClick={e => openObjectMenuFromButton({ kind: 'list', id: l.id }, e.currentTarget)}
-              >
-                <MoreHorizontal size={16} />
-              </button>
             </div>
             )
           })}
@@ -1743,11 +1785,6 @@ export function WorkspaceView({
               {...objectMenuHandlers({ kind: 'smart', id: item.id })}>
               <button type="button" className="nav-item" onClick={() => pick(item.id)}>
                 <ListFilter /><span>{item.title}</span>
-              </button>
-              <button type="button" className="list-more" aria-label={'智能列表操作 ' + item.title}
-                aria-haspopup="menu" aria-expanded={menuSmart?.id === item.id}
-                onClick={e => openObjectMenuFromButton({ kind: 'smart', id: item.id }, e.currentTarget)}>
-                <MoreHorizontal size={16} />
               </button>
             </div>
           ))}
@@ -1879,12 +1916,19 @@ export function WorkspaceView({
           }}
           quickScroll
         >
-        <div className={emptyState ? 'canvas is-empty' : 'canvas'} ref={canvasRef} onContextMenu={e => {
-          const target = e.target instanceof Element ? e.target : null
-          if (!selected || !target || target.closest('[data-task-row], header, button, input, textarea')) return
-          if (target === e.currentTarget || target.closest('[data-blank-add], .task-section, .empty'))
-            objectMenuHandlers({ kind: 'list', id: selected.id }).onContextMenu(e)
-        }}>
+        <div className={emptyState ? 'canvas is-empty' : 'canvas'} ref={canvasRef}
+          onPointerDown={e => {
+            const target = e.target instanceof Element ? e.target : null
+            if (!selected || !target || target.closest('[data-task-row], header, button, input, textarea')) return
+            if (target === e.currentTarget || target.closest('[data-blank-add], .task-section, .empty'))
+              startTouchLongPress({ kind: 'list', id: selected.id }, e)
+          }}
+          onContextMenu={e => {
+            const target = e.target instanceof Element ? e.target : null
+            if (!selected || !target || target.closest('[data-task-row], header, button, input, textarea')) return
+            if (target === e.currentTarget || target.closest('[data-blank-add], .task-section, .empty'))
+              objectMenuHandlers({ kind: 'list', id: selected.id }).onContextMenu(e)
+          }}>
           <Collapsible open={showFilters}>
             <div className="filters">
               <Tag />
@@ -2027,8 +2071,11 @@ export function WorkspaceView({
                       data-sort-section={section?.id}
                       data-drag-origin={section && dragPreview?.source.id === section.id ? '' : undefined}
                       data-drop-inside={insideTarget && insideTarget === (section?.id ?? selected?.id) ? '' : undefined}
-                      onPointerDown={section ? e => drag.start(section, e) : undefined}
-                      onContextMenu={e => { if (drag.holdingTouch() || drag.dragging()) e.preventDefault() }}>
+                      {...(section ? objectMenuHandlers({ kind: 'section', id: section.id }) : {})}
+                      onPointerDown={section ? e => {
+                        startTouchLongPress({ kind: 'section', id: section.id }, e)
+                        drag.start(section, e)
+                      } : undefined}>
                       <h2>
                         <button className="group-toggle" data-drag-surface={section ? '' : undefined}
                           aria-expanded={!closedGroups.has(secId ?? 'root')}
@@ -2042,18 +2089,6 @@ export function WorkspaceView({
                         </button>
                         <small>{roots.length}</small>
                       </h2>
-                      {section && (
-                        <div>
-                          <button
-                            aria-label={'管理 ' + section.title}
-                            onClick={() =>
-                              setManage({ kind: 'section', row: section })
-                            }
-                          >
-                            <MoreHorizontal />
-                          </button>
-                        </div>
-                      )}
                     </header>
                   )}
                   <Collapsible open={!closedGroups.has(secId ?? 'root')}>
@@ -2213,6 +2248,10 @@ export function WorkspaceView({
             } : undefined}
             onDelete={() => requestDelete([menuTask])}
             confirmDelete={children(w, menuTask.id).length > 0}
+          />}
+          {menuSection && <SectionMenuItems
+            onRename={() => setManage({ kind: 'section', row: menuSection, intent: 'rename' })}
+            onDelete={() => setManage({ kind: 'section', row: menuSection, intent: 'delete' })}
           />}
           {menuSmart && <SmartListMenuItems onEdit={() => setSmartEditor(menuSmart)} onRemove={() => setRemovingSmart(menuSmart)} />}
         </WorkspaceActionMenu>

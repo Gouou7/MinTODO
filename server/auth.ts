@@ -119,19 +119,28 @@ export function requireUser(db: DB, r: FastifyRequest) {
     throw new DomainError('请重新登录此账号', 401)
   return u
 }
+export const tokenScopeSchema = z.enum(['read', 'write_safe', 'write'])
+export type TokenScope = z.infer<typeof tokenScopeSchema>
+
 export function appIdentity(db: DB, r: FastifyRequest) {
   const value = r.headers.authorization?.match(
     /^Bearer (mt_[A-Za-z0-9_-]+)$/,
   )?.[1]
+  const now = Date.now()
   const row =
     value &&
     db
       .prepare(
-        'SELECT t.uid,t.scope FROM tokens t JOIN users u ON u.id=t.uid WHERE hash=? AND (until IS NULL OR until>?) AND u.disabled=0',
+        'SELECT t.id,t.uid,t.scope FROM tokens t JOIN users u ON u.id=t.uid WHERE hash=? AND (until IS NULL OR until>?) AND u.disabled=0',
       )
-      .get(digest(value), Date.now())
+      .get(digest(value), now)
   if (!row) throw new DomainError('应用令牌无效或已过期', 401)
-  return { uid: String(row.uid), scope: String(row.scope) }
+  db.prepare('UPDATE tokens SET last_used_at=? WHERE id=?').run(now, row.id)
+  return {
+    id: String(row.id),
+    uid: String(row.uid),
+    scope: String(row.scope) as TokenScope,
+  }
 }
 export function isHttps(r: FastifyRequest) {
   const forwarded = String(r.headers['x-forwarded-proto'] ?? '')
@@ -504,7 +513,7 @@ export function authRoutes(app: FastifyInstance, db: DB) {
   })
   app.get('/api/account/tokens', async (r) =>
     db
-      .prepare('SELECT id,name,scope,until FROM tokens WHERE uid=?')
+      .prepare('SELECT id,name,scope,until,last_used_at AS lastUsedAt FROM tokens WHERE uid=?')
       .all(requireUser(db, r).id),
   )
   app.post('/api/account/tokens', async (r) => {
@@ -512,14 +521,16 @@ export function authRoutes(app: FastifyInstance, db: DB) {
       b = z
         .object({
           name: z.string().trim().min(1).max(100),
-          scope: z.enum(['read', 'write']),
+          scope: tokenScopeSchema,
           until: z.number().int().positive().nullable(),
         })
         .parse(r.body)
     if (b.until && b.until <= Date.now())
       throw new DomainError('有效期需要晚于当前时间')
     const raw = 'mt_' + token()
-    db.prepare('INSERT INTO tokens VALUES(?,?,?,?,?,?)').run(
+    db.prepare(
+      'INSERT INTO tokens(id,uid,name,scope,hash,until,last_used_at) VALUES(?,?,?,?,?,?,NULL)',
+    ).run(
       randomUUID(),
       u.id,
       b.name,

@@ -6,9 +6,6 @@ import {
   Trash2,
   X,
   ListTree,
-  MoreHorizontal,
-  ArrowUp,
-  ArrowDown,
   ChevronRight,
   CornerDownLeft,
 } from 'lucide-react'
@@ -17,10 +14,11 @@ import {
   ancestors,
   children,
   entries,
-  nextOrder,
+  equal,
   subtree,
   progress,
 } from '../shared/model'
+import { extractTrailingTags, formatTags, parseTagField } from './lib/taskInput'
 import type { Input, Task, Workspace, Fields } from '../shared/model'
 import { Button } from './components/ui/button'
 import { Ring, localZone } from './components/Common'
@@ -38,7 +36,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from './components/ui/select'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from './components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip'
 
 export type Dispatch = (c: Input, original?: Fields) => Promise<boolean>
@@ -149,7 +146,7 @@ function DetailsBody({
           }
   const [form, set] = useState<Task>(initial),
     [changed, mark] = useState<Fields>({}),
-    [tags, setTags] = useState(initial.tags.join('，'))
+    [tags, setTags] = useState(formatTags(initial.tags))
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null),
     [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle'),
     [subDraft, setSubDraft] = useState('')
@@ -159,7 +156,8 @@ function DetailsBody({
     committingRef = useRef<Promise<boolean> | null>(null),
     debounceRef = useRef<number | null>(null),
     headingRef = useRef<HTMLSpanElement>(null),
-    subInputRef = useRef<HTMLInputElement>(null)
+    subInputRef = useRef<HTMLInputElement>(null),
+    tagsFocusedRef = useRef(false)
   changedRef.current = changed
   formRef.current = form
   const dirty = Object.keys(changed).length > 0
@@ -178,7 +176,8 @@ function DetailsBody({
   useEffect(() => {
     if (existing?.kind === 'task') {
       set({ ...existing, ...changed })
-      if (!('tags' in changed)) setTags(existing.tags.join('，'))
+      if (!('tags' in changed) && !tagsFocusedRef.current)
+        setTags(formatTags(existing.tags))
     }
   }, [existing, changed])
 
@@ -195,19 +194,31 @@ function DetailsBody({
     if (!currentForm.title.trim()) return false
     const origSnapshot = { ...originals.current }
     setSaveState('saving')
+    const parsedCreate = isExisting ? null : extractTrailingTags(currentForm.title)
+    const createTags = parsedCreate
+      ? [
+          ...new Set([
+            ...(Array.isArray(currentChanged.tags)
+              ? (currentChanged.tags as string[])
+              : currentForm.tags),
+            ...parsedCreate.tags,
+          ]),
+        ]
+      : undefined
     const c: Input = isExisting
       ? { action: 'edit', id: currentForm.id, values: currentChanged }
       : {
           action: 'create',
           id: currentForm.id,
           values: {
-            title: currentForm.title,
+            title: parsedCreate!.title,
             listId: currentForm.listId,
             parentId: currentForm.parentId,
             sectionId: currentForm.sectionId,
             zone: currentForm.zone,
             due: currentForm.due,
             ...currentChanged,
+            ...(createTags?.length ? { tags: createTags } : {}),
           },
         }
     const work = dispatch(c, origSnapshot)
@@ -346,25 +357,6 @@ function DetailsBody({
     return () => { guardRef.current = null }
   })
 
-  const siblings = all.filter(
-    (t): t is Task =>
-      t.kind === 'task' &&
-      t.parentId === form.parentId &&
-      t.listId === form.listId &&
-      t.sectionId === form.sectionId,
-  )
-  const index = siblings.findIndex((t) => t.id === form.id)
-  async function shift(dir: number) {
-    const order = nextOrder(siblings, index, dir)
-    if (order !== null) {
-      onBeforeReorder?.()
-      await dispatch({
-        action: 'edit',
-        id: form.id,
-        values: { order },
-      })
-    }
-  }
   const p = existing?.kind === 'task' ? progress(w, existing) : null
   const parentList =
     w[form.listId]?.kind === 'list' ? w[form.listId].title : null
@@ -698,7 +690,23 @@ function DetailsBody({
           </div>
         </div>
         <details className="detail-extra">
-          <summary>更多属性{[form.location, tags].filter(Boolean).length > 0 && <small> · {[form.location, tags].filter(Boolean).join(' · ')}</small>}</summary>
+          <summary>
+            <span className="detail-extra-tags">
+              {form.tags.map((t) => (
+                <span className="detail-tag-pill" key={t}>
+                  <span className="detail-tag-hash" aria-hidden="true">#</span>
+                  <span>{t}</span>
+                </span>
+              ))}
+              {form.tags.length === 0 && form.location && (
+                <span className="detail-extra-location">{form.location}</span>
+              )}
+            </span>
+            <span className="detail-extra-trigger">
+              <span>更多属性</span>
+              <ChevronRight className="detail-extra-chevron size-3.5" aria-hidden="true" />
+            </span>
+          </summary>
           <div className="fields">
           <div className="field-block">
             <span className="field-label">时区</span>
@@ -719,21 +727,23 @@ function DetailsBody({
             标签
             <FormInput
               value={tags}
-              placeholder="逗号分隔"
-              onChange={(e) => {
-                setTags(e.target.value)
-                update({
-                  tags: [
-                    ...new Set(
-                      e.target.value
-                        .split(/[,，]/)
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    ),
-                  ],
-                })
+              placeholder="#标签一 #标签二"
+              onFocus={() => {
+                tagsFocusedRef.current = true
               }}
-              onBlur={handleFieldBlur}
+              onChange={(e) => {
+                const raw = e.target.value
+                setTags(raw)
+                const nextTags = parseTagField(raw)
+                if (!equal(nextTags, form.tags)) {
+                  update({ tags: nextTags })
+                }
+              }}
+              onBlur={() => {
+                tagsFocusedRef.current = false
+                setTags(formatTags(parseTagField(tags)))
+                handleFieldBlur()
+              }}
             />
           </label>
         </div>
@@ -847,17 +857,6 @@ function DetailsBody({
               删除事项
             </Button>
           )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button size="icon" variant="secondary" aria-label="事项操作"><MoreHorizontal /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuGroup>
-                <DropdownMenuItem onSelect={() => subInputRef.current?.focus()}><Plus />添加子事项</DropdownMenuItem>
-                <DropdownMenuItem disabled={index <= 0} onSelect={() => void guarded(() => void shift(-1))}><ArrowUp />上移</DropdownMenuItem>
-                <DropdownMenuItem disabled={index < 0 || index === siblings.length - 1}
-                  onSelect={() => void guarded(() => void shift(1))}><ArrowDown />下移</DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </div>
       )}
       {notice && (

@@ -134,3 +134,15 @@ export function SmartListMenuItems({ onEdit, onRemove }: { onEdit: () => void; o
     </DropdownMenuGroup>
   </>
 }
+
+export function SectionMenuItems({ onRename, onDelete }: { onRename: () => void; onDelete: () => void }) {
+  return <>
+    <DropdownMenuGroup>
+      <DropdownMenuItem onSelect={onRename}><Pencil />重命名分区</DropdownMenuItem>
+    </DropdownMenuGroup>
+    <DropdownMenuSeparator />
+    <DropdownMenuGroup>
+      <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />删除分区…</DropdownMenuItem>
+    </DropdownMenuGroup>
+  </>
+}

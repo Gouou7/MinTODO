@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { zoneSchema } from './model.ts'
 
 export const startView = z.enum(['inbox', 'today', 'last'])
 const taskId = z.string().uuid()
@@ -29,6 +30,7 @@ export const preferenceChange = z.object({
   opId: z.string().uuid(),
   showCompleted: z.boolean().optional(),
   startView: startView.optional(),
+  timeZone: zoneSchema.optional(),
   collapsed: z.array(z.tuple([taskId, z.boolean()])).max(10000).optional(),
   pinned: z.tuple([taskId, z.boolean()]).optional(),
   smartList: z.union([smartList, z.object({ id: taskId, remove: z.literal(true) }).strict()]).optional(),
@@ -39,6 +41,7 @@ export type PreferenceChange = z.infer<typeof preferenceChange>
 export type Preferences = {
   showCompleted: boolean
   startView: z.infer<typeof startView>
+  timeZone?: string
   collapsedTaskIds: string[]
   pinnedTaskIds?: string[]
   smartLists?: SmartList[]
@@ -60,6 +63,7 @@ export function applyPreference(prefs: Preferences, change: PreferenceChange): P
     ...prefs,
     showCompleted: change.showCompleted ?? prefs.showCompleted,
     startView: change.startView ?? prefs.startView,
+    ...(change.timeZone !== undefined ? { timeZone: change.timeZone } : {}),
     collapsedTaskIds: [...ids],
   }
   if (change.pinned) {

@@ -23,7 +23,7 @@ export function openStore(file: string) {
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
   )
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-  if (version > 6) {
+  if (version > 7) {
     db.close()
     throw new Error('数据库版本高于当前程序支持的版本')
   }
@@ -76,6 +76,11 @@ export function openStore(file: string) {
     db.exec(`BEGIN IMMEDIATE;
     ALTER TABLE users ADD COLUMN avatar TEXT;
     PRAGMA user_version=6;
+    COMMIT;`)
+  if (version < 7)
+    db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE tokens ADD COLUMN last_used_at INTEGER;
+    PRAGMA user_version=7;
     COMMIT;`)
   return db
 }

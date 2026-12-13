@@ -6,6 +6,28 @@ const datePattern = /\d{4}-\d{2}-\d{2}|明天|后天|今天|(?:本|这|下)?(?:�
 const clockPattern = /(?:凌晨|早上|上午|中午|下午|傍晚|晚上)?\s*(\d{1,2})(?:[:：](\d{2})|点(?:(\d{1,2})分?|半)?)/u
 const weekDay = (char: string) => '一二三四五六日天'.indexOf(char) % 7 + 1
 
+export function formatTags(tags: string[]) {
+  return tags.map(tag => '#' + tag).join(' ')
+}
+
+export function parseTagField(input: string) {
+  const tags: string[] = []
+  for (const match of input.matchAll(/(?:^|\s)#([^\s#]{1,100})/gu)) {
+    if (!tags.includes(match[1])) tags.push(match[1])
+  }
+  return tags
+}
+
+const trailingTagsPattern = /(?:^|\s)((?:#[^\s#]{1,100})(?:\s+#[^\s#]{1,100})*)\s*$/u
+
+export function extractTrailingTags(input: string) {
+  const match = input.match(trailingTagsPattern)
+  if (!match) return { title: input.trim(), tags: [] as string[] }
+  const title = input.slice(0, match.index!).trim()
+  if (!title) return { title: input.trim(), tags: [] as string[] }
+  return { title, tags: parseTagField(match[1]) }
+}
+
 export function parseTaskInput(input: string, now: string, zone: string, disabled: ReadonlySet<string> = new Set(), explicit: Fields = {}) {
   const base = Temporal.PlainDate.from(now)
   const fields: Fields = {}
@@ -64,8 +86,17 @@ export function parseTaskInput(input: string, now: string, zone: string, disable
       .toZonedDateTime(zone).toInstant().subtract({ minutes }).toString()
   }
   const tags: string[] = []
-  for (const tag of input.matchAll(/(?:^|\s)#([^\s#，,]{1,100})/gu))
-    if (accept(tag, 'tags')) tags.push(tag[1])
+  const trailingTags = input.match(trailingTagsPattern)
+  if (trailingTags) {
+    const blockOffset = trailingTags.index! + trailingTags[0].indexOf(trailingTags[1])
+    for (const tag of trailingTags[1].matchAll(/#([^\s#]{1,100})/gu)) {
+      const synthetic = Object.assign([tag[0], tag[1]], {
+        index: blockOffset + tag.index!,
+        input,
+      }) as RegExpMatchArray
+      if (accept(synthetic, 'tags') && !tags.includes(tag[1])) tags.push(tag[1])
+    }
+  }
   const title = ranges.sort((a, b) => b[0] - a[0]).reduce((text, [from, to]) =>
     text.slice(0, from) + ' ' + text.slice(to), input).trim().replace(/\s{2,}/gu, ' ')
   if (!title) return { title: input.trim(), fields: explicit, chips: [], tags: [] }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { changePreferences, changesSince, head, initialize, mutate, openStore, preferences, trash, workspace } from '../server/store.ts'
 import { prepare, progress, type Input, type Task, type Workspace } from '../shared/model.ts'
-import { parseTaskInput, reschedule } from '../src/lib/taskInput.ts'
+import { extractTrailingTags, formatTags, parseTagField, parseTaskInput, reschedule } from '../src/lib/taskInput.ts'
 import { dropCommand } from '../src/lib/workspaceDrop.ts'
 
 test('drop commands preserve task trees and validate the requested placement', () => {
@@ -94,11 +94,29 @@ test('completion timestamps, batch undo, preference patches and trash stay scope
   } finally { db.close() }
 })
 
-test('Chinese quick entry leaves the task title and keeps reminder offsets on reschedule', () => {
-  const parsed = parseTaskInput('明天下午3点 开组会 #科研 提前30分钟提醒', '2026-12-13', 'Asia/Shanghai')
+test('Chinese quick entry leaves the task title, parses trailing #tags, and keeps reminder offsets on reschedule', () => {
+  const parsed = parseTaskInput('明天下午3点 开组会 提前30分钟提醒 #科研 #周报', '2026-12-13', 'Asia/Shanghai')
   assert.equal(parsed.title, '开组会')
-  assert.deepEqual(parsed.tags, ['科研'])
+  assert.deepEqual(parsed.tags, ['科研', '周报'])
   assert.deepEqual(parsed.fields, { due: '2026-12-14', time: '15:00', remindAt: '2026-12-14T06:30:00Z' })
   const moved = reschedule({ ...parsed.fields, zone: 'Asia/Shanghai' } as Task, '2026-12-15')
   assert.equal(moved.remindAt, '2026-12-15T06:30:00Z')
+
+  // Non-trailing #tags stay in title; only space-separated trailing #tags are parsed
+  const middle = parseTaskInput('修复 #123 的问题', '2026-12-13', 'Asia/Shanghai')
+  assert.equal(middle.title, '修复 #123 的问题')
+  assert.deepEqual(middle.tags, [])
+
+  const mixed = parseTaskInput('研究 #C# 语法 #技术 #笔记', '2026-12-13', 'Asia/Shanghai')
+  assert.equal(mixed.title, '研究 #C# 语法')
+  assert.deepEqual(mixed.tags, ['技术', '笔记'])
+
+  const unspaced = parseTaskInput('写周报 #工作#复盘', '2026-12-13', 'Asia/Shanghai')
+  assert.equal(unspaced.title, '写周报 #工作#复盘')
+  assert.deepEqual(unspaced.tags, [])
+
+  // Tag field formatting & parsing
+  assert.equal(formatTags(['测试', '工作']), '#测试 #工作')
+  assert.deepEqual(parseTagField('#测试 #工作 #'), ['测试', '工作'])
+  assert.deepEqual(extractTrailingTags('买牛奶 #生活 #紧急'), { title: '买牛奶', tags: ['生活', '紧急'] })
 })

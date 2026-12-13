@@ -62,7 +62,13 @@ import { EditProfileDialog } from './components/EditProfileDialog'
 import { UserAvatar } from './components/UserAvatar'
 
 type Device = { id: string; label: string; current: number; until?: number }
-type Token = { id: string; name: string; scope: string; until: number | null }
+type Token = {
+  id: string
+  name: string
+  scope: 'read' | 'write_safe' | 'write' | string
+  until: number | null
+  lastUsedAt: number | null
+}
 type ManagedUser = {
   id: string
   username: string
@@ -679,7 +685,8 @@ export function Settings({
                             权限
                             <select name="scope" defaultValue="read">
                               <option value="read">只读</option>
-                              <option value="write">读写</option>
+                              <option value="write_safe">读写（禁止删除）</option>
+                              <option value="write">完整读写</option>
                             </select>
                           </label>
                           <label>
@@ -750,19 +757,29 @@ export function Settings({
                                 <span
                                   className={
                                     'settings-pill' +
-                                    (t.scope === 'write' ? ' is-accent' : '')
+                                    (t.scope !== 'read' ? ' is-accent' : '')
                                   }
                                 >
-                                  {t.scope === 'read' ? '只读' : '读写'}
+                                  {t.scope === 'read'
+                                    ? '只读'
+                                    : t.scope === 'write_safe'
+                                      ? '读写（禁删）'
+                                      : '完整读写'}
                                 </span>
                               </strong>
                               <small>
                                 {t.until
                                   ? `有效期至 ${new Date(t.until).toLocaleDateString('zh-CN')}`
                                   : '长期有效'}
+                                {' · '}
+                                {t.lastUsedAt
+                                  ? `最近使用 ${new Date(t.lastUsedAt).toLocaleString('zh-CN')}`
+                                  : '尚未使用'}
                                 {t.scope === 'write'
-                                  ? ' · lists / search_tasks / change_item'
-                                  : ' · lists / search_tasks / get_subtree'}
+                                  ? ' · 读取 / 写入 / 批量 / 删除 / 撤销'
+                                  : t.scope === 'write_safe'
+                                    ? ' · 读取 / 写入 / 批量 / 恢复（禁删）'
+                                    : ' · 只读查询 / 日程 / 增量同步'}
                               </small>
                             </div>
                             <div className="settings-list-actions">

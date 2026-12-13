@@ -535,3 +535,260 @@ test('ALLOW_REGISTRATION env toggle and admin user management lifecycle', async 
     await app.close()
   }
 })
+
+test('MCP supports write_safe scope, annotations, batch/skip/trash/template/agenda/sync, resources and prompts', async () => {
+  const { app, db } = await createApp(':memory:', false)
+  try {
+    const host = 'localhost:8788'
+    const origin = 'http://localhost:8788'
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: { host, origin },
+      payload: { username: 'McpPlus', secret: '3'.repeat(64), remember: true },
+    })
+    const uid = reg.json().user.id
+    const cookies = reg.cookies.map((c) => c.name + '=' + c.value).join('; ')
+    const authHeaders = { host, origin, cookie: cookies, 'x-mintodo-account': uid }
+    const inbox = Object.keys(workspace(db, uid))[0]
+
+    // Save preference timeZone and a template
+    const templateId = randomUUID()
+    const prefRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/account/preferences',
+      headers: authHeaders,
+      payload: {
+        opId: randomUUID(),
+        timeZone: 'Asia/Shanghai',
+        template: {
+          id: templateId,
+          title: '发布清单',
+          items: [
+            { title: '发布版本', notes: '检查清单', tags: ['release'], parent: null, offset: 0, time: null },
+            { title: '跑回归测试', notes: '', tags: [], parent: 0, offset: 1, time: '10:00' },
+          ],
+        },
+      },
+    })
+    assert.equal(prefRes.statusCode, 200)
+
+    // Create write_safe and full write tokens
+    const safeToken = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/account/tokens',
+        headers: authHeaders,
+        payload: { name: 'safe-agent', scope: 'write_safe', until: null },
+      })
+    ).json().token
+    const fullToken = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/account/tokens',
+        headers: authHeaders,
+        payload: { name: 'full-agent', scope: 'write', until: null },
+      })
+    ).json().token
+
+    const mcp = (tok: string, method: string, params: unknown = {}) =>
+      app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          host,
+          origin,
+          authorization: 'Bearer ' + tok,
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: { jsonrpc: '2.0', id: 1, method, params },
+      })
+
+    // Check tools/list annotations & scope restrictions
+    const safeTools = (await mcp(safeToken, 'tools/list')).json().result.tools as Array<{
+      name: string
+      annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
+    }>
+    const safeToolNames = new Set(safeTools.map((t) => t.name))
+    assert.ok(safeToolNames.has('agenda'))
+    assert.ok(safeToolNames.has('changes_since'))
+    assert.ok(safeToolNames.has('batch_items'))
+    assert.ok(safeToolNames.has('create_from_template'))
+    assert.ok(safeToolNames.has('restore_trash'))
+    assert.equal(safeToolNames.has('undo_operation'), false)
+    assert.equal(safeTools.find((t) => t.name === 'lists')?.annotations?.readOnlyHint, true)
+    assert.equal(safeTools.find((t) => t.name === 'change_item')?.annotations?.destructiveHint, false)
+
+    // Verify lastUsedAt is updated for safe-agent and null for unused full-agent
+    const tokensBefore = (
+      await app.inject({ method: 'GET', url: '/api/account/tokens', headers: authHeaders })
+    ).json() as Array<{ name: string; scope: string; lastUsedAt: number | null }>
+    assert.ok(tokensBefore.find((t) => t.name === 'safe-agent')?.lastUsedAt)
+    assert.equal(tokensBefore.find((t) => t.name === 'full-agent')?.lastUsedAt, null)
+
+    // Batch create parent + child + recurring task
+    const parentId = randomUUID()
+    const childId = randomUUID()
+    const recurId = randomUUID()
+    const batchRes = (
+      await mcp(safeToken, 'tools/call', {
+        name: 'batch_items',
+        arguments: {
+          operationId: randomUUID(),
+          commands: [
+            { action: 'create', id: parentId, values: { title: '大项目', listId: inbox, notes: '详细备注' } },
+            { action: 'create', id: childId, values: { title: '子步骤', parentId } },
+            { action: 'create', id: recurId, values: { title: '周会', listId: inbox, due: '2027-04-01', repeat: 'week' } },
+          ],
+        },
+      })
+    ).json().result
+    const batchBody = JSON.parse(batchRes.content[0].text)
+    assert.equal(batchBody.count, 3)
+    const cursorAfterBatch = batchBody.cursor as number
+
+    // write_safe forbids remove
+    const forbiddenRemove = (
+      await mcp(safeToken, 'tools/call', {
+        name: 'change_item',
+        arguments: { action: 'remove', id: childId },
+      })
+    ).json().result
+    assert.equal(forbiddenRemove.isError, true)
+
+    // Skip recurring task advances due date in place
+    const skipRes = (
+      await mcp(safeToken, 'tools/call', {
+        name: 'change_item',
+        arguments: { action: 'skip', id: recurId },
+      })
+    ).json().result
+    const skipBody = JSON.parse(skipRes.content[0].text)
+    assert.equal(skipBody.task.due, '2027-04-08')
+
+    // search_tasks defaults to preference timeZone & supports includeNotes=false
+    const searchRes = (
+      await mcp(safeToken, 'tools/call', {
+        name: 'search_tasks',
+        arguments: { text: '大项目', includeNotes: false },
+      })
+    ).json().result
+    const searchBody = JSON.parse(searchRes.content[0].text)
+    assert.equal(searchBody.zone, 'Asia/Shanghai')
+    assert.equal(searchBody.tasks.length, 1)
+    assert.equal('notes' in searchBody.tasks[0], false)
+
+    // lists includes openTaskCount / totalTaskCount
+    const listsBody = JSON.parse(
+      (await mcp(safeToken, 'tools/call', { name: 'lists', arguments: {} })).json().result.content[0].text,
+    )
+    assert.ok(listsBody[0].openTaskCount >= 3)
+    assert.ok(listsBody[0].totalTaskCount >= 3)
+
+    // list_templates + create_from_template
+    const tplListBody = JSON.parse(
+      (await mcp(safeToken, 'tools/call', { name: 'list_templates', arguments: {} })).json().result.content[0].text,
+    )
+    assert.equal(tplListBody.templates.length, 1)
+    const fromTplBody = JSON.parse(
+      (
+        await mcp(safeToken, 'tools/call', {
+          name: 'create_from_template',
+          arguments: { templateId, listId: inbox, startDate: '2027-05-01' },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.equal(fromTplBody.count, 2)
+
+    // changes_since returns incremental updates
+    const diffBody = JSON.parse(
+      (
+        await mcp(safeToken, 'tools/call', {
+          name: 'changes_since',
+          arguments: { since: cursorAfterBatch },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.ok(diffBody.updates[fromTplBody.rootId])
+
+    // agenda returns structured overview
+    const agendaBody = JSON.parse(
+      (
+        await mcp(safeToken, 'tools/call', {
+          name: 'agenda',
+          arguments: { days: 7 },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.equal(agendaBody.zone, 'Asia/Shanghai')
+    assert.ok(Array.isArray(agendaBody.lists))
+
+    // Full write token removes an item, then safe token restores it from trash
+    const removeOpId = randomUUID()
+    const removed = (
+      await mcp(fullToken, 'tools/call', {
+        name: 'change_item',
+        arguments: { operationId: removeOpId, action: 'remove', id: fromTplBody.rootId },
+      })
+    ).json().result
+    assert.notEqual(removed.isError, true)
+
+    const trashBody = JSON.parse(
+      (await mcp(safeToken, 'tools/call', { name: 'list_trash', arguments: {} })).json().result.content[0].text,
+    )
+    assert.ok(trashBody.items.some((item: { op: string }) => item.op === removeOpId))
+
+    const restoredBody = JSON.parse(
+      (
+        await mcp(safeToken, 'tools/call', {
+          name: 'restore_trash',
+          arguments: { targetOpId: removeOpId },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.equal(restoredBody.restoredOpId, removeOpId)
+    assert.ok(workspace(db, uid)[fromTplBody.rootId])
+
+    // Full write token can undo_operation
+    const createOpId = randomUUID()
+    const created = JSON.parse(
+      (
+        await mcp(fullToken, 'tools/call', {
+          name: 'change_item',
+          arguments: {
+            operationId: createOpId,
+            action: 'create',
+            values: { title: '临时事项', listId: inbox },
+          },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.ok(workspace(db, uid)[created.id])
+    const undone = JSON.parse(
+      (
+        await mcp(fullToken, 'tools/call', {
+          name: 'undo_operation',
+          arguments: { targetOpId: createOpId },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.equal(undone.undoneOpId, createOpId)
+    assert.equal(workspace(db, uid)[created.id], undefined)
+
+    // Resources & Prompts
+    const resources = (await mcp(safeToken, 'resources/list')).json().result.resources
+    assert.ok(resources.some((r: { uri: string }) => r.uri === 'mintodo://today'))
+    const todayRes = (await mcp(safeToken, 'resources/read', { uri: 'mintodo://today' })).json().result
+    assert.equal(JSON.parse(todayRes.contents[0].text).zone, 'Asia/Shanghai')
+
+    const prompts = (await mcp(safeToken, 'prompts/list')).json().result.prompts
+    assert.ok(prompts.some((p: { name: string }) => p.name === 'daily_plan'))
+    const planPrompt = (
+      await mcp(safeToken, 'prompts/get', { name: 'breakdown_tasks', arguments: { text: '准备演讲' } })
+    ).json().result
+    assert.ok(planPrompt.messages[0].content.text.includes('准备演讲'))
+  } finally {
+    await app.close()
+  }
+})

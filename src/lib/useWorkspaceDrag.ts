@@ -62,8 +62,7 @@ export function useWorkspaceDrag(options: Options) {
 
   function start(source: DragSource, event: ReactPointerEvent<HTMLElement>) {
     if (session.current || !latest.current.canDrag(source) || !event.isPrimary || event.button !== 0 ||
-        event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
-    if (event.pointerType === 'touch' && event.clientX <= 20) return
+        event.pointerType === 'touch' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
     const target = event.target as Element
     if (target.closest('input, textarea, select, [contenteditable], a, [data-no-drag], button:not([data-drag-surface])')) return
 
@@ -73,7 +72,7 @@ export function useWorkspaceDrag(options: Options) {
     let hold = 0, frame = 0, hoverTimer = 0
     let hovered: string | undefined
     const current: Session = {
-      source, element, pointerId: event.pointerId, touch: event.pointerType === 'touch',
+      source, element, pointerId: event.pointerId, touch: false,
       start, point: start, ringX: ring ? ring.left + ring.width / 2 : start.x, active: false, dispose,
     }
     session.current = current
