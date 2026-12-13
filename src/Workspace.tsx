@@ -6,8 +6,9 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { ClipboardEvent, FocusEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { ClipboardEvent, CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { PaneResizeHandle } from './components/PaneResizeHandle'
 import { ScrollArea } from './components/ScrollArea'
 import { Temporal } from '@js-temporal/polyfill'
 import { toast } from 'sonner'
@@ -35,7 +36,7 @@ import {
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
-  Pencil,
+  PanelRightOpen,
   Plus,
   Repeat,
   Search,
@@ -95,14 +96,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from './components/ui/select'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from './components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip'
 import { Input as TextInput } from './components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from './components/ui/popover'
@@ -110,6 +103,7 @@ import { dropCommand, hitDropTarget } from './lib/workspaceDrop'
 import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, type TaskAction } from './components/TaskActions'
+import { ListMenuItems, SmartListMenuItems, TaskMenuItems, WorkspaceActionMenu, type ListSort, type MenuAnchor } from './components/WorkspaceMenus'
 import { SidebarAccountSwitcher } from './components/AccountSwitcher'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
 import type { SmartList, TaskTemplate } from '../shared/preferences'
@@ -123,7 +117,11 @@ import {
 } from './lib/motion'
 
 const EMPTY_WORKSPACE: Workspace = {}
+const EMPTY_RETAINED: ReadonlyMap<string, Task> = new Map()
 const ALL_TAGS = '__all_tags__'
+const LEFT_PANE_MIN = 192
+const RIGHT_PANE_MIN = 300
+const TASK_PANE_MIN = 456
 
 const smart = [
   { id: 'today', name: '今天', Icon: CalendarDays },
@@ -131,7 +129,8 @@ const smart = [
   { id: 'all', name: '全部', Icon: Layers2 },
   { id: 'done', name: '已完成', Icon: CircleCheck },
 ]
-type Collection = { kind: 'list' | 'section'; row?: TaskList | Section }
+type Collection = { kind: 'list' | 'section'; row?: TaskList | Section; intent?: 'rename' | 'delete' }
+type MenuTarget = { kind: 'list' | 'task' | 'smart'; id: string }
 type DraftState = {
   sectionId: string | null
   parentId: string | null
@@ -174,22 +173,28 @@ export function WorkspaceView({
     scrollbar: readLocalPreference('scrollbar', 'adaptive'),
     sidebar: readLocalPreference('sidebar', 'open'),
   }))
-  const [rowMenu, setRowMenu] = useState<string | null>(null)
+  const [objectMenu, setObjectMenu] = useState<(MenuTarget & { anchor: MenuAnchor }) | null>(null)
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [smartEditor, setSmartEditor] = useState<SmartList | 'new' | null>(null)
-  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [templateListId, setTemplateListId] = useState<string | null>(null)
+  const [removingSmart, setRemovingSmart] = useState<SmartList | null>(null)
   const [taskAction, setTaskAction] = useState<TaskAction | null>(null)
   const [marked, setMarked] = useState<Set<string>>(new Set())
   const [rename, setRename] = useState<{ id: string; title: string } | null>(null)
-  const [sortBy, setSortBy] = useState<'manual' | 'due' | 'title'>('manual')
-  const [isMobileViewport, setIsMobileViewport] = useState(() => matchMedia('(max-width: 680px)').matches)
+  const [listSorts, setListSorts] = useState<Record<string, ListSort>>({})
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
+  const isMobileViewport = viewportWidth <= 680
+  const [paneWidths, setPaneWidths] = useState(() => ({
+    left: Number(readLocalPreference('leftPaneWidth', '')),
+    right: Number(readLocalPreference('rightPaneWidth', '')),
+  }))
+  const [lastViewedTaskId, setLastViewedTaskId] = useState<string | null>(null)
   useEffect(() => {
-    const media = matchMedia('(max-width: 680px)')
-    const update = () => setIsMobileViewport(media.matches)
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
+    const update = () => setViewportWidth(window.innerWidth)
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
   }, [])
   const [view, setView] = useState('inbox'),
     [mobileMenu, setMobileMenu] = useState(false),
@@ -203,10 +208,8 @@ export function WorkspaceView({
     [closedGroups, setClosedGroups] = useState<Set<string>>(new Set()),
     [feedback, setFeedback] = useState(''),
     [showFilters, setShowFilters] = useState(false)
-  const [retained, setRetained] = useState(() => new Map<string, Task>())
   const [dragExpanded, setDragExpanded] = useState<Set<string>>(new Set())
   const [enteringIds, setEnteringIds] = useState<Set<string>>(() => new Set())
-  const [undoToastActive, setUndoToastActive] = useState(false)
   const [draft, setDraft] = useState<DraftState | null>(null)
   const [keyboardInset, setKeyboardInset] = useState(0)
 
@@ -230,7 +233,7 @@ export function WorkspaceView({
     lastSwipe = useRef<string | null>(null),
     restoreScroll = useRef(new Map<string, number>())
 
-  const observedView = useRef<{ id: string; workspace: typeof EMPTY_WORKSPACE } | null>(null)
+  const observedView = useRef<{ id: string; workspace: Workspace; retained: ReadonlyMap<string, Task> } | null>(null)
   const startApplied = useRef(false)
   const w = data?.view ?? EMPTY_WORKSPACE,
     all = entries(w),
@@ -246,6 +249,8 @@ export function WorkspaceView({
   const sections = all.filter(
     (v): v is Section => v.kind === 'section' && v.listId === selected?.id,
   )
+  const sortBy = selected ? listSorts[selected.id] ?? 'manual' : 'manual'
+  const templateList = lists.find(list => list.id === templateListId)
   const [now, setNow] = useState(() => today(localZone))
   useEffect(() => {
     const timer = setInterval(() => setNow(today(localZone)), 60000)
@@ -293,7 +298,23 @@ export function WorkspaceView({
   const flat = (!selected && view !== 'all') || filtering
   const showCompleted = preferences.showCompleted
   const collapsed = new Set(preferences.collapsedTaskIds)
-  const currentRetained = observedView.current?.id === view ? retained : new Map<string, Task>()
+  const previousView = observedView.current
+  let currentRetained = previousView?.id === view ? previousView.retained : EMPTY_RETAINED
+  if (previousView?.id === view && previousView.workspace !== w) {
+    // Keep newly completed rows mounted in the same render that applies the completion.
+    const next = new Map(currentRetained)
+    for (const id of next.keys()) {
+      const t = w[id]
+      if (t?.kind !== 'task' || !progress(w, t).complete) next.delete(id)
+    }
+    for (const t of newlyCompleted(previousView.workspace, w)) {
+      if (view === 'all' || t.listId === selected?.id || currentSmart ||
+          ((view === 'today' || view === 'scheduled') && matchesDate(view, t, localZone, now))) {
+        next.set(t.id, t)
+      }
+    }
+    currentRetained = next
+  }
   const displayW = currentRetained.size ? { ...w } : w
   for (const [id, earlier] of currentRetained) {
     const task = w[id]
@@ -304,27 +325,8 @@ export function WorkspaceView({
     }
   }
   useLayoutEffect(() => {
-    const prior = observedView.current
-    if (prior?.workspace === w && prior.id === view) return
-    observedView.current = { id: view, workspace: w }
-    if (prior?.id !== view) {
-      setRetained(previous => previous.size ? new Map() : previous)
-      return
-    }
-    const completed = newlyCompleted(prior.workspace, w).filter(t =>
-      view === 'all' || t.listId === selected?.id || !!currentSmart ||
-      ((view === 'today' || view === 'scheduled') && matchesDate(view, t, localZone, now)),
-    )
-    setRetained(previous => {
-      const next = new Map(previous)
-      for (const id of next.keys()) {
-        const t = w[id]
-        if (t?.kind !== 'task' || !progress(w, t).complete) next.delete(id)
-      }
-      for (const t of completed) next.set(t.id, t)
-      return next.size === previous.size && [...next.keys()].every(id => previous.has(id)) ? previous : next
-    })
-  }, [w, view, selected?.id, now, currentSmart?.id])
+    observedView.current = { id: view, workspace: w, retained: currentRetained }
+  }, [w, view, currentRetained])
 
   useEffect(() => {
     if (startApplied.current || !data?.initialized ||
@@ -350,6 +352,10 @@ export function WorkspaceView({
     setDisplayPrefs(previous => ({ ...previous, [key]: value }))
     writeLocalPreference(key, value)
   }
+  function resizePane(side: 'left' | 'right', width: number) {
+    setPaneWidths(previous => ({ ...previous, [side]: width }))
+    writeLocalPreference(`${side}PaneWidth`, String(width))
+  }
   useEffect(() => {
     document.documentElement.dataset.motion = displayPrefs.motion
     return () => { delete document.documentElement.dataset.motion }
@@ -368,8 +374,34 @@ export function WorkspaceView({
     if (ids.length) setTemporarilyExpanded(previous => new Set([...previous, ...ids]))
   }
   function changeCollapsed(ids: string[], closed: boolean) {
+    if (!ids.length) return
     setTemporarilyExpanded(previous => new Set([...previous].filter(id => !ids.includes(id))))
     updatePreferences({ collapsed: ids.map(id => [id, closed]) })
+  }
+  function openObjectMenuFromButton(target: MenuTarget, button: HTMLElement) {
+    const { right, bottom } = button.getBoundingClientRect()
+    setObjectMenu({ ...target, anchor: { x: right, y: bottom, align: 'end', focus: button } })
+  }
+  function objectMenuHandlers(target: MenuTarget) {
+    return {
+      onContextMenu(event: ReactMouseEvent<HTMLElement>) {
+        const source = event.target instanceof Element ? event.target : null
+        if (event.defaultPrevented || source?.closest('input, textarea, select, [contenteditable="true"]')) return
+        event.preventDefault()
+        event.stopPropagation()
+        const pointer = event.nativeEvent
+        if (drag.dragging() || drag.holdingTouch() || ('pointerType' in pointer && pointer.pointerType === 'touch')) return
+        const focus = source?.closest<HTMLElement>('button, [tabindex]') ?? event.currentTarget.querySelector('button')
+        setObjectMenu({ ...target, anchor: { x: event.clientX, y: event.clientY, align: 'start', focus } })
+      },
+      onKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+        if (event.defaultPrevented || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) ||
+          isEditableElement(event.target as HTMLElement)) return
+        event.preventDefault()
+        event.stopPropagation()
+        openObjectMenuFromButton(target, event.target as HTMLElement)
+      },
+    }
   }
   function branchOpen(id: string) {
     return !collapsed.has(id) || temporarilyExpanded.has(id) || dragExpanded.has(id)
@@ -392,7 +424,6 @@ export function WorkspaceView({
       toast.dismiss(undoToastIdRef.current)
       undoToastIdRef.current = null
     }
-    setUndoToastActive(false)
   }, [])
 
   const closeDetailImmediate = useCallback(() => {
@@ -418,11 +449,12 @@ export function WorkspaceView({
 
   const closeDetail = useCallback(() => {
     if (!detail || detailClosing) return
+    const duration = motionDuration(MOTION.panel, 0)
+    if (!duration) { closeDetailImmediate(); return }
     setDetailClosing(true)
-    const isMobile = window.innerWidth <= 680
     detailCloseTimerRef.current = window.setTimeout(
       () => closeDetailImmediate(),
-      motionDuration(isMobile ? 220 : MOTION.exitPanel, 80),
+      duration,
     )
   }, [detail, detailClosing, closeDetailImmediate])
 
@@ -447,7 +479,8 @@ export function WorkspaceView({
     setMarked(new Set())
     markedAnchor.current = null
     setRename(null)
-    setSortBy('manual')
+    setObjectMenu(null)
+    setLastViewedTaskId(null)
     writeLocalPreference('lastView', v)
     setTemporarilyExpanded(new Set())
     setClosedGroups(new Set())
@@ -475,6 +508,7 @@ export function WorkspaceView({
         '',
       )
     }
+    if (!next.fresh) setLastViewedTaskId(next.id)
     setDetail(next)
   }
 
@@ -604,7 +638,6 @@ export function WorkspaceView({
       if (undoToastIdRef.current !== null) {
         toast.dismiss(undoToastIdRef.current)
       }
-      setUndoToastActive(true)
       const id = toast.custom(
         () => (
           <div className="sonner-undo-toast" role="status" aria-live="polite">
@@ -625,8 +658,6 @@ export function WorkspaceView({
         ),
         {
           duration: MOTION.toast,
-          onDismiss: () => setUndoToastActive(false),
-          onAutoClose: () => setUndoToastActive(false),
         },
       )
       undoToastIdRef.current = id
@@ -854,7 +885,7 @@ export function WorkspaceView({
         })
       }
     },
-    [all, w, flat, retained, view, showCompleted, captureForFlip],
+    [all, w, flat, currentRetained, view, showCompleted, captureForFlip],
   )
 
   function handleDraftKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
@@ -936,9 +967,14 @@ export function WorkspaceView({
       : sortBy === 'due' ? (dueLabel(a, localZone) || '9999').localeCompare(dueLabel(b, localZone) || '9999')
         : 0) || a.order - b.order ||
       (a.previousId === b.id ? 1 : b.previousId === a.id ? -1 : 0)
-  if (!flat) visible.sort(compareTree)
+  if (!flat || (selected && sortBy !== 'manual')) visible.sort(compareTree)
   const visibleIds = new Set(visible.map(t => t.id))
-  const modalOpen = manage || settingsTab || palette || help || taskAction || smartEditor || templatesOpen
+  const menuEntity = objectMenu ? w[objectMenu.id] : undefined
+  const menuList = objectMenu?.kind === 'list' && menuEntity?.kind === 'list' ? menuEntity : undefined
+  const menuTask = objectMenu?.kind === 'task' && menuEntity?.kind === 'task' ? menuEntity : undefined
+  const menuSmart = objectMenu?.kind === 'smart' ? preferences.smartLists?.find(item => item.id === objectMenu.id) : undefined
+  const menuTitle = (menuList ?? menuTask ?? menuSmart)?.title
+  const modalOpen = manage || settingsTab || palette || help || taskAction || smartEditor || templateList || removingSmart || menuTitle
   const canDragTasks = !flat && sortBy === 'manual'
   const drag = useWorkspaceDrag({
     canDrag(source) {
@@ -955,7 +991,7 @@ export function WorkspaceView({
         displayW[destination.id] === w[destination.id] && !!dropCommand(w, pinned, source, destination))
     },
     onStart() {
-      setRowMenu(null)
+      setObjectMenu(null)
       if (rowClick.current !== null) {
         window.clearTimeout(rowClick.current)
         rowClick.current = null
@@ -1029,7 +1065,7 @@ export function WorkspaceView({
   }
   function editTitle(task: Task) {
     setRename({ id: task.id, title: task.title })
-    setRowMenu(null)
+    setObjectMenu(null)
   }
   async function commitTitle(id: string, title: string) {
     if (rename?.id !== id) return
@@ -1090,7 +1126,7 @@ export function WorkspaceView({
     toast.success('已保存为模板')
   }
   async function applyTemplate(template: TaskTemplate) {
-    const target = selected ?? inbox
+    const target = templateList
     if (!target) return
     const ids = template.items.map(() => crypto.randomUUID())
     if (await dispatchBatch(template.items.map((item, i) => ({
@@ -1101,7 +1137,7 @@ export function WorkspaceView({
         time: item.time,
       },
     })))) {
-      setTemplatesOpen(false)
+      setTemplateListId(null)
       toast.success('已在「' + target.title + '」中创建事项')
     }
   }
@@ -1115,7 +1151,8 @@ export function WorkspaceView({
     })
   }
   async function shift(row: Entity, dir: number) {
-    if (row.kind === 'task' && sortBy !== 'manual') setSortBy('manual')
+    if (row.kind === 'task' && listSorts[row.listId] && listSorts[row.listId] !== 'manual')
+      setListSorts(previous => ({ ...previous, [row.listId]: 'manual' }))
     if (row.kind === 'list' && row.inbox) return
     const siblings = all.filter(
       (e) =>
@@ -1396,18 +1433,18 @@ export function WorkspaceView({
               if (Math.abs(dx) < 65 || Math.abs(e.clientY - touch.y) > 28) return
               lastSwipe.current = t.id
               if (dx > 0 && !p.complete) void handleToggleTask(t, true)
-              if (dx < 0) setRowMenu(t.id)
+              if (dx < 0) {
+                const button = e.currentTarget.querySelector<HTMLElement>('.row-action-btn')
+                if (button) openObjectMenuFromButton({ kind: 'task', id: t.id }, button)
+              }
             }}
             onPointerCancel={() => { touchRow.current = null }}
-            onContextMenu={e => {
-              if ((e.target as Element).closest('input')) return
-              e.preventDefault()
-              if (!drag.dragging() && !drag.holdingTouch()) setRowMenu(t.id)
-            }}
+            {...objectMenuHandlers({ kind: 'task', id: t.id })}
           >
             <Ring
               percent={p.percent}
               complete={p.complete}
+              hasSubtasks={children(w, t.id).length > 0}
               label={
                 t.title +
                 '，' +
@@ -1467,62 +1504,19 @@ export function WorkspaceView({
                   {p.done}/{p.total}
                 </span>
               )}
-              <DropdownMenu open={rowMenu === t.id} onOpenChange={open => setRowMenu(open ? t.id : null)}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="row-action-btn"
-                    aria-label={'更多操作 ' + t.title}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <MoreHorizontal />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuGroup>
-                    {!flat && view !== 'done' && (
-                      <DropdownMenuItem
-                        onSelect={() => openInlineDraft(t.sectionId, t.id)}
-                      >
-                        <Plus />
-                        添加子事项
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem onSelect={() => open(t)}><Pencil />编辑详情</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => editTitle(t)}>重命名</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => actionFor('date', [t])}>改期</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => actionFor('move', [t])}>移动</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => selectTask(t.id, false)}>{marked.has(t.id) ? '取消选择' : '选择事项'}</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => updatePreferences({ pinned: [t.id, !pinned.has(t.id)] })}>{pinned.has(t.id) ? '取消置顶' : '置顶'}</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => saveTemplate(t)}>保存为模板</DropdownMenuItem>
-                    {t.repeat && !p.complete && <DropdownMenuItem onSelect={async () => {
-                      if (await dispatch({ action: 'skip', id: t.id })) showUndoToast('已跳过本次', '撤销跳过')
-                    }}>跳过本次</DropdownMenuItem>}
-                    {!flat && (
-                      <>
-                        <DropdownMenuItem onSelect={() => void shift(t, -1)}>
-                          <ArrowUp />
-                          上移
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void shift(t, 1)}>
-                          <ArrowDown />
-                          下移
-                        </DropdownMenuItem>
-                      </>
-                    )}
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => requestDelete([t])}
-                    >
-                      <Trash2 />
-                      删除
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <button
+                type="button"
+                className="row-action-btn"
+                aria-label={'更多操作 ' + t.title}
+                aria-haspopup="menu"
+                aria-expanded={menuTask?.id === t.id}
+                onClick={e => {
+                  e.stopPropagation()
+                  openObjectMenuFromButton({ kind: 'task', id: t.id }, e.currentTarget)
+                }}
+              >
+                <MoreHorizontal />
+              </button>
               {!flat && subs.length > 0 && (
                 <button
                   className={'disclosure' + (isOpen ? ' is-open' : '')}
@@ -1568,16 +1562,37 @@ export function WorkspaceView({
     if (detail && !activeTaskExists) closeDetailImmediate()
   }, [detail, activeTaskExists, closeDetailImmediate])
   const detailActive = !!(detail && (detail.fresh || w[detail.id]))
+  const detailOpen = detailActive && !detailClosing
+  const sidebarOpen = displayPrefs.sidebar !== 'closed' && !focusMode
+  const dockDetails = viewportWidth > 1160
+  const paneRoom = viewportWidth - TASK_PANE_MIN
+  const preferredLeft = paneWidths.left || (dockDetails ? 264 : viewportWidth > 960 ? 236 : 214)
+  const preferredRight = paneWidths.right || (dockDetails ? 356 : 380)
+  const rightLimit = Math.min(560, dockDetails ? paneRoom - (sidebarOpen ? LEFT_PANE_MIN : 0) : viewportWidth - 96)
+  const rightWidth = Math.max(RIGHT_PANE_MIN, Math.min(preferredRight, rightLimit))
+  const leftLimit = Math.max(LEFT_PANE_MIN, Math.min(440, paneRoom - (dockDetails && detailOpen ? rightWidth : 0)))
+  const leftWidth = Math.max(LEFT_PANE_MIN, Math.min(preferredLeft, leftLimit))
+  const rightDragLimit = Math.max(RIGHT_PANE_MIN, dockDetails && sidebarOpen ? Math.min(rightLimit, paneRoom - leftWidth) : rightLimit)
+  const lastViewedTask = lastViewedTaskId ? w[lastViewedTaskId] : undefined
   const mainInert = mobileMenu || (detailActive && isMobileViewport)
   const allTags = [...new Set(tasks.flatMap((t) => t.tags))].sort()
   const showEmptyDropGroups = dragPreview?.source.kind === 'task'
+  const emptyState = !visible.length && !draft && !showEmptyDropGroups ? (
+    <div className="empty">
+      <div className="empty-icon">{view === 'done' ? <CheckCheck /> : <Inbox />}</div>
+      <h2>{filtering ? '没有匹配的事项' : view === 'today' ? '今天没有待办'
+        : view === 'done' ? '还没有已完成的事项' : '暂无事项'}</h2>
+      {!filtering && view !== 'done' && <p>点击「新建事项」或空白处添加待办。</p>}
+    </div>
+  ) : null
 
   return (
     <div
       ref={workspaceRef}
       className={
-        'workspace density-' + displayPrefs.density + (displayPrefs.sidebar === 'closed' || focusMode ? ' sidebar-collapsed ' : ' ') + (detailActive && !detailClosing ? 'with-details' : '')
+        'workspace density-' + displayPrefs.density + (sidebarOpen ? '' : ' sidebar-collapsed') + (detailOpen ? ' with-details' : '')
       }
+      style={{ '--left-pane-width': `${leftWidth}px`, '--right-pane-width': `${rightWidth}px` } as CSSProperties}
       onTouchStart={(e) => {
         if (mobileMenu || detailActive) return
         const touch = e.touches[0]
@@ -1611,10 +1626,13 @@ export function WorkspaceView({
         className={'scrim' + (mobileMenu ? ' visible' : '')}
         onClick={() => setMobileMenu(false)}
       />
+      <div className="sidebar-column">
+      <div className="sidebar-clip">
       <nav
+        id="workspace-navigation"
         className={'sidebar' + (mobileMenu ? ' visible' : '')}
         aria-label="工作区导航"
-        inert={(isMobileViewport ? !mobileMenu : (displayPrefs.sidebar === 'closed' || focusMode)) || undefined}
+        inert={(isMobileViewport ? !mobileMenu : !sidebarOpen) || undefined}
       >
         <div className="brand-row">
           <Brand />
@@ -1685,7 +1703,7 @@ export function WorkspaceView({
               data-drop-inside={insideTarget === l.id ? '' : undefined}
               data-drag-origin={dragPreview?.source.id === l.id ? '' : undefined}
               onPointerDown={e => drag.start(l, e)}
-              onContextMenu={e => { if (drag.holdingTouch() || drag.dragging()) e.preventDefault() }}
+              {...objectMenuHandlers({ kind: 'list', id: l.id })}
               key={l.id}
             >
               <button className="nav-item" data-drag-surface={l.inbox ? undefined : ''} onClick={() => pick(l.id)}>
@@ -1694,9 +1712,12 @@ export function WorkspaceView({
               </button>
               {listCount > 0 && <small className="list-count" aria-hidden="true">{listCount}</small>}
               <button
+                type="button"
                 className="list-more"
-                aria-label={'管理 ' + l.title}
-                onClick={() => setManage({ kind: 'list', row: l })}
+                aria-label={'列表操作 ' + l.title}
+                aria-haspopup="menu"
+                aria-expanded={menuList?.id === l.id}
+                onClick={e => openObjectMenuFromButton({ kind: 'list', id: l.id }, e.currentTarget)}
               >
                 <MoreHorizontal size={16} />
               </button>
@@ -1704,12 +1725,30 @@ export function WorkspaceView({
             )
           })}
         </div>
-        {(preferences.smartLists?.length ?? 0) > 0 && <div className="nav-group">
-          <h2>智能列表</h2>
-          {preferences.smartLists?.map(item => <button key={item.id}
-            className={'nav-item ' + (view === item.id ? 'active' : '')}
-            onClick={() => pick(item.id)}><ListFilter /><span>{item.title}</span></button>)}
-        </div>}
+        <div className="nav-group">
+          <header>
+            <h2>智能列表</h2>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button type="button" aria-label="新建智能列表" onClick={() => setSmartEditor('new')}><Plus /></button>
+              </TooltipTrigger>
+              <TooltipContent>新建智能列表</TooltipContent>
+            </Tooltip>
+          </header>
+          {preferences.smartLists?.map(item => (
+            <div key={item.id} className={'list-nav ' + (view === item.id ? 'active' : '')}
+              {...objectMenuHandlers({ kind: 'smart', id: item.id })}>
+              <button type="button" className="nav-item" onClick={() => pick(item.id)}>
+                <ListFilter /><span>{item.title}</span>
+              </button>
+              <button type="button" className="list-more" aria-label={'智能列表操作 ' + item.title}
+                aria-haspopup="menu" aria-expanded={menuSmart?.id === item.id}
+                onClick={e => openObjectMenuFromButton({ kind: 'smart', id: item.id }, e.currentTarget)}>
+                <MoreHorizontal size={16} />
+              </button>
+            </div>
+          ))}
+        </div>
         </ScrollArea>
         <div className="side-bottom">
           <button className="profile" onClick={() => setSettingsTab('通用')}>
@@ -1739,6 +1778,10 @@ export function WorkspaceView({
           </div>
         </div>
       </nav>
+      </div>
+      {!isMobileViewport && sidebarOpen && <PaneResizeHandle side="left" workspace={workspaceRef} width={leftWidth}
+        min={LEFT_PANE_MIN} max={leftLimit} controls="workspace-navigation" onResize={width => resizePane('left', width)} />}
+      </div>
       <main
         className="main"
         inert={mainInert || undefined}
@@ -1746,13 +1789,18 @@ export function WorkspaceView({
         <div className="main-dim" aria-hidden="true" />
         <header className="view-toolbar">
           <div className="heading">
+            <div className="view-heading-start">
             <Button className="mobile-only" size="icon" variant="ghost" aria-label="打开导航" onClick={openMobileDrawer}><Menu /></Button>
-            {(displayPrefs.sidebar === 'closed' || focusMode) && (
-              <Button className="desktop-only" size="icon" variant="ghost" aria-label="展开侧栏"
+            {!sidebarOpen && (
+              <Button className="desktop-only" size="icon" variant="ghost" aria-label="展开侧栏" aria-controls="workspace-navigation"
                 onClick={() => { setFocusMode(false); setDisplay('sidebar', 'open') }}><PanelLeftOpen /></Button>
             )}
-            <div className="heading-copy">
-              <h1>{name}</h1>
+            <div className="heading-copy"
+              {...(selected ? {
+                tabIndex: 0, 'aria-haspopup': 'menu', 'aria-expanded': menuList?.id === selected.id,
+                ...objectMenuHandlers({ kind: 'list', id: selected.id }),
+              } as const : {})}>
+              <h1 title={name}>{name}</h1>
               {view === 'today' && <span className="date-line">
                 {Temporal.PlainDate.from(now).toLocaleString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}
               </span>}
@@ -1762,6 +1810,8 @@ export function WorkspaceView({
                 </span>
               )}
             </div>
+            </div>
+            <div className="view-heading-search">
             <div className="search view-search" role="search">
               <Search aria-hidden="true" />
               <TextInput ref={searchRef} type="search" aria-label="搜索事项" placeholder="搜索当前视图…"
@@ -1775,14 +1825,23 @@ export function WorkspaceView({
                 }} />
             </div>
             <Button
-              variant="ghost"
+              variant="secondary"
               size="icon"
               aria-label="筛选"
-              className={showFilters || tag ? 'is-filter-active' : undefined}
+              className={'view-filter-btn' + (showFilters || tag ? ' is-filter-active' : '')}
+              aria-expanded={showFilters}
               onClick={() => setShowFilters(!showFilters)}
             >
               <ListFilter />
             </Button>
+            </div>
+            <div className="view-heading-actions">
+            {selected && (
+              <Button variant="secondary" size="small" className="toolbar-add-btn"
+                aria-label="新建分区" title="新建分区" onClick={() => setManage({ kind: 'section' })}>
+                <ListPlus /><span className="desktop-only">新建分区</span>
+              </Button>
+            )}
             {view !== 'done' && (
               <Button
                 variant="default"
@@ -1796,29 +1855,16 @@ export function WorkspaceView({
                 <span className="desktop-only">新建事项</span>
               </Button>
             )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="视图选项"><MoreHorizontal /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end"><DropdownMenuGroup>
-                <DropdownMenuItem onSelect={() => setShowFilters(!showFilters)}><ListFilter />筛选</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setPalette(true)}>命令面板</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setSmartEditor(currentSmart ?? 'new')}>{currentSmart ? '编辑智能列表' : '新建智能列表'}</DropdownMenuItem>
-                {currentSmart && <DropdownMenuItem onSelect={() => {
-                  updatePreferences({ smartList: { id: currentSmart.id, remove: true } })
-                  pick('inbox')
-                }}>移除智能列表</DropdownMenuItem>}
-                <DropdownMenuItem onSelect={() => setTemplatesOpen(true)}>模板</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setSettingsTab('回收站')}>回收站</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setFocusMode(!focusMode)}>{focusMode ? '退出专注模式' : '专注模式'}</DropdownMenuItem>
-                {!flat && <DropdownMenuItem onSelect={() => setSortBy(sortBy === 'manual' ? 'due' : sortBy === 'due' ? 'title' : 'manual')}>
-                  {sortBy === 'manual' ? '按日期排序' : sortBy === 'due' ? '按标题排序' : '恢复手动排序'}
-                </DropdownMenuItem>}
-                {selected && <DropdownMenuItem onSelect={() => setManage({ kind: 'section' })}><ListPlus />添加分区</DropdownMenuItem>}
-                {!flat && <>
-                  <DropdownMenuItem onSelect={() => changeCollapsed(visible.filter(t => children(w,t.id).length > 0).map(t => t.id), false)}>全部展开</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => changeCollapsed(visible.filter(t => children(w,t.id).length > 0).map(t => t.id), true)}>全部折叠</DropdownMenuItem>
-                </>}
-              </DropdownMenuGroup></DropdownMenuContent>
-            </DropdownMenu>
+            {!detailActive && lastViewedTask?.kind === 'task' && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button className="desktop-only" variant="ghost" size="icon" aria-label="展开事项详情"
+                    onClick={() => open(lastViewedTask)}><PanelRightOpen /></Button>
+                </TooltipTrigger>
+                <TooltipContent>展开事项详情</TooltipContent>
+              </Tooltip>
+            )}
+            </div>
           </div>
         </header>
         <ScrollArea
@@ -1832,7 +1878,12 @@ export function WorkspaceView({
           }}
           quickScroll
         >
-        <div className="canvas" ref={canvasRef}>
+        <div className={emptyState ? 'canvas is-empty' : 'canvas'} ref={canvasRef} onContextMenu={e => {
+          const target = e.target instanceof Element ? e.target : null
+          if (!selected || !target || target.closest('[data-task-row], header, button, input, textarea')) return
+          if (target === e.currentTarget || target.closest('[data-blank-add], .task-section, .empty'))
+            objectMenuHandlers({ kind: 'list', id: selected.id }).onContextMenu(e)
+        }}>
           <Collapsible open={showFilters}>
             <div className="filters">
               <Tag />
@@ -1963,6 +2014,7 @@ export function WorkspaceView({
                 (t) => !t.parentId && t.sectionId === secId,
               )
               const hasDraftHere = !!selected && rootDraftHere(selected.id, secId)
+              if (!section && !roots.length && !hasDraftHere && !showEmptyDropGroups) return null
               return (
                 <section
                   className="task-section"
@@ -2027,28 +2079,9 @@ export function WorkspaceView({
               )
             })
           )}
-          {!visible.length && !draft && (
-            <div className="empty">
-              <div className="empty-icon">
-                {view === 'done' ? <CheckCheck /> : <Inbox />}
-              </div>
-              <h2>
-                {filtering
-                  ? '没有匹配的事项'
-                  : view === 'today'
-                    ? '今天没有待办'
-                    : view === 'done'
-                      ? '还没有已完成的事项'
-                      : '暂无事项'}
-              </h2>
-              {!filtering && view !== 'done' && (
-                <p>点击右上角加号或下方空白处添加待办。</p>
-              )}
-            </div>
-          )}
-          {view !== 'done' && (
+          {view === 'done' ? (emptyState && <div className="canvas-empty-slot">{emptyState}</div>) : (
             <div
-              className="canvas-blank-zone"
+              className={'canvas-blank-zone' + (emptyState ? ' canvas-empty-slot' : '')}
               data-blank-add="root"
               data-task-end-gap
               onClick={(e) => {
@@ -2066,23 +2099,12 @@ export function WorkspaceView({
                 openInlineDraft(lastSectionId, null)
               }}
             >
-              {!draft && (
+              {emptyState ?? (!draft && (
                 <span className="blank-hint" aria-hidden="true">
                   点击空白处快速添加待办
                 </span>
-              )}
+              ))}
             </div>
-          )}
-          {data?.undo && !undoToastActive && (
-            <Button
-              variant="ghost"
-              size="small"
-              className="undo"
-              onClick={() => void handleUndo()}
-            >
-              <Undo2 />
-              撤销上一步
-            </Button>
           )}
         </div>
         </ScrollArea>
@@ -2097,9 +2119,6 @@ export function WorkspaceView({
               : data?.queue.length || data?.preferenceQueue?.length
                 ? ((data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)) + ' 项待同步'
                 : error ? '等待同步' : data?.initialized ? '已同步' : '正在连接'}
-          </span>
-          <span className="status-hints desktop-only">
-            N 新建 · Ctrl+K 命令面板 · ? 快捷键
           </span>
         </footer>
       </main>
@@ -2125,9 +2144,8 @@ export function WorkspaceView({
                   else openDefaultDraft()
                 }],
                 ['搜索当前视图', focusSearch], ['快捷键', () => setHelp(true)],
-                ['回收站', () => setSettingsTab('回收站')], ['模板', () => setTemplatesOpen(true)],
-                ['新建智能列表', () => setSmartEditor('new')],
-                ['专注模式', () => setFocusMode(!focusMode)], ['设置', () => setSettingsTab('通用')],
+                [focusMode ? '退出专注模式' : '专注模式', () => setFocusMode(value => !value)],
+                ['设置', () => setSettingsTab('通用')],
               ] as const).map(([label, action]) => <CommandItem key={label} onSelect={() => { setPalette(false); action() }}>{label}</CommandItem>)}
             </CommandGroup>
             <CommandGroup heading="列表">
@@ -2151,7 +2169,7 @@ export function WorkspaceView({
             ['N / /', '快速添加 / 搜索'], ['Ctrl / ⌘ + K', '命令面板'],
             ['↑ / ↓', '在任务间移动焦点'], ['← / →', '折叠 / 展开子任务'],
             ['Space', '完成或重开'], ['Enter', '在当前任务后添加同级任务'],
-            ['Ctrl / ⌘ + Enter', '添加子任务'], ['F2', '重命名'],
+            ['Ctrl / ⌘ + Enter', '添加子任务'], ['F2', '重命名'], ['Shift + F10 / 菜单键', '打开列表或事项菜单'],
             ['Tab / Shift + Tab', '任务缩进 / 提升层级'], ['Alt + ↑ / ↓', '手动排序'],
             ['D / M', '改期 / 移动'], ['Ctrl / ⌘ + Z', '撤销'], ['Esc', '取消或关闭'],
           ].map(([key, label]) => <Fragment key={key}><dt><kbd>{key}</kbd></dt><dd>{label}</dd></Fragment>)}
@@ -2159,13 +2177,64 @@ export function WorkspaceView({
       </Modal>}
       {taskAction && <TaskActionDialog action={taskAction} today={now} workspace={w}
         close={() => setTaskAction(null)} apply={applyTaskAction} />}
+      {objectMenu && menuTitle && (
+        <WorkspaceActionMenu anchor={objectMenu.anchor} title={menuTitle} close={() => setObjectMenu(null)}>
+          {menuList && <ListMenuItems
+            sort={listSorts[menuList.id] ?? 'manual'}
+            onSort={sort => pick(menuList.id, () => setListSorts(previous => ({ ...previous, [menuList.id]: sort })))}
+            onFold={closed => pick(menuList.id, () => {
+              const branches = tasks.filter(task => task.listId === menuList.id && children(w, task.id).length > 0)
+              changeCollapsed(branches.map(task => task.id), closed)
+            })}
+            onTemplate={() => setTemplateListId(menuList.id)}
+            onRename={menuList.inbox ? undefined : () => setManage({ kind: 'list', row: menuList, intent: 'rename' })}
+            onDelete={menuList.inbox ? undefined : () => setManage({ kind: 'list', row: menuList, intent: 'delete' })}
+          />}
+          {menuTask && <TaskMenuItems
+            selected={marked.has(menuTask.id)} pinned={pinned.has(menuTask.id)}
+            onOpen={() => open(menuTask)}
+            onAdd={view !== 'done' ? () => {
+              const add = () => openInlineDraft(menuTask.sectionId, menuTask.id, menuTask.listId)
+              if (!flat) add()
+              else pick(menuTask.listId, () => {
+                setQuery('')
+                setTag('')
+                add()
+              })
+            } : undefined}
+            onDate={() => actionFor('date', [menuTask])}
+            onMove={() => actionFor('move', [menuTask])}
+            onSelect={() => selectTask(menuTask.id, false)}
+            onPin={() => updatePreferences({ pinned: [menuTask.id, !pinned.has(menuTask.id)] })}
+            onSaveTemplate={() => saveTemplate(menuTask)}
+            onSkip={menuTask.repeat && !stats.get(menuTask.id)?.complete ? async () => {
+              if (await dispatch({ action: 'skip', id: menuTask.id })) showUndoToast('已跳过本次', '撤销跳过')
+            } : undefined}
+            onDelete={() => requestDelete([menuTask])}
+            confirmDelete={children(w, menuTask.id).length > 0}
+          />}
+          {menuSmart && <SmartListMenuItems onEdit={() => setSmartEditor(menuSmart)} onRemove={() => setRemovingSmart(menuSmart)} />}
+        </WorkspaceActionMenu>
+      )}
       {smartEditor && <SmartListDialog value={smartEditor === 'new' ? undefined : smartEditor}
         workspace={w} close={() => setSmartEditor(null)} save={record => {
           updatePreferences({ smartList: record })
           setSmartEditor(null)
           pick(record.id)
         }} />}
-      {templatesOpen && <Modal title="任务模板" close={() => setTemplatesOpen(false)}>
+      {removingSmart && <Modal title="移除智能列表" close={() => setRemovingSmart(null)}>
+        <p>移除「{removingSmart.title}」？其中的事项仍保留在原列表。</p>
+        <div className="detail-unsaved-actions">
+          <Button size="small" variant="danger" onClick={() => {
+            updatePreferences({ smartList: { id: removingSmart.id, remove: true } })
+            if (view === removingSmart.id) pick('inbox')
+            setRemovingSmart(null)
+          }}>确认移除</Button>
+          <Button size="small" variant="ghost" onClick={() => setRemovingSmart(null)}>取消</Button>
+        </div>
+      </Modal>}
+      {templateList && <Modal title="从模板新建" close={() => setTemplateListId(null)}>
+        <p>创建到「{templateList.title}」</p>
         {!(preferences.templates?.length) && <p>在任务菜单中选择「保存为模板」。</p>}
         {preferences.templates?.map(template => <div className="settings-row" key={template.id}>
           <span>{template.title}（{template.items.length}）</span>
@@ -2173,6 +2242,8 @@ export function WorkspaceView({
           <Button size="small" variant="ghost" onClick={() => updatePreferences({ template: { id: template.id, remove: true } })}>移除</Button>
         </div>)}
       </Modal>}
+      <div className="details-column">
+      <div className="details-clip">
       {detailActive && detail && (
         <Details
           w={w}
@@ -2194,6 +2265,10 @@ export function WorkspaceView({
           onRemove={t => requestDelete([t])}
         />
       )}
+      </div>
+      {!isMobileViewport && detailOpen && <PaneResizeHandle side="right" workspace={workspaceRef} width={rightWidth}
+        min={RIGHT_PANE_MIN} max={rightDragLimit} controls="workspace-details" onResize={width => resizePane('right', width)} />}
+      </div>
       {settingsTab && (
         <Settings user={user} initialTab={settingsTab} close={() => setSettingsTab(null)} leave={leave}
           preferences={preferences} updatePreferences={updatePreferences} display={displayPrefs} setDisplay={setDisplay} />
@@ -2226,14 +2301,14 @@ function CollectionDialog({
   pick: (v: string) => void
   shift: (r: Entity, d: number) => Promise<void>
 }) {
-  const { row, kind } = value,
+  const { row, kind, intent } = value,
     [title, set] = useState(row?.title ?? ''),
-    [remove, setRemove] = useState(false),
+    [remove, setRemove] = useState(intent === 'delete'),
     [error, setError] = useState('')
   const noun = kind === 'list' ? '列表' : '分区'
   return (
-    <Modal title={(row ? '管理' : '新建') + noun} close={close}>
-      <form
+    <Modal title={(intent === 'delete' ? '删除' : intent === 'rename' ? '重命名' : row ? '管理' : '新建') + noun} close={close}>
+      {intent !== 'delete' && <form
         className="fields"
         onSubmit={async (e) => {
           e.preventDefault()
@@ -2249,7 +2324,7 @@ function CollectionDialog({
               },
             })
           ) {
-            if (kind === 'list') pick(id)
+            if (kind === 'list' && !row) pick(id)
             close()
           } else setError('未能保存，请检查名称或列表。')
         }}
@@ -2264,8 +2339,8 @@ function CollectionDialog({
           />
         </label>
         <Button>保存{noun}</Button>
-      </form>
-      {row && !(row.kind === 'list' && row.inbox) && (
+      </form>}
+      {!intent && row && !(row.kind === 'list' && row.inbox) && (
         <div className="settings-actions">
           <Button variant="ghost" onClick={() => shift(row, -1)}>
             <ArrowUp />
@@ -2284,7 +2359,7 @@ function CollectionDialog({
         <div className="error detail-confirm">
           <p>
             {kind === 'list'
-              ? '删除列表及里面的全部事项？'
+              ? `删除「${row.title}」？列表及其中的全部事项将移入回收站。`
               : '移除分区并将事项放回列表？'}
           </p>
           <div className="detail-unsaved-actions">
@@ -2293,9 +2368,9 @@ function CollectionDialog({
               variant="danger"
               onClick={async () => {
                 if (await save({ action: 'remove', id: row.id, kind })) {
-                  if (kind === 'list') pick('inbox')
+                  if (kind === 'list' && row.id === listId) pick('inbox')
                   close()
-                }
+                } else setError('删除失败，请重试。')
               }}
             >
               确认删除
@@ -2303,7 +2378,7 @@ function CollectionDialog({
             <Button
               size="small"
               variant="ghost"
-              onClick={() => setRemove(false)}
+              onClick={intent === 'delete' ? close : () => setRemove(false)}
             >
               取消
             </Button>

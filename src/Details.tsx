@@ -97,7 +97,8 @@ export default function Details(props: DetailsProps) {
   const touch = useRef<{ x: number; y: number } | null>(null)
   return (
     <aside
-      className={'details' + (props.closing ? ' is-closing' : '')}
+      id="workspace-details"
+      className="details"
       aria-label="事项详情"
       inert={props.closing || undefined}
       onTouchStart={e => {
@@ -529,11 +530,13 @@ function DetailsBody({
           </label>
           {p && existing?.kind === 'task' && (
             <div className="detail-progress">
-              <Ring percent={p.percent} complete={p.complete}
+              <Ring percent={p.percent} complete={p.complete} hasSubtasks={subtasks.length > 0}
                 label={p.complete ? '重开此事项' : '完成此事项'}
                 onClick={() => onToggleTask?.(existing, !p.complete)} />
-              <span>完成进度</span><strong>{p.done}/{p.total} · {p.percent}%</strong>
-              {p.total > 1 && <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>}
+              {subtasks.length > 0 ? <>
+                <span>完成进度</span><strong>{p.done}/{p.total} · {p.percent}%</strong>
+                <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>
+              </> : <span>{p.complete ? '已完成' : '未完成'}</span>}
             </div>
           )}
 
@@ -557,6 +560,7 @@ function DetailsBody({
                 <Ring
                   percent={sp.percent}
                   complete={sp.complete}
+                  hasSubtasks={children(w, sub.id).length > 0}
                   label={
                     sub.title +
                     '，' +

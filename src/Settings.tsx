@@ -4,6 +4,8 @@ import {
   Check,
   Cloud,
   Copy,
+  ExternalLink,
+  Info,
   KeyRound,
   Laptop,
   Lock,
@@ -19,11 +21,12 @@ import {
   UserRound,
   UserRoundCheck,
   UserRoundX,
-  Users,
   X,
 } from 'lucide-react'
+import { version as appVersion } from '../package.json'
 import { api, derivedSecret, pendingCount, sync, type User } from './cache'
 import {
+  Brand,
   Modal,
   applyTheme,
   getTheme,
@@ -75,7 +78,7 @@ type PendingInvite = {
 }
 type TrashItem = { op: string; title: string; count: number; deletedAt: string }
 
-export type SettingsTab = '通用' | '设备与通知' | '应用连接' | '管理' | '回收站'
+export type SettingsTab = '通用' | '设备与通知' | '回收站' | '应用连接' | '管理员设置' | '关于'
 
 export function Settings({
   user,
@@ -149,7 +152,7 @@ export function Settings({
   useEffect(() => {
     if (tab === '设备与通知' || tab === '应用连接') {
       loadDevicesAndTokens().catch((e) => setError(message(e)))
-    } else if (tab === '管理' && user.role === 'admin') {
+    } else if (tab === '管理员设置' && user.role === 'admin') {
       loadAdmin().catch((e) => setError(message(e)))
     } else if (tab === '回收站') {
       loadTrash().catch((e) => setError(message(e)))
@@ -207,14 +210,15 @@ export function Settings({
     setNotice('此设备已开启提醒。')
   }
 
-  const navItems: { id: SettingsTab; label: string; Icon: typeof SlidersHorizontal }[] = [
-    { id: '通用', label: '通用', Icon: SlidersHorizontal },
-    { id: '设备与通知', label: '设备与通知', Icon: Laptop },
-    { id: '应用连接', label: '应用连接 (MCP)', Icon: KeyRound },
+  const navItems: { id: SettingsTab; Icon: typeof SlidersHorizontal }[] = [
+    { id: '通用', Icon: SlidersHorizontal },
+    { id: '设备与通知', Icon: Laptop },
+    { id: '回收站', Icon: Trash2 },
+    { id: '应用连接', Icon: KeyRound },
     ...(user.role === 'admin'
-      ? [{ id: '管理' as const, label: '管理', Icon: ShieldCheck }]
+      ? [{ id: '管理员设置' as const, Icon: ShieldCheck }]
       : []),
-    { id: '回收站', label: '回收站', Icon: Trash2 },
+    { id: '关于', Icon: Info },
   ]
 
   const mcpUrl = `${location.origin}/mcp`
@@ -229,11 +233,12 @@ export function Settings({
             <span>设置</span>
           </div>
           <ScrollArea label="设置导航" viewportProps={{ className: 'settings-tabs', role: 'navigation', 'aria-label': '设置导航' }}>
-            {navItems.map(({ id, label, Icon }) => (
+            {navItems.map(({ id, Icon }) => (
               <button
                 type="button"
                 key={id}
                 data-active={tab === id ? '' : undefined}
+                aria-current={tab === id ? 'page' : undefined}
                 onClick={() => {
                   setTab(id)
                   setSecret('')
@@ -243,22 +248,23 @@ export function Settings({
                 }}
               >
                 <Icon size={15} />
-                <span>{label}</span>
+                <span>{id}</span>
               </button>
             ))}
           </ScrollArea>
         </aside>
 
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="关闭"
+          className="settings-close-btn"
+          onClick={close}
+        >
+          <X size={16} />
+        </Button>
+
         <div className="settings-logout-section">
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={busy}
-            onClick={() => run(() => leave(false))}
-          >
-            <Users size={14} />
-            切换账号
-          </Button>
           <Button
             variant="danger"
             size="small"
@@ -279,10 +285,8 @@ export function Settings({
         <div className="settings-main">
           <header className="settings-header">
             <div className="settings-header-title">
-              <h2 className="settings-page-title">
-                {tab === '应用连接' ? '应用连接 (MCP)' : tab}
-              </h2>
-              {tab === '管理' && (
+              <h2 className="settings-page-title">{tab}</h2>
+              {tab === '管理员设置' && (
                 <span
                   className={
                     'settings-env-pill' + (allowReg ? ' is-open' : ' is-closed')
@@ -295,15 +299,6 @@ export function Settings({
                 </span>
               )}
             </div>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="关闭"
-              className="settings-close-btn"
-              onClick={close}
-            >
-              <X size={16} />
-            </Button>
           </header>
 
           <ScrollArea label="设置内容" className="scroll-area-fill settings-scroll-area" viewportProps={{ className: 'settings-content' }} quickScroll>
@@ -806,7 +801,7 @@ export function Settings({
                 </>
               )}
 
-              {tab === '管理' && user.role === 'admin' && (
+              {tab === '管理员设置' && user.role === 'admin' && (
                 <>
                   <section className="settings-card">
                     <form
@@ -1185,6 +1180,24 @@ export function Settings({
                       ))}
                     </div>
                   )}
+                </section>
+              )}
+              {tab === '关于' && (
+                <section className="settings-card" aria-label="MinTODO">
+                  <Brand />
+                  <p className="settings-help">支持离线编辑和多设备同步的自托管待办应用。</p>
+                  <div className="settings-item">
+                    <span className="settings-item-title">应用版本</span>
+                    <span className="settings-help">{appVersion}</span>
+                  </div>
+                  <div className="settings-item">
+                    <span className="settings-item-title">项目仓库</span>
+                    <Button asChild variant="secondary" size="small">
+                      <a href="https://github.com/gouou7/MinTODO" target="_blank" rel="noopener noreferrer">
+                        GitHub <ExternalLink size={14} />
+                      </a>
+                    </Button>
+                  </div>
                 </section>
               )}
             </div>

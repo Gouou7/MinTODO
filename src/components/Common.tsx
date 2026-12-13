@@ -37,12 +37,14 @@ export function applyTheme(theme: Theme) {
 export function Ring({
   percent,
   complete = percent === 100,
+  hasSubtasks,
   onClick,
   label,
   large = false,
 }: {
   percent: number
   complete?: boolean
+  hasSubtasks: boolean
   onClick?: () => void
   label: string
   large?: boolean
@@ -55,6 +57,11 @@ export function Ring({
   const [phase, setPhase] = useState<'idle' | 'pop' | 'reopen'>('idle')
 
   useEffect(() => {
+    if (!hasSubtasks) {
+      prevComplete.current = complete
+      setPhase('idle')
+      return
+    }
     if (prevComplete.current === complete) return
     const nextPhase = !prevComplete.current && complete ? 'pop' : 'reopen'
     prevComplete.current = complete
@@ -64,7 +71,7 @@ export function Ring({
       motionDuration(nextPhase === 'pop' ? 220 : 180, 90),
     )
     return () => window.clearTimeout(timer)
-  }, [complete])
+  }, [complete, hasSubtasks])
 
   return (
     <button
@@ -72,8 +79,8 @@ export function Ring({
       className={
         'progress-ring' +
         (large ? ' large-ring' : '') +
-        (phase === 'pop' ? ' is-popping' : '') +
-        (phase === 'reopen' ? ' is-reopening' : '')
+        (hasSubtasks && phase === 'pop' ? ' is-popping' : '') +
+        (hasSubtasks && phase === 'reopen' ? ' is-reopening' : '')
       }
       aria-label={label}
       title={label}
@@ -97,7 +104,7 @@ export function Ring({
         {complete && <circle cx="12" cy="12" r="10" fill="var(--green)" />}
         {complete && <path className="ring-check" d="m7.5 12 3 3 6-6" pathLength="1" fill="none"
           stroke="var(--accent-on)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />}
-        <g className="ring-pie-wrap" opacity={complete ? 0 : 1}>
+        {hasSubtasks && <g className="ring-pie-wrap" opacity={complete ? 0 : 1}>
           <circle
             className="ring-pie"
             cx="12"
@@ -111,7 +118,7 @@ export function Ring({
             opacity={fill > 0 ? 1 : 0}
             transform="rotate(-90 12 12)"
           />
-        </g>
+        </g>}
       </svg>
     </button>
   )
