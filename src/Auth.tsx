@@ -8,12 +8,14 @@ import {
   EyeOff,
   Info,
   KeyRound,
+  Languages,
   LogIn,
   UserRoundPlus,
   Users,
 } from 'lucide-react'
 import { api, derivedSecret, pendingCounts, type User } from './cache'
-import { applyTheme, getTheme, message, type Theme } from './components/Common'
+import { message } from './components/Common'
+import { authT, useLanguage, type AuthMessageKey, type LanguagePreference } from './lib/i18n'
 import { Button } from './components/ui/button'
 import { Input as FormInput } from './components/ui/input'
 import {
@@ -59,8 +61,10 @@ export function Auth({
   const [showPassword, setShowPassword] = useState(false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const [theme, setTheme] = useState<Theme>(() => getTheme())
+  const { preference: language, locale, setPreference: setLanguage } = useLanguage()
   const [pendingMap, setPendingMap] = useState<Record<string, number>>({})
+  const t = (key: AuthMessageKey, values?: Record<string, string | number>) =>
+    authT(locale, key, values)
 
   useEffect(() => {
     if (!state.accounts.length) return
@@ -73,30 +77,25 @@ export function Auth({
     mode === 'login'
       ? 'MinTODO'
       : mode === 'chooser'
-        ? '切换账号'
+        ? t('auth.heading.chooser')
         : mode === 'recover'
-          ? '重置密码'
+          ? t('auth.heading.recover')
           : mode === 'activate'
-            ? '激活账号'
+            ? t('auth.heading.activate')
             : state.bootstrap
-              ? '创建管理员账号'
-              : '注册账号'
+              ? t('auth.heading.bootstrap')
+              : t('auth.heading.register')
 
   const submitLabel =
     mode === 'login'
-      ? '登录'
+      ? t('auth.submit.login')
       : mode === 'recover'
-        ? '重置密码'
+        ? t('auth.submit.recover')
         : mode === 'activate'
-          ? '激活并创建账号'
+          ? t('auth.submit.activate')
           : state.bootstrap
-            ? '创建管理员账号'
-            : '创建账号'
-
-  function handleThemeChange(next: Theme) {
-    setTheme(next)
-    applyTheme(next)
-  }
+            ? t('auth.submit.bootstrap')
+            : t('auth.submit.register')
 
   function openRegistration() {
     setErr('')
@@ -143,19 +142,27 @@ export function Auth({
     }
   }
 
-  const themePicker = (
+  const languagePicker = (
     <Select
-      value={theme}
-      onValueChange={(v) => handleThemeChange(v as Theme)}
+      value={language}
+      onValueChange={(v) => setLanguage(v as LanguagePreference)}
     >
-      <SelectTrigger aria-label="外观主题" size="sm" className="auth-theme-select">
-        <SelectValue />
+      <SelectTrigger
+        aria-label={t('language.selector')}
+        size="sm"
+        className="auth-lang-select"
+      >
+        <span className="auth-lang-trigger-inner">
+          <Languages size={14} className="auth-lang-icon" aria-hidden="true" />
+          <SelectValue />
+        </span>
       </SelectTrigger>
       <SelectContent align="end">
         <SelectGroup>
-          <SelectItem value="system">跟随系统</SelectItem>
-          <SelectItem value="light">浅色</SelectItem>
-          <SelectItem value="dark">深色</SelectItem>
+          <SelectItem value="system">{t('language.system')}</SelectItem>
+          <SelectItem value="zh-CN">简体中文</SelectItem>
+          <SelectItem value="zh-TW">繁體中文</SelectItem>
+          <SelectItem value="en">English</SelectItem>
         </SelectGroup>
       </SelectContent>
     </Select>
@@ -167,12 +174,12 @@ export function Auth({
         <section className="auth-card auth-chooser-card" aria-busy={busy}>
           <div className="auth-card-top">
             <div />
-            {themePicker}
+            {languagePicker}
           </div>
           <div className="auth-brand-header">
             <img className="auth-brand-mark" src="/icon.svg" alt="" width={58} height={58} />
             <h1>{heading}</h1>
-            <p className="auth-subcopy">选择此设备已记住的账号快速进入工作区</p>
+            <p className="auth-subcopy">{t('auth.chooser.subcopy')}</p>
           </div>
           <div className="account-picker-list">
             {state.accounts.map((a) => {
@@ -192,8 +199,8 @@ export function Auth({
                   <span className="account-picker-meta">
                     <strong>{label}</strong>
                     <small className={pending > 0 ? 'is-pending' : ''}>
-                      @{a.username} · {a.role === 'admin' ? '管理员' : '个人账号'}
-                      {pending > 0 ? ` · ${pending} 项待同步` : ' · 离线可用'}
+                      @{a.username} · {a.role === 'admin' ? t('auth.role.admin') : t('auth.role.member')}
+                      {pending > 0 ? ` · ${t('auth.pendingCount', { count: pending })}` : ` · ${t('auth.offlineReady')}`}
                     </small>
                   </span>
                   <ChevronRight size={15} className="account-picker-arrow" />
@@ -217,7 +224,7 @@ export function Auth({
               }}
             >
               <UserRoundPlus size={15} />
-              登录其他账号
+              {t('auth.chooser.other')}
             </Button>
           </div>
         </section>
@@ -240,34 +247,34 @@ export function Auth({
               }}
             >
               <ArrowLeft size={14} />
-              返回登录
+              {t('auth.back')}
             </button>
           ) : (
             <div />
           )}
-          {themePicker}
+          {languagePicker}
         </div>
 
         <div className="auth-brand-header">
           <img className="auth-brand-mark" src="/icon.svg" alt="" width={60} height={60} />
           <h1>{heading}</h1>
           {mode === 'register' && state.bootstrap && (
-            <p className="auth-guidance">首次使用，请为这个工作区创建管理员账号。</p>
+            <p className="auth-guidance">{t('auth.guidance.bootstrap')}</p>
           )}
           {mode === 'activate' && !state.allowRegistration && !state.bootstrap && (
             <p className="auth-guidance is-warning">
               <Info size={14} />
-              <span>当前未开放公开注册，请使用管理员生成的激活码。</span>
+              <span>{t('auth.guidance.activate')}</span>
             </p>
           )}
           {mode === 'recover' && (
-            <p className="auth-guidance">输入账号与恢复密钥以设置新密码。</p>
+            <p className="auth-guidance">{t('auth.guidance.recover')}</p>
           )}
         </div>
 
         <form onSubmit={submit} className="fields auth-form" key={mode}>
           <label>
-            用户名
+            {t('auth.field.username')}
             <FormInput
               name="username"
               required
@@ -278,27 +285,31 @@ export function Auth({
 
           {mode === 'register' && !state.bootstrap && (
             <label>
-              显示名称（可选）
-              <FormInput name="displayName" maxLength={64} placeholder="用于界面展示" />
+              {t('auth.field.displayName')}
+              <FormInput
+                name="displayName"
+                maxLength={64}
+                placeholder={t('auth.field.displayNamePlaceholder')}
+              />
             </label>
           )}
 
           {mode === 'activate' && (
             <label>
-              激活码
+              {t('auth.field.invite')}
               <FormInput
                 name="invite"
                 required
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="输入管理员提供的激活码"
+                placeholder={t('auth.field.invitePlaceholder')}
               />
             </label>
           )}
 
           {mode === 'recover' && (
             <label>
-              恢复密钥
+              {t('auth.field.recovery')}
               <FormInput
                 name="recovery"
                 required
@@ -310,7 +321,7 @@ export function Auth({
           )}
 
           <label>
-            {mode === 'recover' ? '新密码' : '密码'}
+            {mode === 'recover' ? t('auth.field.newPassword') : t('auth.field.password')}
             <div className="auth-password-wrap">
               <FormInput
                 name="password"
@@ -324,7 +335,7 @@ export function Auth({
               <button
                 type="button"
                 className="auth-password-toggle"
-                aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                aria-label={showPassword ? t('auth.password.hide') : t('auth.password.show')}
                 onClick={() => setShowPassword((v) => !v)}
               >
                 {showPassword ? <Eye size={16} /> : <EyeOff size={16} />}
@@ -342,7 +353,7 @@ export function Auth({
               <span className={'auth-checkbox-box' + (remember ? ' is-checked' : '')} aria-hidden="true">
                 {remember && <Check size={12} strokeWidth={3} />}
               </span>
-              <span>记住此设备</span>
+              <span>{t('auth.remember')}</span>
             </label>
           )}
 
@@ -357,13 +368,13 @@ export function Auth({
             {mode === 'register' && !state.bootstrap && <UserRoundPlus size={16} />}
             {mode === 'activate' && <BadgeCheck size={16} />}
             {mode === 'recover' && <KeyRound size={16} />}
-            <span>{busy ? '正在验证…' : submitLabel}</span>
+            <span>{busy ? t('auth.submit.busy') : submitLabel}</span>
           </Button>
         </form>
 
         {offline && (
           <p role="status" className="auth-offline-note">
-            连接服务器后可登录新账号。
+            {t('auth.offlineNote')}
           </p>
         )}
 
@@ -373,7 +384,7 @@ export function Auth({
               <>
                 <button type="button" onClick={openRegistration}>
                   <UserRoundPlus size={15} />
-                  <span>注册</span>
+                  <span>{t('auth.link.register')}</span>
                 </button>
                 <button
                   type="button"
@@ -383,7 +394,7 @@ export function Auth({
                   }}
                 >
                   <KeyRound size={15} />
-                  <span>忘记密码</span>
+                  <span>{t('auth.link.forgot')}</span>
                 </button>
               </>
             )}
@@ -396,7 +407,7 @@ export function Auth({
                 }}
               >
                 <BadgeCheck size={15} />
-                <span>使用激活码</span>
+                <span>{t('auth.link.useInvite')}</span>
               </button>
             )}
             {mode === 'activate' && state.allowRegistration && (
@@ -408,7 +419,7 @@ export function Auth({
                 }}
               >
                 <UserRoundPlus size={15} />
-                <span>普通注册</span>
+                <span>{t('auth.link.publicRegister')}</span>
               </button>
             )}
             {mode === 'login' && state.accounts.length > 0 && (
@@ -420,7 +431,7 @@ export function Auth({
                 }}
               >
                 <Users size={15} />
-                <span>切换账号（{state.accounts.length}）</span>
+                <span>{t('auth.link.switchAccount', { count: state.accounts.length })}</span>
               </button>
             )}
           </div>

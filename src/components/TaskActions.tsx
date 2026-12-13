@@ -1,13 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import { entries, subtree, type Task, type Workspace } from '../../shared/model'
 import { type SmartList } from '../../shared/preferences'
-import { api } from '../cache'
-import { Modal, message } from './Common'
+import { Modal } from './Common'
 import { DatePicker, TimePicker, SearchableCombobox } from './Pickers'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from './ui/alert-dialog'
 
 export type TaskAction = { kind: 'date' | 'move' | 'tag' | 'remove'; tasks: Task[] }
 export function TaskActionDialog({ action, workspace, today, close, apply }: {
@@ -106,54 +104,5 @@ export function SmartListDialog({ value, workspace, close, save }: {
       </select></label>
       <Button>保存</Button>
     </form>
-  </Modal>
-}
-
-type TrashItem = { op: string; title: string; count: number; deletedAt: string }
-export function TrashDialog({ uid, close, refresh }: {
-  uid: string
-  close: () => void
-  refresh: () => void
-}) {
-  const [items, setItems] = useState<TrashItem[]>([])
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let active = true
-    api<TrashItem[]>('/account/trash', 'GET', undefined, uid).then(
-      rows => { if (active) setItems(rows) },
-      e => { if (active) setError(message(e)) },
-    ).finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
-  }, [uid])
-  async function change(op: string, restore: boolean) {
-    setBusy(true)
-    setError('')
-    try {
-      await api('/account/trash/' + op + (restore ? '/restore' : ''), restore ? 'POST' : 'DELETE', undefined, uid)
-      setItems(previous => previous.filter(item => item.op !== op))
-      if (restore) refresh()
-    } catch (e) { setError(message(e)) }
-    finally { setBusy(false) }
-  }
-  return <Modal title="回收站" close={close}>
-    {loading && <p role="status">正在读取…</p>}
-    {error && <p role="alert">{error}</p>}
-    {!loading && !error && items.length === 0 && <p>回收站为空</p>}
-    {items.map(item => <div className="settings-row" key={item.op}>
-      <span>{item.title}（{item.count}）<small>{new Date(item.deletedAt).toLocaleDateString('zh-CN')}</small></span>
-      <Button variant="outline" size="small" disabled={busy} onClick={() => void change(item.op, true)}>恢复</Button>
-      <AlertDialog>
-        <AlertDialogTrigger asChild><Button type="button" variant="danger" size="small" disabled={busy}>永久删除</Button></AlertDialogTrigger>
-        <AlertDialogContent><AlertDialogHeader>
-          <AlertDialogTitle>永久删除「{item.title}」？</AlertDialogTitle>
-          <AlertDialogDescription>删除后无法从回收站恢复。</AlertDialogDescription>
-        </AlertDialogHeader><AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction variant="dangerSolid" onClick={() => void change(item.op, false)}>永久删除</AlertDialogAction>
-        </AlertDialogFooter></AlertDialogContent>
-      </AlertDialog>
-    </div>)}
   </Modal>
 }

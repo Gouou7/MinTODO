@@ -53,6 +53,7 @@ import {
   AlertDialogTrigger,
 } from './components/ui/alert-dialog'
 import type { PreferenceChange, Preferences } from '../shared/preferences'
+import { useLanguage, type LanguagePreference } from './lib/i18n'
 
 type Device = { id: string; label: string; current: number; until?: number }
 type Token = { id: string; name: string; scope: string; until: number | null }
@@ -73,7 +74,7 @@ type PendingInvite = {
 }
 type TrashItem = { op: string; title: string; count: number; deletedAt: string }
 
-type SettingsTab = '通用' | '设备与通知' | '应用连接' | '管理' | '回收站'
+export type SettingsTab = '通用' | '设备与通知' | '应用连接' | '管理' | '回收站'
 
 export function Settings({
   user,
@@ -112,6 +113,7 @@ export function Settings({
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [theme, setTheme] = useState<Theme>(() => getTheme())
+  const { preference: language, setPreference: setLanguage } = useLanguage()
 
   const call = useCallback(
     <T = any,>(p: string, m = 'GET', b?: unknown) => api<T>(p, m, b, user.id),
@@ -348,6 +350,30 @@ export function Settings({
                             {label}
                           </button>
                         ))}
+                      </div>
+                    </div>
+
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">界面语言</span>
+                        <span className="settings-help">
+                          设置登录页与界面首选语言
+                        </span>
+                      </div>
+                      <div className="settings-item-control">
+                        <PreferenceSelect
+                          label="界面语言"
+                          value={language}
+                          options={{
+                            system: '跟随系统',
+                            'zh-CN': '简体中文',
+                            'zh-TW': '繁體中文',
+                            en: 'English',
+                          }}
+                          onChange={(value) =>
+                            setLanguage(value as LanguagePreference)
+                          }
+                        />
                       </div>
                     </div>
 

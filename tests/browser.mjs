@@ -157,6 +157,7 @@ try {
   // Persistence across a second browser session, including the current half-complete group.
   const mobile = await browser.newContext({
     viewport: { width: 390, height: 844 },
+    locale: 'zh-CN',
     isMobile: true,
     hasTouch: true,
     colorScheme: 'dark',

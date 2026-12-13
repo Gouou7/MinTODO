@@ -597,11 +597,20 @@
   justify-content: space-between;
   gap: 10px;
 }
-.auth-theme-select {
-  min-width: 112px;
+.auth-lang-select {
+  min-width: 120px;
   background: var(--control-bg) !important;
   color: var(--text-strong);
   border-radius: 9px !important;
+}
+.auth-lang-trigger-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.auth-lang-icon {
+  color: var(--muted);
+  flex-shrink: 0;
 }
 .auth-back-pill {
   display: inline-flex;

@@ -4,6 +4,7 @@ import { Check, Copy } from 'lucide-react'
 import { Auth, type AuthState } from './Auth'
 import { api, forgetCache, type User } from './cache'
 import { Brand, Modal, applyTheme, getTheme } from './components/Common'
+import { applyLanguagePreference, getLanguagePreference } from './lib/i18n'
 import { Button } from './components/ui/button'
 import { Textarea } from './components/ui/input'
 import { TooltipProvider } from './components/ui/tooltip'
@@ -79,6 +80,7 @@ function App() {
 
   useEffect(() => {
     applyTheme(getTheme())
+    applyLanguagePreference(getLanguagePreference())
   }, [])
 
   useEffect(() => {

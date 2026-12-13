@@ -108,12 +108,12 @@ import { Popover, PopoverAnchor, PopoverContent } from './components/ui/popover'
 import { dropCommand, hitDropTarget } from './lib/workspaceDrop'
 import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
-import { SmartListDialog, TaskActionDialog, TrashDialog, type TaskAction } from './components/TaskActions'
+import { SmartListDialog, TaskActionDialog, type TaskAction } from './components/TaskActions'
 import { SidebarAccountSwitcher } from './components/AccountSwitcher'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
 import type { SmartList, TaskTemplate } from '../shared/preferences'
 import Details, { type Target } from './Details'
-import { Settings } from './Settings'
+import { Settings, type SettingsTab } from './Settings'
 import {
   capturePositions,
   MOTION,
@@ -176,7 +176,6 @@ export function WorkspaceView({
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
-  const [trashOpen, setTrashOpen] = useState(false)
   const [smartEditor, setSmartEditor] = useState<SmartList | 'new' | null>(null)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [taskAction, setTaskAction] = useState<TaskAction | null>(null)
@@ -194,7 +193,7 @@ export function WorkspaceView({
     [mobileMenu, setMobileMenu] = useState(false),
     [detail, setDetail] = useState<Target | null>(null),
     [detailClosing, setDetailClosing] = useState(false),
-    [settings, setSettings] = useState(false),
+    [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null),
     [manage, setManage] = useState<Collection | null>(null)
   const [query, setQuery] = useState(''),
     [tag, setTag] = useState(''),
@@ -933,7 +932,7 @@ export function WorkspaceView({
       (a.previousId === b.id ? 1 : b.previousId === a.id ? -1 : 0)
   if (!flat) visible.sort(compareTree)
   const visibleIds = new Set(visible.map(t => t.id))
-  const modalOpen = manage || settings || palette || help || taskAction || smartEditor || templatesOpen || trashOpen
+  const modalOpen = manage || settingsTab || palette || help || taskAction || smartEditor || templatesOpen
   const canDragTasks = !flat && sortBy === 'manual'
   const drag = useWorkspaceDrag({
     canDrag(source) {
@@ -1164,7 +1163,7 @@ export function WorkspaceView({
       }
 
       if (e.key === 'Escape') {
-        if (manage || settings || detail) return
+        if (manage || settingsTab || detail) return
         if (mobileMenu) {
           e.preventDefault()
           setMobileMenu(false)
@@ -1187,7 +1186,7 @@ export function WorkspaceView({
         return
       }
 
-      if (editing || manage || settings) return
+      if (editing || manage || settingsTab) return
 
       // Alt + Up/Down reorders focused task row.
       if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -1708,7 +1707,7 @@ export function WorkspaceView({
         </div>}
         </div>
         <div className="side-bottom">
-          <button className="profile" onClick={() => setSettings(true)}>
+          <button className="profile" onClick={() => setSettingsTab('通用')}>
             <span className="avatar">
               {(user.displayName || user.username).slice(0, 1).toUpperCase()}
             </span>
@@ -1726,15 +1725,7 @@ export function WorkspaceView({
             />
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button size="icon" variant="ghost" aria-label="回收站" onClick={() => setTrashOpen(true)}>
-                  <Trash2 />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>回收站</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button size="icon" variant="ghost" aria-label="打开设置" onClick={() => setSettings(true)}>
+                <Button size="icon" variant="ghost" aria-label="打开设置" onClick={() => setSettingsTab('通用')}>
                   <Settings2 />
                 </Button>
               </TooltipTrigger>
@@ -1811,7 +1802,7 @@ export function WorkspaceView({
                   pick('inbox')
                 }}>移除智能列表</DropdownMenuItem>}
                 <DropdownMenuItem onSelect={() => setTemplatesOpen(true)}>模板</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setTrashOpen(true)}>回收站</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setSettingsTab('回收站')}>回收站</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setFocusMode(!focusMode)}>{focusMode ? '退出专注模式' : '专注模式'}</DropdownMenuItem>
                 {!flat && <DropdownMenuItem onSelect={() => setSortBy(sortBy === 'manual' ? 'due' : sortBy === 'due' ? 'title' : 'manual')}>
                   {sortBy === 'manual' ? '按日期排序' : sortBy === 'due' ? '按标题排序' : '恢复手动排序'}
@@ -2128,9 +2119,9 @@ export function WorkspaceView({
                   else openDefaultDraft()
                 }],
                 ['搜索当前视图', focusSearch], ['快捷键', () => setHelp(true)],
-                ['回收站', () => setTrashOpen(true)], ['模板', () => setTemplatesOpen(true)],
+                ['回收站', () => setSettingsTab('回收站')], ['模板', () => setTemplatesOpen(true)],
                 ['新建智能列表', () => setSmartEditor('new')],
-                ['专注模式', () => setFocusMode(!focusMode)], ['设置', () => setSettings(true)],
+                ['专注模式', () => setFocusMode(!focusMode)], ['设置', () => setSettingsTab('通用')],
               ] as const).map(([label, action]) => <CommandItem key={label} onSelect={() => { setPalette(false); action() }}>{label}</CommandItem>)}
             </CommandGroup>
             <CommandGroup heading="列表">
@@ -2176,8 +2167,6 @@ export function WorkspaceView({
           <Button size="small" variant="ghost" onClick={() => updatePreferences({ template: { id: template.id, remove: true } })}>移除</Button>
         </div>)}
       </Modal>}
-      {trashOpen && <TrashDialog uid={user.id} close={() => setTrashOpen(false)}
-        refresh={() => void sync(user.id).catch(e => setFeedback(message(e)))} />}
       {detailActive && detail && (
         <Details
           w={w}
@@ -2199,8 +2188,8 @@ export function WorkspaceView({
           onRemove={t => requestDelete([t])}
         />
       )}
-      {settings && (
-        <Settings user={user} close={() => setSettings(false)} leave={leave}
+      {settingsTab && (
+        <Settings user={user} initialTab={settingsTab} close={() => setSettingsTab(null)} leave={leave}
           preferences={preferences} updatePreferences={updatePreferences} display={displayPrefs} setDisplay={setDisplay} />
       )}
       {manage && (
