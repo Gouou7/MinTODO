@@ -9,9 +9,9 @@ import {
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from './ui/dropdown-menu'
 
-export type ListSort = 'manual' | 'due' | 'title'
+export type ListSort = 'manual' | 'due' | 'priority' | 'title'
 const sortLabels: Record<ListSort, string> = {
-  manual: '手动排序', due: '按截止日期', title: '按标题',
+  manual: '手动排序', due: '按截止日期', priority: '按优先级', title: '按标题',
 }
 
 export type MenuAnchor = {
@@ -88,7 +88,7 @@ export function ListMenuItems({ sort, onSort, onFold, onTemplate, onRename, onDe
 }
 
 export function TaskMenuItems({ selected, pinned, onOpen, onAdd, onDate, onMove,
-  onSelect, onPin, onSaveTemplate, onSkip, onDelete, confirmDelete }: {
+  onSelect, onPin, onSaveTemplate, onSkip, onCatchUp, onDelete, confirmDelete }: {
   selected: boolean
   pinned: boolean
   onOpen: () => void
@@ -99,6 +99,7 @@ export function TaskMenuItems({ selected, pinned, onOpen, onAdd, onDate, onMove,
   onPin: () => void
   onSaveTemplate: () => void
   onSkip?: () => void
+  onCatchUp?: () => void
   onDelete: () => void
   confirmDelete: boolean
 }) {
@@ -115,6 +116,7 @@ export function TaskMenuItems({ selected, pinned, onOpen, onAdd, onDate, onMove,
       <DropdownMenuItem onSelect={onPin}><Pin />{pinned ? '取消置顶' : '置顶'}</DropdownMenuItem>
       <DropdownMenuItem onSelect={onSaveTemplate}><LayoutTemplate />保存为模板</DropdownMenuItem>
       {onSkip && <DropdownMenuItem onSelect={onSkip}><SkipForward />跳过本次</DropdownMenuItem>}
+      {onCatchUp && <DropdownMenuItem onSelect={onCatchUp}><CalendarDays />追平至近期</DropdownMenuItem>}
     </DropdownMenuGroup>
     <DropdownMenuSeparator />
     <DropdownMenuGroup>

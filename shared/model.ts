@@ -28,6 +28,24 @@ export const dateSchema = z
   }, '日期无效')
 const zone = zoneSchema
 const date = dateSchema
+export const prioritySchema = z.enum(['none', 'low', 'medium', 'high'])
+export type Priority = z.infer<typeof prioritySchema>
+export const priorityRank: Record<Priority, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+  none: 0,
+}
+export const repeatSchema = z.enum([
+  'day',
+  'weekday',
+  'week',
+  'biweek',
+  'month',
+  'year',
+])
+export type RepeatRule = z.infer<typeof repeatSchema>
+
 const common = { id, title: name, order: z.number().finite() }
 const listSchema = z.object({
   ...common,
@@ -59,7 +77,8 @@ const taskSchema = z.object({
     .nullable(),
   location: z.string().max(1000),
   tags: z.array(z.string().trim().min(1).max(100)).max(100),
-  repeat: z.enum(['day', 'week', 'month']).nullable(),
+  priority: prioritySchema.default('none'),
+  repeat: repeatSchema.nullable(),
   done: z.boolean(),
   anchor: z.number().int().min(1).max(31).nullable(),
   previousId: id.nullable(),
@@ -274,18 +293,44 @@ export function applyDelta(
   }
   return next
 }
+function stepDate(
+  start: Temporal.PlainDate,
+  rule: RepeatRule,
+  anchor: number,
+): Temporal.PlainDate {
+  if (rule === 'day') return start.add({ days: 1 })
+  if (rule === 'weekday') {
+    let next = start.add({ days: 1 })
+    while (next.dayOfWeek > 5) next = next.add({ days: 1 })
+    return next
+  }
+  if (rule === 'week') return start.add({ weeks: 1 })
+  if (rule === 'biweek') return start.add({ weeks: 2 })
+  if (rule === 'month') {
+    const next = start.add({ months: 1 })
+    return next.with({ day: Math.min(anchor, next.daysInMonth) })
+  }
+  const next = start.add({ years: 1 })
+  return next.with({ day: Math.min(anchor, next.daysInMonth) })
+}
+
+export function catchUpDue(task: Task, nowDate: string): string | null {
+  if (!task.due || !task.repeat) return task.due
+  let current = Temporal.PlainDate.from(task.due)
+  const target = Temporal.PlainDate.from(nowDate)
+  if (Temporal.PlainDate.compare(current, target) >= 0) return task.due
+  const anchor = task.anchor ?? current.day
+  let guard = 0
+  while (Temporal.PlainDate.compare(current, target) < 0 && guard++ < 4000) {
+    current = stepDate(current, task.repeat, anchor)
+  }
+  return current.toString()
+}
+
 function nextOccurrence(w: Workspace, root: Task, skip = false) {
   const start = Temporal.PlainDate.from(root.due!)
   const anchor = root.anchor ?? start.day
-  let next = start.add(
-    root.repeat === 'day'
-      ? { days: 1 }
-      : root.repeat === 'week'
-        ? { weeks: 1 }
-        : { months: 1 },
-  )
-  if (root.repeat === 'month')
-    next = next.with({ day: Math.min(anchor, next.daysInMonth) })
+  const next = stepDate(start, root.repeat!, anchor)
   const days = start.until(next).days
   const tree = subtree(w, root)
   const nextId = (id: string) => skip ? id : v5(next.toString() + ':' + id, root.id)
@@ -404,6 +449,7 @@ export function execute(
         remindAt: null,
         location: '',
         tags: [],
+        priority: 'none',
         repeat: null,
         done: false,
         anchor: null,

@@ -1,5 +1,7 @@
 import {
   Fragment,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -47,6 +49,7 @@ import {
 } from 'lucide-react'
 import {
   ancestors,
+  catchUpDue,
   equal,
   calendarDue,
   dueLabel,
@@ -54,6 +57,7 @@ import {
   entries,
   isOverdue,
   nextOrder,
+  priorityRank,
   progress,
   subtree,
   today,
@@ -108,7 +112,10 @@ import { UserAvatar } from './components/UserAvatar'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
 import type { SmartList, TaskTemplate } from '../shared/preferences'
 import Details, { type Target } from './Details'
-import { Settings, type SettingsTab } from './Settings'
+import type { SettingsTab } from './Settings'
+const LazySettings = lazy(() =>
+  import('./Settings').then((m) => ({ default: m.Settings })),
+)
 import {
   capturePositions,
   MOTION,
@@ -993,6 +1000,7 @@ export function WorkspaceView({
       const due = calendarDue(t, localZone)
       return (!custom.listId || t.listId === custom.listId) &&
         (!custom.tag || t.tags.includes(custom.tag)) &&
+        (!custom.priority || custom.priority === 'any' || (t.priority ?? 'none') === custom.priority) &&
         (custom.date === 'any' || (custom.date === 'none' ? !due
           : !!due && (custom.date === 'today' ? due <= now : due > now))) &&
         (custom.status === 'any' || (custom.status === 'done' ? completed
@@ -1025,7 +1033,8 @@ export function WorkspaceView({
   const compareTree = (a: Task, b: Task) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) ||
     (sortBy === 'title' ? a.title.localeCompare(b.title, 'zh-CN')
       : sortBy === 'due' ? (dueLabel(a, localZone) || '9999').localeCompare(dueLabel(b, localZone) || '9999')
-        : 0) || a.order - b.order ||
+        : sortBy === 'priority' ? priorityRank[b.priority ?? 'none'] - priorityRank[a.priority ?? 'none']
+          : 0) || a.order - b.order ||
       (a.previousId === b.id ? 1 : b.previousId === a.id ? -1 : 0)
   if (!flat || (selected && sortBy !== 'manual')) visible.sort(compareTree)
   const visibleIds = new Set(visible.map(t => t.id))
@@ -1183,6 +1192,7 @@ export function WorkspaceView({
       id: crypto.randomUUID(), title: task.title,
       items: tree.map(item => ({
         title: item.title, notes: item.notes, tags: item.tags,
+        ...(item.priority && item.priority !== 'none' ? { priority: item.priority } : {}),
         parent: item.id === task.id ? null : ids.get(item.parentId!)!,
         time: item.time, offset: item.due ? start.until(Temporal.PlainDate.from(item.due)).days : null,
       })),
@@ -1196,6 +1206,7 @@ export function WorkspaceView({
     if (await dispatchBatch(template.items.map((item, i) => ({
       action: 'create', id: ids[i], values: {
         title: item.title, notes: item.notes, tags: item.tags,
+        ...(item.priority ? { priority: item.priority } : {}),
         zone: localZone, listId: target.id, parentId: item.parent === null ? null : ids[item.parent],
         due: item.offset === null ? null : Temporal.PlainDate.from(now).add({ days: item.offset }).toString(),
         time: item.time,
@@ -1543,6 +1554,14 @@ export function WorkspaceView({
                   editTitle(t)
                 }}>
                   <span className="task-name">{t.title}</span>
+                  {t.priority && t.priority !== 'none' && (
+                    <span
+                      className={'priority-badge is-' + t.priority}
+                      aria-label={t.priority === 'high' ? '高优先级' : t.priority === 'medium' ? '中优先级' : '低优先级'}
+                    >
+                      {t.priority === 'high' ? '高' : t.priority === 'medium' ? '中' : '低'}
+                    </span>
+                  )}
                   {!focusMode && (trail || t.repeat || t.notes.trim() || t.remindAt || pinned.has(t.id)) &&
                     <span className="task-meta">
                       {trail && <span className="task-trail" title={trail}>{trail}</span>}
@@ -2246,6 +2265,11 @@ export function WorkspaceView({
             onSkip={menuTask.repeat && !stats.get(menuTask.id)?.complete ? async () => {
               if (await dispatch({ action: 'skip', id: menuTask.id })) showUndoToast('已跳过本次', '撤销跳过')
             } : undefined}
+            onCatchUp={menuTask.repeat && menuTask.due && !stats.get(menuTask.id)?.complete && isOverdue(menuTask, localZone, now) ? async () => {
+              const nextDue = catchUpDue(menuTask, now)
+              if (nextDue && nextDue !== menuTask.due && await dispatch({ action: 'edit', id: menuTask.id, values: reschedule(menuTask, nextDue) }))
+                showUndoToast('已追平至 ' + nextDue, '撤销追平')
+            } : undefined}
             onDelete={() => requestDelete([menuTask])}
             confirmDelete={children(w, menuTask.id).length > 0}
           />}
@@ -2310,8 +2334,10 @@ export function WorkspaceView({
         min={RIGHT_PANE_MIN} max={rightDragLimit} controls="workspace-details" onResize={width => resizePane('right', width)} />}
       </div>
       {settingsTab && (
-        <Settings user={user} onProfileChange={onProfileChange} initialTab={settingsTab} close={() => setSettingsTab(null)} leave={leave}
-          preferences={preferences} updatePreferences={updatePreferences} display={displayPrefs} setDisplay={setDisplay} />
+        <Suspense fallback={null}>
+          <LazySettings user={user} onProfileChange={onProfileChange} initialTab={settingsTab} close={() => setSettingsTab(null)} leave={leave}
+            preferences={preferences} updatePreferences={updatePreferences} display={displayPrefs} setDisplay={setDisplay} />
+        </Suspense>
       )}
       {manage && (
         <CollectionDialog

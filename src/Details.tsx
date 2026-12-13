@@ -12,14 +12,18 @@ import {
 import { Temporal } from '@js-temporal/polyfill'
 import {
   ancestors,
+  catchUpDue,
   children,
   entries,
   equal,
+  isOverdue,
   subtree,
   progress,
+  today,
 } from '../shared/model'
-import { extractTrailingTags, formatTags, parseTagField } from './lib/taskInput'
-import type { Input, Task, Workspace, Fields } from '../shared/model'
+import { extractTrailingTags, formatTags, parseTagField, reschedule } from './lib/taskInput'
+import type { Input, Priority, Task, Workspace, Fields } from '../shared/model'
+import { NotesField } from './components/NotesField'
 import { Button } from './components/ui/button'
 import { Ring, localZone } from './components/Common'
 import {
@@ -59,6 +63,7 @@ const blank = (
   zone: localZone,
   remindAt: null,
   tags: [],
+  priority: 'none',
   location: '',
   repeat: null,
   done: false,
@@ -533,7 +538,11 @@ function DetailsBody({
           )}
 
           <label>备注
-            <Textarea rows={2} value={form.notes} onChange={e => update({ notes: e.target.value })} onBlur={handleFieldBlur} />
+            <NotesField
+              value={form.notes}
+              onChange={(notes) => update({ notes })}
+              onBlur={handleFieldBlur}
+            />
           </label>
         </div>
 
@@ -682,13 +691,53 @@ function DetailsBody({
                 <SelectGroup>
                   <SelectItem value={NONE}>一次性事项</SelectItem>
                   <SelectItem value="day">每天</SelectItem>
+                  <SelectItem value="weekday">每个工作日</SelectItem>
                   <SelectItem value="week">每周</SelectItem>
+                  <SelectItem value="biweek">每两周</SelectItem>
                   <SelectItem value="month">每月</SelectItem>
+                  <SelectItem value="year">每年</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="field-block">
+            <span className="field-label">优先级</span>
+            <Select
+              value={form.priority ?? 'none'}
+              onValueChange={(v) => update({ priority: v as Priority })}
+            >
+              <SelectTrigger aria-label="优先级" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="none">无</SelectItem>
+                  <SelectItem value="low">低</SelectItem>
+                  <SelectItem value="medium">中</SelectItem>
+                  <SelectItem value="high">高</SelectItem>
                 </SelectGroup>
               </SelectContent>
             </Select>
           </div>
         </div>
+        {existing?.kind === 'task' && existing.repeat && existing.due && !progress(w, existing).complete && isOverdue(existing, localZone) && (
+          <div className="detail-catchup">
+            <span className="settings-help">该重复事项已逾期，可直接跳至近期。</span>
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              onClick={() => {
+                const nextDue = catchUpDue(existing, today(localZone))
+                if (nextDue && nextDue !== existing.due) {
+                  update(reschedule(existing, nextDue))
+                }
+              }}
+            >
+              追平至近期
+            </Button>
+          </div>
+        )}
         <details className="detail-extra">
           <summary>
             <span className="detail-extra-tags">

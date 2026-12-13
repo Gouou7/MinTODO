@@ -3431,3 +3431,90 @@
     animation-duration: 80ms;
   }
 }
+
+
+/* Priority badges, rich notes preview, catch-up bar, and security checkboxes */
+.priority-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.priority-badge.is-high {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+.priority-badge.is-medium {
+  background: color-mix(in srgb, #d97706 16%, transparent);
+  color: #b45309;
+}
+:root.dark .priority-badge.is-medium {
+  color: #fbbf24;
+}
+.priority-badge.is-low {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.notes-preview {
+  min-height: 60px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text);
+  cursor: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.notes-preview:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.notes-line {
+  min-height: 1.3em;
+}
+.notes-bullet {
+  display: flex;
+  gap: 6px;
+  padding-left: 2px;
+}
+.notes-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.notes-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.detail-catchup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.settings-checkbox {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-checkbox input {
+  width: auto;
+  margin: 0;
+}

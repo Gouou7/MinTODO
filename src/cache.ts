@@ -424,17 +424,58 @@ export function useWorkspace(uid: string, onAuth: () => void) {
       }
     }
     void refresh()
+    let source: EventSource | null = null
+    let sseConnected = false
+    const connectEvents = () => {
+      if (!alive || !navigator.onLine || typeof EventSource === 'undefined') return
+      source?.close()
+      source = new EventSource('/api/events?account=' + encodeURIComponent(uid))
+      source.onopen = () => {
+        sseConnected = true
+      }
+      source.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data) as { cursor?: number }
+          if (typeof payload.cursor === 'number') {
+            void db.accounts.get(uid).then((row) => {
+              if (alive && (!row || row.cursor !== payload.cursor)) {
+                void refresh()
+              }
+            })
+          }
+        } catch {
+          // ignore malformed SSE payloads
+        }
+      }
+      source.onerror = () => {
+        sseConnected = false
+      }
+    }
+    connectEvents()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh()
+        if (!sseConnected) connectEvents()
+      }
+    }
+    const onOnline = () => {
+      void refresh()
+      connectEvents()
+    }
     const timer = setInterval(() => {
-      if (document.visibilityState !== 'hidden') void refresh()
-    }, 8000)
-    window.addEventListener('online', refresh)
+      if (document.visibilityState !== 'hidden' && !sseConnected) void refresh()
+    }, 10000)
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('online', onOnline)
     window.addEventListener('offline', refresh)
     window.addEventListener('focus', refresh)
     return () => {
       alive = false
       sub.unsubscribe()
+      source?.close()
       clearInterval(timer)
-      window.removeEventListener('online', refresh)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', refresh)
       window.removeEventListener('focus', refresh)
     }

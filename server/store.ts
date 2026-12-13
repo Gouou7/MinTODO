@@ -3,12 +3,14 @@ import { mkdirSync, chmodSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import {
+  ancestors,
   checkGuards,
   diff,
   DomainError,
   execute,
   equal,
   progress,
+  subtree,
 } from '../shared/model.ts'
 import type { Delta, Entity, Mutation, Workspace } from '../shared/model.ts'
 import { completionDelta, type CompletionTimes } from '../shared/completions.ts'
@@ -85,6 +87,47 @@ export function openStore(file: string) {
   return db
 }
 export type DB = DatabaseSync
+const workspaceCache = new WeakMap<DB, Map<string, { head: number; data: Workspace }>>()
+const changeListeners = new WeakMap<DB, Map<string, Set<(cursor: number) => void>>>()
+
+export function subscribeWorkspace(
+  db: DB,
+  uid: string,
+  listener: (cursor: number) => void,
+) {
+  let byUser = changeListeners.get(db)
+  if (!byUser) {
+    byUser = new Map()
+    changeListeners.set(db, byUser)
+  }
+  let set = byUser.get(uid)
+  if (!set) {
+    set = new Set()
+    byUser.set(uid, set)
+  }
+  set.add(listener)
+  return () => {
+    set.delete(listener)
+    if (set.size === 0) byUser.delete(uid)
+  }
+}
+
+function notifyWorkspace(db: DB, uid: string, cursor: number) {
+  const set = changeListeners.get(db)?.get(uid)
+  if (!set) return
+  for (const fn of set) {
+    try {
+      fn(cursor)
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function invalidateWorkspaceCache(db: DB, uid: string) {
+  workspaceCache.get(db)?.delete(uid)
+}
+
 export function atomic<T>(db: DB, work: () => T): T {
   db.exec('BEGIN IMMEDIATE')
   try {
@@ -97,12 +140,24 @@ export function atomic<T>(db: DB, work: () => T): T {
   }
 }
 export function workspace(db: DB, uid: string): Workspace {
-  return Object.fromEntries(
+  let byUser = workspaceCache.get(db)
+  const currentHead = head(db, uid)
+  const cached = byUser?.get(uid)
+  if (cached && cached.head === currentHead) {
+    return { ...cached.data }
+  }
+  const data: Workspace = Object.fromEntries(
     db
       .prepare('SELECT id,data FROM objects WHERE uid=?')
       .all(uid)
       .map((r) => [r.id, JSON.parse(String(r.data))]),
   )
+  if (!byUser) {
+    byUser = new Map()
+    workspaceCache.set(db, byUser)
+  }
+  byUser.set(uid, { head: currentHead, data })
+  return { ...data }
 }
 export function head(db: DB, uid: string) {
   return Number(db.prepare('SELECT head FROM users WHERE id=?').get(uid)!.head)
@@ -125,11 +180,14 @@ export function changePreferences(db: DB, uid: string, change: PreferenceChange)
       pinned: change.pinned?.[1] && !check.get(uid, change.pinned[0]) ? undefined : change.pinned,
     })
     db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?)').run(uid, JSON.stringify(next))
+    db.prepare(
+      'DELETE FROM preference_operations WHERE uid=? AND rowid NOT IN (SELECT rowid FROM preference_operations WHERE uid=? ORDER BY rowid DESC LIMIT 200)',
+    ).run(uid, uid)
     return next
   })
 }
 
-function completionTimes(db: DB, uid: string, since?: number): CompletionTimes {
+export function completionTimes(db: DB, uid: string, since?: number): CompletionTimes {
   const rows = since === undefined
     ? db.prepare('SELECT id,at FROM task_completion WHERE uid=? AND at IS NOT NULL').all(uid)
     : db.prepare('SELECT id,at FROM task_completion WHERE uid=? AND seq>?').all(uid, since)
@@ -148,6 +206,7 @@ export function initialize(db: DB, uid: string) {
     inbox.id,
     JSON.stringify(inbox),
   )
+  invalidateWorkspaceCache(db, uid)
 }
 export function changesSince(
   db: DB,
@@ -253,10 +312,20 @@ export function mutate(db: DB, uid: string, m: Mutation) {
         )
       else db.prepare('DELETE FROM objects WHERE uid=? AND id=?').run(uid, d.id)
     }
-    for (const row of Object.values({ ...w, ...next })) {
-      if (row.kind !== 'task') continue
-      const t = next[row.id],
-        before = w[row.id]
+    const affectedTaskIds = new Set<string>()
+    for (const d of changes) {
+      if (d.before?.kind === 'task') {
+        affectedTaskIds.add(d.id)
+        for (const a of ancestors(w, d.before)) affectedTaskIds.add(a.id)
+      }
+      if (d.after?.kind === 'task') {
+        affectedTaskIds.add(d.id)
+        for (const a of ancestors(next, d.after)) affectedTaskIds.add(a.id)
+      }
+    }
+    for (const id of affectedTaskIds) {
+      const t = next[id],
+        before = w[id]
       const due =
         t?.kind === 'task' && t.remindAt && !progress(next, t).complete
           ? t.remindAt
@@ -268,13 +337,10 @@ export function mutate(db: DB, uid: string, m: Mutation) {
           ? before.remindAt
           : null
       if (equal(old, due)) continue
-      db.prepare('DELETE FROM alarms WHERE uid=? AND task=?').run(uid, row.id)
-      db.prepare('DELETE FROM deliveries WHERE uid=? AND task=?').run(
-        uid,
-        row.id,
-      )
+      db.prepare('DELETE FROM alarms WHERE uid=? AND task=?').run(uid, id)
+      db.prepare('DELETE FROM deliveries WHERE uid=? AND task=?').run(uid, id)
       if (due)
-        db.prepare('INSERT INTO alarms VALUES(?,?,?)').run(uid, row.id, due)
+        db.prepare('INSERT INTO alarms VALUES(?,?,?)').run(uid, id, due)
     }
     db.prepare('UPDATE users SET head=head+1 WHERE id=?').run(uid)
     const completionUpdate = db.prepare('INSERT OR REPLACE INTO task_completion VALUES(?,?,?,?)')
@@ -301,8 +367,66 @@ export function mutate(db: DB, uid: string, m: Mutation) {
     if (m.command.action !== 'undo' && changes.some(d => d.before && !d.after))
       db.prepare('INSERT INTO trash VALUES(?,?,?)').run(uid, m.opId, now)
     db.prepare("DELETE FROM trash WHERE deleted_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')").run()
-    return { cursor: rev + 1 }
+    const nextCursor = rev + 1
+    if (nextCursor > 500 && nextCursor % 50 === 0) {
+      db.prepare(
+        'DELETE FROM revisions WHERE uid=? AND seq<=? AND op NOT IN (SELECT op FROM trash WHERE uid=?)',
+      ).run(uid, nextCursor - 500, uid)
+    }
+    let byUser = workspaceCache.get(db)
+    if (!byUser) {
+      byUser = new Map()
+      workspaceCache.set(db, byUser)
+    }
+    byUser.set(uid, { head: nextCursor, data: next })
+    return { cursor: nextCursor }
   })
+}
+
+export function mutateAndNotify(db: DB, uid: string, m: Mutation) {
+  const result = mutate(db, uid, m)
+  notifyWorkspace(db, uid, result.cursor)
+  return result
+}
+
+export function archiveCompletedTasks(db: DB, uid: string, olderThanDays: number) {
+  const w = workspace(db, uid)
+  const times = completionTimes(db, uid)
+  const cutoff = new Date(Date.now() - olderThanDays * 86400000).toISOString()
+  const roots = Object.values(w).filter((e) => {
+    if (e.kind !== 'task' || e.parentId !== null) return false
+    if (!progress(w, e).complete) return false
+    const at = times[e.id]
+    if (!at || at > cutoff) return false
+    return subtree(w, e).every((node) => {
+      const nodeAt = times[node.id]
+      return !nodeAt || nodeAt <= cutoff
+    })
+  })
+  if (!roots.length) return { archived: 0, cursor: head(db, uid) }
+  const batch = roots.slice(0, 500)
+  const commands = batch.map((task) => ({
+    action: 'remove' as const,
+    id: task.id,
+    kind: 'task' as const,
+    values: {},
+  }))
+  const res = mutateAndNotify(db, uid, {
+    opId: randomUUID(),
+    base: head(db, uid),
+    guards: [],
+    command:
+      commands.length === 1
+        ? commands[0]
+        : {
+            action: 'batch',
+            id: commands[0].id,
+            kind: 'task',
+            values: {},
+            commands,
+          },
+  })
+  return { archived: batch.length, cursor: res.cursor }
 }
 
 const liveTrash = "deleted_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')"

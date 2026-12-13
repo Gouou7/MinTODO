@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { zoneSchema } from './model.ts'
+import { prioritySchema, zoneSchema } from './model.ts'
 
 export const startView = z.enum(['inbox', 'today', 'last'])
 const taskId = z.string().uuid()
@@ -10,6 +10,7 @@ const smartList = z.object({
   listId: taskId.nullable(),
   date: z.enum(['any', 'today', 'upcoming', 'none']),
   status: z.enum(['any', 'open', 'done']),
+  priority: z.enum(['any', 'high', 'medium', 'low', 'none']).optional(),
 }).strict()
 const template = z.object({
   id: taskId,
@@ -18,6 +19,7 @@ const template = z.object({
     title: z.string().trim().min(1).max(500),
     notes: z.string().max(50000),
     tags: z.array(z.string().max(100)).max(100),
+    priority: prioritySchema.optional(),
     parent: z.number().int().nonnegative().nullable(),
     offset: z.number().int().nullable(),
     time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
@@ -79,5 +81,8 @@ export function applyPreference(prefs: Preferences, change: PreferenceChange): P
 }
 
 function updateItems<T extends { id: string }>(items: T[] = [], change: T | { id: string; remove: true }) {
-  return [...items.filter(item => item.id !== change.id), ...('remove' in change ? [] : [change])]
+  if ('remove' in change) return items.filter(item => item.id !== change.id)
+  return items.some(item => item.id === change.id)
+    ? items.map(item => (item.id === change.id ? change : item))
+    : [...items, change]
 }

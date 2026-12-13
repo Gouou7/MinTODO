@@ -3,6 +3,7 @@ import {
   Bell,
   Check,
   Copy,
+  Download,
   ExternalLink,
   Info,
   KeyRound,
@@ -12,6 +13,7 @@ import {
   Monitor,
   Pencil,
   Plus,
+  RefreshCw,
   Settings as SettingsIcon,
   ShieldCheck,
   SlidersHorizontal,
@@ -121,6 +123,13 @@ export function Settings({
   const [secretTarget, setSecretTarget] = useState('')
   const [copiedKey, setCopiedKey] = useState('')
   const [showTokenForm, setShowTokenForm] = useState(false)
+  const [showPasswordForm, setShowPasswordForm] = useState(false)
+  const [showRotateRecovery, setShowRotateRecovery] = useState(false)
+  const [newRecovery, setNewRecovery] = useState('')
+  const [curPwd, setCurPwd] = useState('')
+  const [nextPwd, setNextPwd] = useState('')
+  const [revokeOthers, setRevokeOthers] = useState(false)
+  const [secretScope, setSecretScope] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<ManagedUser | null>(null)
   const [confirmUsername, setConfirmUsername] = useState('')
   const [adminPassword, setAdminPassword] = useState('')
@@ -219,6 +228,24 @@ export function Settings({
       }))
     await call('/push', 'POST', sub.toJSON())
     setNotice('此设备已开启提醒。')
+  }
+
+  async function downloadExport(format: 'json' | 'markdown') {
+    const res = await fetch('/api/account/export?format=' + format, {
+      cache: 'no-store',
+      headers: { 'x-mintodo-account': user.id },
+    })
+    if (!res.ok) throw new Error('导出失败')
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `mintodo-${new Date().toISOString().slice(0, 10)}.${format === 'json' ? 'json' : 'md'}`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    setNotice(format === 'json' ? '已导出 JSON 备份文件。' : '已导出 Markdown 清单。')
   }
 
   const navItems: { id: SettingsTab; Icon: typeof SlidersHorizontal }[] = [
@@ -375,9 +402,9 @@ export function Settings({
 
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">界面语言</span>
+                        <span className="settings-item-title">登录页语言</span>
                         <span className="settings-help">
-                          设置登录页与界面首选语言
+                          设置登录与注册页首选语言（工作区当前以简体中文显示）
                         </span>
                       </div>
                       <div className="settings-item-control">
@@ -495,6 +522,270 @@ export function Settings({
                           }
                         />
                       </div>
+                    </div>
+                  </section>
+
+                  <section className="settings-card">
+                    <h3>账号安全</h3>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">登录密码</span>
+                        <span className="settings-help">
+                          修改当前账号的登录密码，可选择同时退出其他设备
+                        </span>
+                      </div>
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          setShowPasswordForm((v) => !v)
+                          setShowRotateRecovery(false)
+                          setCurPwd('')
+                          setNextPwd('')
+                        }}
+                      >
+                        <KeyRound size={14} />
+                        修改密码
+                      </Button>
+                    </div>
+                    {showPasswordForm && (
+                      <form
+                        className="fields settings-subform"
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void run(async () => {
+                            if (nextPwd.length < 8)
+                              throw new Error('新密码至少需要 8 个字符')
+                            const [currentSecret, newSecret] = await Promise.all([
+                              derivedSecret(user.username, curPwd),
+                              derivedSecret(user.username, nextPwd),
+                            ])
+                            await call('/account/password', 'POST', {
+                              currentSecret,
+                              newSecret,
+                              revokeOtherDevices: revokeOthers,
+                            })
+                            setShowPasswordForm(false)
+                            setCurPwd('')
+                            setNextPwd('')
+                            setRevokeOthers(false)
+                            setNotice('密码已更新。')
+                          })
+                        }}
+                      >
+                        <div className="pair">
+                          <label>
+                            当前密码
+                            <FormInput
+                              type="password"
+                              autoComplete="current-password"
+                              required
+                              value={curPwd}
+                              onChange={(e) => setCurPwd(e.target.value)}
+                            />
+                          </label>
+                          <label>
+                            新密码（至少 8 位）
+                            <FormInput
+                              type="password"
+                              autoComplete="new-password"
+                              required
+                              minLength={8}
+                              value={nextPwd}
+                              onChange={(e) => setNextPwd(e.target.value)}
+                            />
+                          </label>
+                        </div>
+                        <label className="settings-checkbox">
+                          <input
+                            type="checkbox"
+                            checked={revokeOthers}
+                            onChange={(e) => setRevokeOthers(e.target.checked)}
+                          />
+                          <span>同时退出其他已登录设备</span>
+                        </label>
+                        <div className="settings-inline-actions">
+                          <Button size="small" disabled={busy}>
+                            保存新密码
+                          </Button>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            onClick={() => setShowPasswordForm(false)}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">恢复密钥</span>
+                        <span className="settings-help">
+                          重新生成恢复密钥后，旧恢复密钥将立即失效
+                        </span>
+                      </div>
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          setShowRotateRecovery((v) => !v)
+                          setShowPasswordForm(false)
+                          setCurPwd('')
+                          setNewRecovery('')
+                        }}
+                      >
+                        <RefreshCw size={14} />
+                        轮换密钥
+                      </Button>
+                    </div>
+                    {showRotateRecovery && (
+                      <form
+                        className="fields settings-subform"
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void run(async () => {
+                            const currentSecret = await derivedSecret(
+                              user.username,
+                              curPwd,
+                            )
+                            const r = await call<{ recovery: string }>(
+                              '/account/recovery/rotate',
+                              'POST',
+                              { currentSecret },
+                            )
+                            setNewRecovery(r.recovery)
+                            setShowRotateRecovery(false)
+                            setCurPwd('')
+                            setNotice('已生成新的恢复密钥，请立即保存。')
+                          })
+                        }}
+                      >
+                        <label>
+                          验证当前密码
+                          <FormInput
+                            type="password"
+                            autoComplete="current-password"
+                            required
+                            value={curPwd}
+                            onChange={(e) => setCurPwd(e.target.value)}
+                          />
+                        </label>
+                        <div className="settings-inline-actions">
+                          <Button size="small" disabled={busy}>
+                            确认重新生成
+                          </Button>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            onClick={() => setShowRotateRecovery(false)}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                    {newRecovery && (
+                      <div className="activation-result">
+                        <div>
+                          <strong>新恢复密钥仅显示一次，请妥善保存</strong>
+                          <code>{newRecovery}</code>
+                        </div>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          onClick={() => void copyText('recovery', newRecovery)}
+                        >
+                          {copiedKey === 'recovery' ? (
+                            <Check size={13} />
+                          ) : (
+                            <Copy size={13} />
+                          )}
+                          {copiedKey === 'recovery' ? '已复制' : '复制'}
+                        </Button>
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="settings-card">
+                    <h3>数据导出与清理</h3>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">导出个人待办</span>
+                        <span className="settings-help">
+                          导出当前账号的完整 JSON 备份或可读 Markdown 清单
+                        </span>
+                      </div>
+                      <div className="settings-inline-actions">
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => run(() => downloadExport('json'))}
+                        >
+                          <Download size={14} />
+                          导出 JSON
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => run(() => downloadExport('markdown'))}
+                        >
+                          <Download size={14} />
+                          导出 Markdown
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">清理久远已完成事项</span>
+                        <span className="settings-help">
+                          将 90 天前已完成的整组任务移入回收站（30 天内可恢复）
+                        </span>
+                      </div>
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button size="small" variant="secondary" disabled={busy}>
+                            清理 90 天前已完成
+                          </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>清理 90 天前已完成事项？</AlertDialogTitle>
+                            <AlertDialogDescription>
+                              仅清理整组均已完成且完成时间早于 90 天前的任务。清理后可在回收站保留 30 天。
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>取消</AlertDialogCancel>
+                            <AlertDialogAction
+                              onClick={() =>
+                                void run(async () => {
+                                  const res = await call<{ archived: number }>(
+                                    '/account/archive-completed',
+                                    'POST',
+                                    { olderThanDays: 90 },
+                                  )
+                                  await sync(user.id)
+                                  setNotice(
+                                    res.archived
+                                      ? `已将 ${res.archived} 组久远已完成事项移入回收站。`
+                                      : '没有早于 90 天的已完成事项需要清理。',
+                                  )
+                                })
+                              }
+                            >
+                              确认清理
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
                     </div>
                   </section>
 
@@ -666,6 +957,7 @@ export function Settings({
                             )
                             setSecret(r.token)
                             setSecretTarget(connName)
+                            setSecretScope(String(f.get('scope') ?? 'read'))
                             setShowTokenForm(false)
                             formEl.reset()
                             await loadDevicesAndTokens()
@@ -687,6 +979,7 @@ export function Settings({
                               <option value="read">只读</option>
                               <option value="write_safe">读写（禁止删除）</option>
                               <option value="write">完整读写</option>
+                              <option value="calendar">仅日历订阅 (.ics)</option>
                             </select>
                           </label>
                           <label>
@@ -721,12 +1014,23 @@ export function Settings({
                           <strong>
                             请立即保存令牌「{secretTarget}」，仅显示一次
                           </strong>
-                          <code>{secret}</code>
+                          <code>
+                            {secretScope === 'calendar'
+                              ? `${location.origin}/api/calendar.ics?token=${secret}`
+                              : secret}
+                          </code>
                         </div>
                         <Button
                           size="small"
                           variant="secondary"
-                          onClick={() => void copyText('token', secret)}
+                          onClick={() =>
+                            void copyText(
+                              'token',
+                              secretScope === 'calendar'
+                                ? `${location.origin}/api/calendar.ics?token=${secret}`
+                                : secret,
+                            )
+                          }
                         >
                           {copiedKey === 'token' ? <Check size={13} /> : <Copy size={13} />}
                           {copiedKey === 'token' ? '已复制' : '复制'}
@@ -764,7 +1068,9 @@ export function Settings({
                                     ? '只读'
                                     : t.scope === 'write_safe'
                                       ? '读写（禁删）'
-                                      : '完整读写'}
+                                      : t.scope === 'calendar'
+                                        ? '日历订阅'
+                                        : '完整读写'}
                                 </span>
                               </strong>
                               <small>
@@ -779,7 +1085,9 @@ export function Settings({
                                   ? ' · 读取 / 写入 / 批量 / 删除 / 撤销'
                                   : t.scope === 'write_safe'
                                     ? ' · 读取 / 写入 / 批量 / 恢复（禁删）'
-                                    : ' · 只读查询 / 日程 / 增量同步'}
+                                    : t.scope === 'calendar'
+                                      ? ' · 仅 iCal (.ics) 日历订阅'
+                                      : ' · 只读查询 / 日程 / 增量同步'}
                               </small>
                             </div>
                             <div className="settings-list-actions">

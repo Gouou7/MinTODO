@@ -9,7 +9,7 @@ import type { DB } from './store.ts'
 import {
   changesSince,
   head,
-  mutate,
+  mutateAndNotify,
   preferences,
   receipt,
   trash,
@@ -26,7 +26,9 @@ import {
   entries,
   isOverdue,
   prepare,
+  prioritySchema,
   progress,
+  repeatSchema,
   subtree,
   today,
   zoneSchema,
@@ -53,7 +55,8 @@ const valuesSchema = z
     remindAt: z.string().datetime().nullable(),
     location: z.string(),
     tags: z.array(z.string()),
-    repeat: z.enum(['day', 'week', 'month']).nullable(),
+    priority: prioritySchema,
+    repeat: repeatSchema.nullable(),
   })
   .partial()
   .strict()
@@ -209,7 +212,7 @@ function executeMutation(
   if (saved) {
     return {
       opId,
-      res: mutate(db, uid, {
+      res: mutateAndNotify(db, uid, {
         opId,
         base: cursor,
         guards: [],
@@ -222,7 +225,7 @@ function executeMutation(
   if (command.action === 'undo') {
     return {
       opId,
-      res: mutate(db, uid, {
+      res: mutateAndNotify(db, uid, {
         opId,
         base: cursor,
         guards: [],
@@ -233,7 +236,7 @@ function executeMutation(
   const { mutation } = prepare(workspace(db, uid), command, cursor)
   return {
     opId,
-    res: mutate(db, uid, { ...mutation, opId }),
+    res: mutateAndNotify(db, uid, { ...mutation, opId }),
   }
 }
 
@@ -273,6 +276,7 @@ export function mcpRoutes(app: FastifyInstance, db: DB) {
           inputSchema: {
             text: z.string().optional(),
             tag: z.string().optional(),
+            priority: prioritySchema.optional(),
             listId: id.optional(),
             sectionId: id.optional(),
             view: z
@@ -307,6 +311,7 @@ export function mcpRoutes(app: FastifyInstance, db: DB) {
                     .toLowerCase()
                     .includes(b.text.toLowerCase())) &&
                 (!b.tag || t.tags.includes(b.tag)) &&
+                (!b.priority || (t.priority ?? 'none') === b.priority) &&
                 (!b.listId || t.listId === b.listId) &&
                 (!b.sectionId || t.sectionId === b.sectionId) &&
                 (!b.due || date === b.due) &&
@@ -383,6 +388,42 @@ export function mcpRoutes(app: FastifyInstance, db: DB) {
       )
 
       server.registerTool(
+        'list_tags',
+        {
+          description:
+            'List all tags currently used across tasks with open and total task counts, sorted by usage.',
+          annotations: readOnlyAnnotations,
+        },
+        async () => {
+          const w = workspace(db, uid)
+          const counts = new Map<string, { open: number; total: number }>()
+          for (const e of Object.values(w)) {
+            if (e.kind !== 'task' || !e.tags.length) continue
+            const complete = progress(w, e).complete
+            for (const tag of e.tags) {
+              const entry = counts.get(tag) ?? { open: 0, total: 0 }
+              entry.total++
+              if (!complete) entry.open++
+              counts.set(tag, entry)
+            }
+          }
+          const tags = [...counts.entries()]
+            .map(([tag, c]) => ({
+              tag,
+              openTaskCount: c.open,
+              totalTaskCount: c.total,
+            }))
+            .sort(
+              (a, b) =>
+                b.openTaskCount - a.openTaskCount ||
+                b.totalTaskCount - a.totalTaskCount ||
+                a.tag.localeCompare(b.tag),
+            )
+          return toolResult({ tags })
+        },
+      )
+
+      server.registerTool(
         'list_templates',
         {
           description: 'List saved task templates available for this account.',
@@ -433,7 +474,15 @@ export function mcpRoutes(app: FastifyInstance, db: DB) {
             const resolvedId =
               itemId ?? (input.action === 'create' ? randomUUID() : undefined)
             if (!resolvedId) throw new DomainError('请提供目标 ID')
-            const command = commandSchema.parse({ ...input, id: resolvedId })
+            let values = input.values
+            if (
+              input.action === 'create' &&
+              input.kind === 'task' &&
+              values.zone === undefined
+            ) {
+              values = { ...values, zone: resolveZone(db, uid, workspace(db, uid)) }
+            }
+            const command = commandSchema.parse({ ...input, values, id: resolvedId })
             const { opId, res } = executeMutation(
               db,
               uid,
@@ -496,11 +545,27 @@ export function mcpRoutes(app: FastifyInstance, db: DB) {
             },
           },
           async ({ operationId, baseCursor, commands }) => {
+            const needsZone = commands.some(
+              (cmd) =>
+                cmd.action === 'create' &&
+                cmd.kind === 'task' &&
+                cmd.values.zone === undefined,
+            )
+            const defaultZone = needsZone
+              ? resolveZone(db, uid, workspace(db, uid))
+              : undefined
             const resolvedCommands = commands.map((cmd) => {
               const resolvedId =
                 cmd.id ?? (cmd.action === 'create' ? randomUUID() : undefined)
               if (!resolvedId) throw new DomainError('请为非创建操作提供目标 ID')
-              return { ...cmd, id: resolvedId }
+              const values =
+                cmd.action === 'create' &&
+                cmd.kind === 'task' &&
+                cmd.values.zone === undefined &&
+                defaultZone
+                  ? { ...cmd.values, zone: defaultZone }
+                  : cmd.values
+              return { ...cmd, values, id: resolvedId }
             })
             const batchId = resolvedCommands[0].id
             const command = commandSchema.parse({
@@ -572,6 +637,7 @@ export function mcpRoutes(app: FastifyInstance, db: DB) {
                 title: item.title,
                 notes: item.notes,
                 tags: item.tags,
+                ...(item.priority ? { priority: item.priority } : {}),
                 zone,
                 listId,
                 ...(item.parent === null && sectionId !== undefined

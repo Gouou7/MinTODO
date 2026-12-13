@@ -7,7 +7,7 @@ import {
 } from 'node:crypto'
 import { z } from 'zod'
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
-import { atomic, initialize } from './store.ts'
+import { atomic, initialize, invalidateWorkspaceCache } from './store.ts'
 import type { DB } from './store.ts'
 import { DomainError } from '../shared/model.ts'
 
@@ -119,8 +119,29 @@ export function requireUser(db: DB, r: FastifyRequest) {
     throw new DomainError('请重新登录此账号', 401)
   return u
 }
-export const tokenScopeSchema = z.enum(['read', 'write_safe', 'write'])
+export const tokenScopeSchema = z.enum(['read', 'write_safe', 'write', 'calendar'])
 export type TokenScope = z.infer<typeof tokenScopeSchema>
+
+export function calendarIdentity(db: DB, rawToken: string | undefined) {
+  const value = rawToken?.match(/^(mt_[A-Za-z0-9_-]+)$/)?.[1]
+  const now = Date.now()
+  const row =
+    value &&
+    db
+      .prepare(
+        'SELECT t.id,t.uid,t.scope,t.last_used_at FROM tokens t JOIN users u ON u.id=t.uid WHERE hash=? AND (until IS NULL OR until>?) AND u.disabled=0',
+      )
+      .get(digest(value), now)
+  if (!row) throw new DomainError('日历订阅令牌无效或已过期', 401)
+  if (!row.last_used_at || now - Number(row.last_used_at) >= 60_000) {
+    db.prepare('UPDATE tokens SET last_used_at=? WHERE id=?').run(now, row.id)
+  }
+  return {
+    id: String(row.id),
+    uid: String(row.uid),
+    scope: String(row.scope) as TokenScope,
+  }
+}
 
 export function appIdentity(db: DB, r: FastifyRequest) {
   const value = r.headers.authorization?.match(
@@ -131,11 +152,13 @@ export function appIdentity(db: DB, r: FastifyRequest) {
     value &&
     db
       .prepare(
-        'SELECT t.id,t.uid,t.scope FROM tokens t JOIN users u ON u.id=t.uid WHERE hash=? AND (until IS NULL OR until>?) AND u.disabled=0',
+        "SELECT t.id,t.uid,t.scope,t.last_used_at FROM tokens t JOIN users u ON u.id=t.uid WHERE hash=? AND t.scope<>'calendar' AND (until IS NULL OR until>?) AND u.disabled=0",
       )
       .get(digest(value), now)
   if (!row) throw new DomainError('应用令牌无效或已过期', 401)
-  db.prepare('UPDATE tokens SET last_used_at=? WHERE id=?').run(now, row.id)
+  if (!row.last_used_at || now - Number(row.last_used_at) >= 60_000) {
+    db.prepare('UPDATE tokens SET last_used_at=? WHERE id=?').run(now, row.id)
+  }
   return {
     id: String(row.id),
     uid: String(row.uid),
@@ -208,6 +231,28 @@ export function authRoutes(app: FastifyInstance, db: DB) {
     return profileById(db, uid)
   }
   const limit = { config: { rateLimit: { max: 24, timeWindow: '5 minutes' } } }
+  const loginFailures = new Map<string, { count: number; until: number }>()
+  function checkLoginBackoff(username: string) {
+    const key = username.trim().toLowerCase()
+    const now = Date.now()
+    const entry = loginFailures.get(key)
+    if (entry && entry.until > now) {
+      throw new DomainError('登录尝试过于频繁，请稍后再试', 429)
+    }
+    return key
+  }
+  function recordLoginFailure(key: string) {
+    const now = Date.now()
+    if (loginFailures.size > 1000) {
+      for (const [k, v] of loginFailures) {
+        if (v.until <= now) loginFailures.delete(k)
+      }
+    }
+    const prev = loginFailures.get(key)
+    const count = (prev?.count ?? 0) + 1
+    const delay = count >= 5 ? Math.min(15 * 60_000, 15_000 * 2 ** (count - 5)) : 0
+    loginFailures.set(key, { count, until: now + delay })
+  }
   app.get('/api/auth/state', async (r) => {
     const u = session(db, r)
     const rows = db
@@ -265,6 +310,47 @@ export function authRoutes(app: FastifyInstance, db: DB) {
       return { user: profileById(db, user.id) }
     })
   })
+  app.post('/api/account/password', limit, async (r) => {
+    const user = requireUser(db, r)
+    const b = z
+      .object({
+        currentSecret: secretSchema,
+        newSecret: secretSchema,
+        revokeOtherDevices: z.boolean().default(false),
+      })
+      .parse(r.body)
+    const row = db
+      .prepare('SELECT password FROM users WHERE id=? AND disabled=0')
+      .get(user.id) as Record<string, unknown> | undefined
+    if (!row || !(await matches(b.currentSecret, String(row.password))))
+      throw new DomainError('当前密码不正确', 403)
+    const nextHash = await hash(b.newSecret)
+    atomic(db, () => {
+      db.prepare('UPDATE users SET password=? WHERE id=?').run(nextHash, user.id)
+      if (b.revokeOtherDevices) {
+        db.prepare('DELETE FROM devices WHERE uid=? AND id<>?').run(
+          user.id,
+          user.device,
+        )
+      }
+    })
+    return { ok: true }
+  })
+  app.post('/api/account/recovery/rotate', limit, async (r) => {
+    const user = requireUser(db, r)
+    const b = z.object({ currentSecret: secretSchema }).parse(r.body)
+    const row = db
+      .prepare('SELECT password FROM users WHERE id=? AND disabled=0')
+      .get(user.id) as Record<string, unknown> | undefined
+    if (!row || !(await matches(b.currentSecret, String(row.password))))
+      throw new DomainError('当前密码不正确', 403)
+    const recovery = token()
+    db.prepare('UPDATE users SET recovery=? WHERE id=?').run(
+      digest(recovery),
+      user.id,
+    )
+    return { recovery }
+  })
   app.post('/api/auth/register', limit, async (r, p) => {
     const b = credentials
       .extend({
@@ -314,11 +400,16 @@ export function authRoutes(app: FastifyInstance, db: DB) {
   })
   app.post('/api/auth/login', limit, async (r, p) => {
     const b = credentials.parse(r.body)
+    const backoffKey = checkLoginBackoff(b.username)
     const u = db
       .prepare('SELECT id,password FROM users WHERE username=? AND disabled=0')
       .get(b.username)
     const ok = await matches(b.secret, u ? String(u.password) : dummyHash)
-    if (!u || !ok) throw new DomainError('用户名或密码错误', 401)
+    if (!u || !ok) {
+      recordLoginFailure(backoffKey)
+      throw new DomainError('用户名或密码错误', 401)
+    }
+    loginFailures.delete(backoffKey)
     return { user: signIn(r, p, String(u.id), b.remember) }
   })
   app.post('/api/auth/resume', limit, async (r, p) => {
@@ -488,6 +579,7 @@ export function authRoutes(app: FastifyInstance, db: DB) {
       db.prepare('DELETE FROM tokens WHERE uid=?').run(id)
       db.prepare('DELETE FROM devices WHERE uid=?').run(id)
       db.prepare('DELETE FROM users WHERE id=?').run(id)
+      invalidateWorkspaceCache(db, id)
       return 'ok'
     })
     if (deleted === 'missing') throw new DomainError('找不到该用户', 404)
@@ -516,7 +608,7 @@ export function authRoutes(app: FastifyInstance, db: DB) {
       .prepare('SELECT id,name,scope,until,last_used_at AS lastUsedAt FROM tokens WHERE uid=?')
       .all(requireUser(db, r).id),
   )
-  app.post('/api/account/tokens', async (r) => {
+  app.post('/api/account/tokens', limit, async (r) => {
     const u = requireUser(db, r),
       b = z
         .object({

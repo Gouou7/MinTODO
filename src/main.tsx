@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Check, Copy } from 'lucide-react'
-import { Auth, type AuthState } from './Auth'
+import type { AuthState } from './Auth'
+const LazyAuth = lazy(() =>
+  import('./Auth').then((m) => ({ default: m.Auth })),
+)
 import { api, forgetCache, type User } from './cache'
 import { Brand, Modal, applyTheme, getTheme } from './components/Common'
 import { applyLanguagePreference, getLanguagePreference } from './lib/i18n'
@@ -310,14 +313,16 @@ function App() {
         />
       ) : state ? (
         <>
-          <Auth
-            key={String(state.bootstrap) + ':' + authInitialMode}
-            state={{ ...state, accounts: rememberedAccounts }}
-            select={select}
-            resumeAccount={switchAccount}
-            offline={offline}
-            initialMode={authInitialMode}
-          />
+          <Suspense fallback={<div className="loading"><Brand /></div>}>
+            <LazyAuth
+              key={String(state.bootstrap) + ':' + authInitialMode}
+              state={{ ...state, accounts: rememberedAccounts }}
+              select={select}
+              resumeAccount={switchAccount}
+              offline={offline}
+              initialMode={authInitialMode}
+            />
+          </Suspense>
           {failure && (
             <div className="floating-message" role="alert">
               <span>{failure}</span>

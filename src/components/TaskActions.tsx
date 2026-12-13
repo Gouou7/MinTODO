@@ -102,6 +102,10 @@ export function SmartListDialog({ value, workspace, close, save }: {
       <label>完成状态<select value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value as SmartList['status'] })}>
         <option value="open">未完成</option><option value="done">已完成</option><option value="any">全部</option>
       </select></label>
+      <label>优先级<select value={draft.priority ?? 'any'} onChange={e => setDraft({ ...draft, priority: e.target.value as NonNullable<SmartList['priority']> })}>
+        <option value="any">任意优先级</option><option value="high">高</option>
+        <option value="medium">中</option><option value="low">低</option><option value="none">无</option>
+      </select></label>
       <Button>保存</Button>
     </form>
   </Modal>

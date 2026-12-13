@@ -6,8 +6,23 @@ import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import { z } from 'zod'
 import { commandSchema, DomainError } from '../shared/model.ts'
-import { authRoutes, isHttps, requireUser } from './auth.ts'
-import { changePreferences, changesSince, mutate, openStore, preferences, purgeTrash, trash, trashEntry } from './store.ts'
+import { authRoutes, calendarIdentity, isHttps, requireUser, session } from './auth.ts'
+import {
+  archiveCompletedTasks,
+  changePreferences,
+  changesSince,
+  completionTimes,
+  head,
+  mutateAndNotify,
+  openStore,
+  preferences,
+  purgeTrash,
+  subscribeWorkspace,
+  trash,
+  trashEntry,
+  workspace,
+} from './store.ts'
+import { workspaceToIcs, workspaceToMarkdown } from './export.ts'
 import { preferenceChange } from '../shared/preferences.ts'
 import { mcpRoutes } from './mcp.ts'
 import type webpush from 'web-push'
@@ -115,10 +130,115 @@ export async function createApp(
     const uid = requireUser(db, r).id
     const { op } = z.object({ op: z.string().uuid() }).parse(r.params)
     if (!trashEntry(db, uid, op)) throw new DomainError('找不到可恢复的删除记录', 404)
-    return mutate(db, uid, {
+    return mutateAndNotify(db, uid, {
       opId: crypto.randomUUID(), base: 0, guards: [],
       command: { action: 'undo', target: op, id: op, kind: 'task', values: {} },
     })
+  })
+  app.get(
+    '/api/account/export',
+    { config: { rateLimit: { max: 20, timeWindow: '5 minutes' } } },
+    async (r, p) => {
+      const u = requireUser(db, r)
+      const { format } = z
+        .object({ format: z.enum(['json', 'markdown']).default('json') })
+        .parse(r.query)
+      const day = new Date().toISOString().slice(0, 10)
+      const w = workspace(db, u.id)
+      if (format === 'markdown') {
+        return p
+          .header('Content-Type', 'text/markdown; charset=utf-8')
+          .header(
+            'Content-Disposition',
+            `attachment; filename="mintodo-${day}.md"`,
+          )
+          .send(workspaceToMarkdown(w))
+      }
+      return p
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .header(
+          'Content-Disposition',
+          `attachment; filename="mintodo-${day}.json"`,
+        )
+        .send(
+          JSON.stringify(
+            {
+              version: 1,
+              exportedAt: new Date().toISOString(),
+              workspace: w,
+              preferences: preferences(db, u.id),
+              completionTimes: completionTimes(db, u.id),
+            },
+            null,
+            2,
+          ),
+        )
+    },
+  )
+  app.post(
+    '/api/account/archive-completed',
+    { config: { rateLimit: { max: 10, timeWindow: '5 minutes' } } },
+    async (r) => {
+      const u = requireUser(db, r)
+      const { olderThanDays } = z
+        .object({
+          olderThanDays: z.number().int().min(1).max(3650).default(90),
+        })
+        .parse(r.body ?? {})
+      return archiveCompletedTasks(db, u.id, olderThanDays)
+    },
+  )
+  app.get(
+    '/api/calendar.ics',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (r, p) => {
+      const q = z
+        .object({ token: z.string().min(1).optional() })
+        .parse(r.query)
+      const bearer = r.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
+      const { uid } = calendarIdentity(db, q.token ?? bearer)
+      return p
+        .header('Content-Type', 'text/calendar; charset=utf-8')
+        .header('Cache-Control', 'no-store')
+        .send(workspaceToIcs(workspace(db, uid)))
+    },
+  )
+  const sseClosers = new Set<() => void>()
+  app.get('/api/events', async (r, p) => {
+    const u = session(db, r)
+    const { account } = z.object({ account: z.string().uuid() }).parse(r.query)
+    if (!u || u.id !== account) {
+      throw new DomainError('请重新登录此账号', 401)
+    }
+    p.hijack()
+    p.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-store',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    const sendCursor = (cursor: number) => {
+      if (!p.raw.destroyed && !p.raw.writableEnded) {
+        p.raw.write(`data: ${JSON.stringify({ cursor })}\n\n`)
+      }
+    }
+    sendCursor(head(db, u.id))
+    const unsubscribe = subscribeWorkspace(db, u.id, sendCursor)
+    const ping = setInterval(() => {
+      if (!p.raw.destroyed && !p.raw.writableEnded) {
+        p.raw.write(': ping\n\n')
+      }
+    }, 25000)
+    ping.unref()
+    const cleanup = () => {
+      clearInterval(ping)
+      unsubscribe()
+      sseClosers.delete(cleanup)
+      if (!p.raw.destroyed && !p.raw.writableEnded) p.raw.end()
+    }
+    sseClosers.add(cleanup)
+    r.raw.once('close', cleanup)
   })
   app.get('/api/sync', async (r) => {
     const u = requireUser(db, r),
@@ -130,8 +250,10 @@ export async function createApp(
         .parse(r.query)
     return changesSince(db, u.id, q.since, q.anchor)
   })
-  app.post('/api/operations', async (r) =>
-    mutate(db, requireUser(db, r).id, mutation.parse(r.body)),
+  app.post(
+    '/api/operations',
+    { config: { rateLimit: { max: 180, timeWindow: '1 minute' } } },
+    async (r) => mutateAndNotify(db, requireUser(db, r).id, mutation.parse(r.body)),
   )
   mcpRoutes(app, db)
   const tick = pushService(app, db, send)
@@ -165,6 +287,7 @@ export async function createApp(
       },
     })
   app.addHook('onClose', async () => {
+    for (const close of [...sseClosers]) close()
     if (timer) clearInterval(timer)
     await active
     db.close()
