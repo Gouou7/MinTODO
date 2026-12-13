@@ -96,7 +96,7 @@ export function Ring({
         />
         {complete && <circle cx="12" cy="12" r="10" fill="var(--green)" />}
         {complete && <path className="ring-check" d="m7.5 12 3 3 6-6" pathLength="1" fill="none"
-          stroke="var(--bg)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
+          stroke="var(--accent-on)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />}
         <g className="ring-pie-wrap" opacity={complete ? 0 : 1}>
           <circle
             className="ring-pie"
@@ -176,10 +176,14 @@ export function Collapsible({
 export function Modal({
   title,
   close,
+  className,
+  bare = false,
   children,
 }: {
   title: string
   close?: () => void
+  className?: string
+  bare?: boolean
   children: ReactNode
 }) {
   const [open, setOpen] = useState(true)
@@ -204,20 +208,27 @@ export function Modal({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
-        <div className="modal-inner">
-          <div className="panel-title">
-            <DialogTitle>{title}</DialogTitle>
-            {close && (
-              <DialogClose asChild>
-                <Button size="icon" variant="ghost" aria-label="关闭">
-                  <X />
-                </Button>
-              </DialogClose>
-            )}
+      <DialogContent className={className}>
+        {bare ? (
+          <>
+            <DialogTitle className="sr-only">{title}</DialogTitle>
+            {children}
+          </>
+        ) : (
+          <div className="modal-inner">
+            <div className="panel-title">
+              <DialogTitle>{title}</DialogTitle>
+              {close && (
+                <DialogClose asChild>
+                  <Button size="icon" variant="ghost" aria-label="关闭">
+                    <X />
+                  </Button>
+                </DialogClose>
+              )}
+            </div>
+            {children}
           </div>
-          {children}
-        </div>
+        )}
       </DialogContent>
     </Dialog>
   )

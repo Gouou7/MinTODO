@@ -36,19 +36,48 @@ const name = z
     /^[\p{L}\p{N}_.-]{1,64}$/u,
     '用户名可使用文字、数字、点、下划线或短横线',
   )
+const displayNameSchema = z.string().trim().max(64).optional()
 const credentials = z.object({
   username: name,
   secret: z.string().regex(/^[a-f0-9]{64}$/),
   remember: z.boolean().default(false),
 })
-export type Identity = { id: string; username: string; role: string }
+export function allowRegistration() {
+  return /^(1|true|yes|on)$/i.test(
+    String(process.env.ALLOW_REGISTRATION ?? '').trim(),
+  )
+}
+export type Identity = {
+  id: string
+  username: string
+  displayName: string
+  role: string
+}
 type Session = Identity & { device: string; remember: number }
+function toIdentity(row: Record<string, unknown>): Identity {
+  const username = String(row.username)
+  const displayName = String(row.display_name ?? row.displayName ?? '').trim() || username
+  return {
+    id: String(row.id),
+    username,
+    displayName,
+    role: String(row.role),
+  }
+}
 export function session(db: DB, r: FastifyRequest): Session | undefined {
-  return db
+  const row = db
     .prepare(
-      'SELECT u.id,u.username,u.role,d.id device,d.until remember FROM sessions s JOIN devices d ON s.device=d.id JOIN users u ON u.id=d.uid WHERE s.hash=? AND s.until>? AND u.disabled=0',
+      'SELECT u.id,u.username,u.display_name,u.role,d.id device,d.until remember FROM sessions s JOIN devices d ON s.device=d.id JOIN users u ON u.id=d.uid WHERE s.hash=? AND s.until>? AND u.disabled=0',
     )
-    .get(digest(r.cookies.mt_session ?? ''), Date.now()) as Session | undefined
+    .get(digest(r.cookies.mt_session ?? ''), Date.now()) as
+    | Record<string, unknown>
+    | undefined
+  if (!row) return undefined
+  return {
+    ...toIdentity(row),
+    device: String(row.device),
+    remember: Number(row.remember),
+  }
 }
 export function requireUser(db: DB, r: FastifyRequest) {
   const u = session(db, r)
@@ -133,47 +162,76 @@ export function authRoutes(app: FastifyInstance, db: DB) {
       ...cookie(r),
       ...(remember ? { maxAge: 7 * 86400 } : {}),
     })
-    return db.prepare('SELECT id,username,role FROM users WHERE id=?').get(uid)
+    const row = db
+      .prepare('SELECT id,username,display_name,role FROM users WHERE id=?')
+      .get(uid) as Record<string, unknown>
+    return toIdentity(row)
   }
   const limit = { config: { rateLimit: { max: 24, timeWindow: '5 minutes' } } }
   app.get('/api/auth/state', async (r) => {
     const u = session(db, r)
+    const rows = db
+      .prepare(
+        'SELECT u.id,u.username,u.display_name,u.role FROM users u JOIN devices d ON d.uid=u.id WHERE d.browser=? AND d.until>? AND u.disabled=0',
+      )
+      .all(digest(r.cookies.mt_browser ?? ''), Date.now()) as Record<
+      string,
+      unknown
+    >[]
     return {
       bootstrap: !db.prepare('SELECT 1 FROM users LIMIT 1').get(),
-      user: u ? { id: u.id, username: u.username, role: u.role } : null,
+      allowRegistration: allowRegistration(),
+      user: u
+        ? {
+            id: u.id,
+            username: u.username,
+            displayName: u.displayName,
+            role: u.role,
+          }
+        : null,
       remembered: !!u && u.remember > Date.now(),
-      accounts: db
-        .prepare(
-          'SELECT u.id,u.username FROM users u JOIN devices d ON d.uid=u.id WHERE d.browser=? AND d.until>? AND u.disabled=0',
-        )
-        .all(digest(r.cookies.mt_browser ?? ''), Date.now()),
+      accounts: rows.map(toIdentity),
     }
   })
   app.post('/api/auth/register', limit, async (r, p) => {
     const b = credentials
-      .extend({ invite: z.string().max(200).optional() })
+      .extend({
+        invite: z.string().trim().max(200).optional(),
+        displayName: displayNameSchema,
+      })
       .parse(r.body)
     const recovery = token(),
       passwordHash = await hash(b.secret)
     return atomic(db, () => {
       const first = !db.prepare('SELECT 1 FROM users LIMIT 1').get()
-      if (
-        !first &&
-        !db
-          .prepare(
-            'DELETE FROM invites WHERE hash=? AND username=? AND until>? RETURNING hash',
-          )
-          .get(digest(b.invite ?? ''), b.username, Date.now())
-      )
-        throw new DomainError('激活码无效或已过期', 403)
+      let inviteDisplayName = ''
+      if (!first) {
+        const hasInvite = !!b.invite
+        if (hasInvite) {
+          const inviteRow = db
+            .prepare(
+              'DELETE FROM invites WHERE hash=? AND username=? AND until>? RETURNING display_name',
+            )
+            .get(digest(b.invite!), b.username, Date.now()) as
+            | Record<string, unknown>
+            | undefined
+          if (!inviteRow) throw new DomainError('激活码无效或已过期', 403)
+          inviteDisplayName = String(inviteRow.display_name ?? '').trim()
+        } else if (!allowRegistration()) {
+          throw new DomainError('当前未开放公开注册，请使用管理员提供的激活码', 403)
+        }
+      }
       if (db.prepare('SELECT 1 FROM users WHERE username=?').get(b.username))
         throw new DomainError('用户名已使用', 409)
       const uid = randomUUID()
+      const displayName =
+        (b.displayName && b.displayName.trim()) || inviteDisplayName || b.username
       db.prepare(
-        'INSERT INTO users(id,username,role,password,recovery) VALUES(?,?,?,?,?)',
+        'INSERT INTO users(id,username,display_name,role,password,recovery) VALUES(?,?,?,?,?,?)',
       ).run(
         uid,
         b.username,
+        displayName,
         first ? 'admin' : 'user',
         passwordHash,
         digest(recovery),
@@ -235,19 +293,135 @@ export function authRoutes(app: FastifyInstance, db: DB) {
     p.clearCookie('mt_session', cookie(r))
     return { ok: true }
   })
+  function requireAdmin(r: FastifyRequest) {
+    const u = requireUser(db, r)
+    if (u.role !== 'admin') throw new DomainError('需要管理员权限', 403)
+    return u
+  }
+  app.get('/api/admin/users', async (r) => {
+    requireAdmin(r)
+    const now = Date.now()
+    const users = (
+      db
+        .prepare(
+          `SELECT u.id, u.username, u.display_name, u.role, u.disabled,
+            (SELECT COUNT(*) FROM objects o WHERE o.uid=u.id AND json_extract(o.data,'$.kind')='task') taskCount,
+            (SELECT COUNT(*) FROM devices d WHERE d.uid=u.id AND (d.until>? OR EXISTS(SELECT 1 FROM sessions s WHERE s.device=d.id AND s.until>?))) deviceCount
+           FROM users u ORDER BY CASE WHEN u.role='admin' THEN 0 ELSE 1 END, u.username COLLATE NOCASE`,
+        )
+        .all(now, now) as Record<string, unknown>[]
+    ).map((row) => ({
+      ...toIdentity(row),
+      disabled: Boolean(row.disabled),
+      taskCount: Number(row.taskCount ?? 0),
+      deviceCount: Number(row.deviceCount ?? 0),
+    }))
+    const invites = (
+      db
+        .prepare(
+          'SELECT id, username, display_name, until FROM invites WHERE until>? ORDER BY until DESC',
+        )
+        .all(now) as Record<string, unknown>[]
+    ).map((row) => {
+      const username = String(row.username)
+      return {
+        id: String(row.id),
+        username,
+        displayName: String(row.display_name ?? '').trim() || username,
+        until: Number(row.until),
+      }
+    })
+    return { allowRegistration: allowRegistration(), users, invites }
+  })
   app.post('/api/admin/invite', async (r) => {
-    if (requireUser(db, r).role !== 'admin')
-      throw new DomainError('需要管理员权限', 403)
-    const { username } = z.object({ username: name }).parse(r.body),
-      code = token()
+    requireAdmin(r)
+    const { username, displayName, expiresInHours } = z
+      .object({
+        username: name,
+        displayName: displayNameSchema,
+        expiresInHours: z.number().int().min(1).max(720).default(72),
+      })
+      .parse(r.body)
+    const code = token()
     if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username))
       throw new DomainError('用户名已使用', 409)
-    db.prepare('INSERT OR REPLACE INTO invites VALUES(?,?,?)').run(
-      digest(code),
-      username,
-      Date.now() + day,
-    )
-    return { code }
+    const id = randomUUID()
+    const until = Date.now() + expiresInHours * 3600000
+    const cleanDisplay = (displayName && displayName.trim()) || username
+    db.prepare(
+      'INSERT OR REPLACE INTO invites(hash, username, until, id, display_name) VALUES(?,?,?,?,?)',
+    ).run(digest(code), username, until, id, cleanDisplay)
+    return { id, code, username, displayName: cleanDisplay, until }
+  })
+  app.delete('/api/admin/invites/:id', async (r) => {
+    requireAdmin(r)
+    const { id } = z.object({ id: z.string().min(1) }).parse(r.params)
+    db.prepare('DELETE FROM invites WHERE id=?').run(id)
+    return { ok: true }
+  })
+  app.patch('/api/admin/users/:id', async (r) => {
+    const admin = requireAdmin(r)
+    const { id } = z.object({ id: z.string().uuid() }).parse(r.params)
+    const { disabled } = z.object({ disabled: z.boolean() }).parse(r.body)
+    if (id === admin.id)
+      throw new DomainError('不能禁用当前登录的管理员账号', 400)
+    const updated = atomic(db, () => {
+      const res = db
+        .prepare('UPDATE users SET disabled=? WHERE id=?')
+        .run(disabled ? 1 : 0, id)
+      if (!res.changes) return false
+      if (disabled) {
+        db.prepare('DELETE FROM devices WHERE uid=?').run(id)
+        db.prepare('DELETE FROM tokens WHERE uid=?').run(id)
+      }
+      return true
+    })
+    if (!updated) throw new DomainError('找不到该用户', 404)
+    return { ok: true }
+  })
+  app.delete('/api/admin/users/:id', async (r) => {
+    const admin = requireAdmin(r)
+    const { id } = z.object({ id: z.string().uuid() }).parse(r.params)
+    const b = z
+      .object({
+        confirmationUsername: z.string().trim().min(1),
+        secret: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+      .parse(r.body)
+    if (id === admin.id)
+      throw new DomainError('不能删除当前登录的管理员账号', 400)
+    const adminRow = db
+      .prepare('SELECT password FROM users WHERE id=? AND disabled=0')
+      .get(admin.id) as Record<string, unknown> | undefined
+    if (!adminRow || !(await matches(b.secret, String(adminRow.password))))
+      throw new DomainError('管理员密码错误', 401)
+    const deleted = atomic(db, () => {
+      const target = db
+        .prepare('SELECT id, username FROM users WHERE id=?')
+        .get(id) as Record<string, unknown> | undefined
+      if (!target) return 'missing'
+      if (
+        String(target.username).toLowerCase() !==
+        b.confirmationUsername.toLowerCase()
+      )
+        return 'mismatch'
+      db.prepare('DELETE FROM deliveries WHERE uid=?').run(id)
+      db.prepare('DELETE FROM alarms WHERE uid=?').run(id)
+      db.prepare('DELETE FROM trash WHERE uid=?').run(id)
+      db.prepare('DELETE FROM task_completion WHERE uid=?').run(id)
+      db.prepare('DELETE FROM preference_operations WHERE uid=?').run(id)
+      db.prepare('DELETE FROM preferences WHERE uid=?').run(id)
+      db.prepare('DELETE FROM revisions WHERE uid=?').run(id)
+      db.prepare('DELETE FROM objects WHERE uid=?').run(id)
+      db.prepare('DELETE FROM tokens WHERE uid=?').run(id)
+      db.prepare('DELETE FROM devices WHERE uid=?').run(id)
+      db.prepare('DELETE FROM users WHERE id=?').run(id)
+      return 'ok'
+    })
+    if (deleted === 'missing') throw new DomainError('找不到该用户', 404)
+    if (deleted === 'mismatch')
+      throw new DomainError('确认用户名不匹配', 400)
+    return { ok: true }
   })
   app.get('/api/account/devices', async (r) => {
     const u = requireUser(db, r),

@@ -1,7 +1,28 @@
-import { Input as FormInput, Textarea } from './components/ui/input'
-import { useEffect, useState } from 'react'
-import { Bell, KeyRound, Laptop, LogOut, Palette, Users, X } from 'lucide-react'
-import { api, pendingCount, type User } from './cache'
+import { useCallback, useEffect, useState } from 'react'
+import {
+  Bell,
+  Check,
+  Cloud,
+  Copy,
+  KeyRound,
+  Laptop,
+  Lock,
+  LogOut,
+  Monitor,
+  Plus,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  SlidersHorizontal,
+  Smartphone,
+  Trash2,
+  Unlock,
+  UserRound,
+  UserRoundCheck,
+  UserRoundX,
+  Users,
+  X,
+} from 'lucide-react'
+import { api, derivedSecret, pendingCount, sync, type User } from './cache'
 import {
   Modal,
   applyTheme,
@@ -10,11 +31,50 @@ import {
   type Theme,
 } from './components/Common'
 import { Button } from './components/ui/button'
+import { Input as FormInput } from './components/ui/input'
 import { Switch } from './components/ui/switch'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from './components/ui/select'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from './components/ui/alert-dialog'
 import type { PreferenceChange, Preferences } from '../shared/preferences'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './components/ui/select'
-type Device = { id: string; label: string; current: number }
+
+type Device = { id: string; label: string; current: number; until?: number }
 type Token = { id: string; name: string; scope: string; until: number | null }
+type ManagedUser = {
+  id: string
+  username: string
+  displayName: string
+  role: string
+  disabled: boolean
+  taskCount: number
+  deviceCount: number
+}
+type PendingInvite = {
+  id: string
+  username: string
+  displayName: string
+  until: number
+}
+type TrashItem = { op: string; title: string; count: number; deletedAt: string }
+
+type SettingsTab = '通用' | '设备与通知' | '应用连接' | '管理' | '回收站'
+
 export function Settings({
   user,
   close,
@@ -23,6 +83,7 @@ export function Settings({
   updatePreferences,
   display,
   setDisplay,
+  initialTab = '通用',
 }: {
   user: User
   close: () => void
@@ -31,26 +92,67 @@ export function Settings({
   updatePreferences: (change: Omit<PreferenceChange, 'opId'>) => void
   display: { density: string; motion: string }
   setDisplay: (key: 'density' | 'motion', value: string) => void
+  initialTab?: SettingsTab
 }) {
-  const [tab, setTab] = useState('通用'),
-    [devices, setDevices] = useState<Device[]>([]),
-    [tokens, setTokens] = useState<Token[]>([]),
-    [secret, setSecret] = useState(''),
-    [error, setError] = useState(''),
-    [notice, setNotice] = useState(''),
-    [busy, setBusy] = useState(false),
-    [theme, setTheme] = useState<Theme>(() => getTheme())
-  const call = (p: string, m = 'GET', b?: unknown) => api(p, m, b, user.id)
-  async function load() {
-    const d = await call('/account/devices')
+  const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const [devices, setDevices] = useState<Device[]>([])
+  const [tokens, setTokens] = useState<Token[]>([])
+  const [adminUsers, setAdminUsers] = useState<ManagedUser[]>([])
+  const [adminInvites, setAdminInvites] = useState<PendingInvite[]>([])
+  const [allowReg, setAllowReg] = useState(false)
+  const [trashItems, setTrashItems] = useState<TrashItem[]>([])
+  const [secret, setSecret] = useState('')
+  const [secretTarget, setSecretTarget] = useState('')
+  const [copiedKey, setCopiedKey] = useState('')
+  const [showTokenForm, setShowTokenForm] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<ManagedUser | null>(null)
+  const [confirmUsername, setConfirmUsername] = useState('')
+  const [adminPassword, setAdminPassword] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [theme, setTheme] = useState<Theme>(() => getTheme())
+
+  const call = useCallback(
+    <T = any,>(p: string, m = 'GET', b?: unknown) => api<T>(p, m, b, user.id),
+    [user.id],
+  )
+
+  const loadDevicesAndTokens = useCallback(async () => {
+    const [d, t] = await Promise.all([
+      call<Device[]>('/account/devices'),
+      call<Token[]>('/account/tokens'),
+    ])
     setDevices(d)
-    const t = await call('/account/tokens')
     setTokens(t)
-  }
+  }, [call])
+
+  const loadAdmin = useCallback(async () => {
+    const data = await call<{
+      allowRegistration: boolean
+      users: ManagedUser[]
+      invites: PendingInvite[]
+    }>('/admin/users')
+    setAllowReg(data.allowRegistration)
+    setAdminUsers(data.users)
+    setAdminInvites(data.invites)
+  }, [call])
+
+  const loadTrash = useCallback(async () => {
+    const rows = await call<TrashItem[]>('/account/trash')
+    setTrashItems(rows)
+  }, [call])
+
   useEffect(() => {
-    if (tab === '设备' || tab === '应用连接')
-      load().catch((e) => setError(message(e)))
-  }, [user.id, tab])
+    if (tab === '设备与通知' || tab === '应用连接') {
+      loadDevicesAndTokens().catch((e) => setError(message(e)))
+    } else if (tab === '管理' && user.role === 'admin') {
+      loadAdmin().catch((e) => setError(message(e)))
+    } else if (tab === '回收站') {
+      loadTrash().catch((e) => setError(message(e)))
+    }
+  }, [tab, user.role, loadDevicesAndTokens, loadAdmin, loadTrash])
+
   async function run(fn: () => Promise<void>) {
     setError('')
     setNotice('')
@@ -63,6 +165,17 @@ export function Settings({
       setBusy(false)
     }
   }
+
+  async function copyText(id: string, value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedKey(id)
+      window.setTimeout(() => setCopiedKey((k) => (k === id ? '' : k)), 1800)
+    } catch {
+      setError('复制失败，请手动选中复制')
+    }
+  }
+
   async function subscribe() {
     if (
       !('serviceWorker' in navigator) ||
@@ -90,274 +203,982 @@ export function Settings({
     await call('/push', 'POST', sub.toJSON())
     setNotice('此设备已开启提醒。')
   }
+
+  const navItems: { id: SettingsTab; label: string; Icon: typeof SlidersHorizontal }[] = [
+    { id: '通用', label: '通用', Icon: SlidersHorizontal },
+    { id: '设备与通知', label: '设备与通知', Icon: Laptop },
+    { id: '应用连接', label: '应用连接 (MCP)', Icon: KeyRound },
+    ...(user.role === 'admin'
+      ? [{ id: '管理' as const, label: '管理', Icon: ShieldCheck }]
+      : []),
+    { id: '回收站', label: '回收站', Icon: Trash2 },
+  ]
+
+  const mcpUrl = `${location.origin}/mcp`
+  const displayName = user.displayName || user.username
+
   return (
-    <Modal title="设置" close={close}>
-      <div className="settings-tabs">
-        {['通用', '设备', '应用连接', ...(user.role === 'admin' ? ['邀请'] : [])].map(
-          (t) => (
-            <Button
-              variant={tab === t ? 'outline' : 'ghost'}
-              size="small"
-              key={t}
-              onClick={() => {
-                setTab(t)
-                setSecret('')
-                setError('')
-                setNotice('')
-              }}
-            >
-              {t}
-            </Button>
-          ),
-        )}
-      </div>
-      {tab === '通用' && (
-        <>
-          <div className="settings-row">
-            <Palette />
-            <strong>外观主题</strong>
-            <select
-              className="theme-select"
-              aria-label="外观主题"
-              value={theme}
-              onChange={(e) => {
-                const next = e.target.value as Theme
-                setTheme(next)
-                applyTheme(next)
-              }}
-            >
-              <option value="system">跟随系统</option>
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </select>
+    <Modal title="设置" close={close} bare className="settings-modal">
+      <div className="settings-layout">
+        <aside className="settings-sidebar">
+          <div className="settings-title">
+            <SettingsIcon size={16} />
+            <span>设置</span>
           </div>
-          <div className="settings-row">
-            <strong>显示已完成任务</strong>
-            <Switch aria-label="显示已完成任务" checked={preferences.showCompleted}
-              onCheckedChange={showCompleted => updatePreferences({ showCompleted })} />
-          </div>
-          <div className="settings-row">
-            <strong>启动时打开</strong>
-            <PreferenceSelect label="启动时打开" value={preferences.startView}
-              options={{ inbox: '收件箱', today: '今天', last: '上次打开的列表' }}
-              onChange={startView => updatePreferences({ startView })} />
-          </div>
-          <div className="settings-row">
-            <strong>列表密度</strong>
-            <PreferenceSelect label="列表密度" value={display.density}
-              options={{ compact: '紧凑', standard: '标准', comfortable: '宽松' }}
-              onChange={value => setDisplay('density', value)} />
-          </div>
-          <div className="settings-row">
-            <strong>动画效果</strong>
-            <PreferenceSelect label="动画效果" value={display.motion}
-              options={{ system: '跟随系统', reduced: '减少动态效果' }}
-              onChange={value => setDisplay('motion', value)} />
-          </div>
-        </>
-      )}
-      {tab === '设备' && (
-        <>
-          <div className="settings-row">
-            <Bell />
-            <strong>时间提醒</strong>
-            <Button
-              size="small"
-              variant="outline"
-              disabled={busy}
-              onClick={() => run(subscribe)}
-            >
-              开启通知
-            </Button>
-            <Button
-              size="small"
-              variant="ghost"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await call('/push', 'DELETE')
-                  const registration =
-                    await navigator.serviceWorker?.getRegistration()
-                  await (
-                    await registration?.pushManager?.getSubscription()
-                  )?.unsubscribe()
-                  setNotice('已关闭此设备的提醒。')
-                })
-              }
-            >
-              关闭通知
-            </Button>
-          </div>
-          <h3>已登录设备</h3>
-          {devices.map((d) => (
-            <div className="settings-row" key={d.id}>
-              <Laptop />
-              <span title={d.label}>{d.current ? '当前设备' : d.label}</span>
-              {!d.current && (
-                <Button
-                  size="small"
-                  variant="danger"
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      await call('/account/devices/' + d.id, 'DELETE')
-                      await load()
-                    })
+          <nav className="settings-tabs" aria-label="设置导航">
+            {navItems.map(({ id, label, Icon }) => (
+              <button
+                type="button"
+                key={id}
+                data-active={tab === id ? '' : undefined}
+                onClick={() => {
+                  setTab(id)
+                  setSecret('')
+                  setSecretTarget('')
+                  setError('')
+                  setNotice('')
+                }}
+              >
+                <Icon size={15} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
+        </aside>
+
+        <div className="settings-logout-section">
+          <Button
+            variant="secondary"
+            size="small"
+            disabled={busy}
+            onClick={() => run(() => leave(false))}
+          >
+            <Users size={14} />
+            切换账号
+          </Button>
+          <Button
+            variant="danger"
+            size="small"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                if (await pendingCount(user.id))
+                  throw Error('请先同步或处理冲突，待同步内容仍保存在本机。')
+                await leave(true)
+              })
+            }
+          >
+            <LogOut size={14} />
+            退出此设备
+          </Button>
+        </div>
+
+        <div className="settings-main">
+          <header className="settings-header">
+            <div className="settings-header-title">
+              <h2 className="settings-page-title">
+                {tab === '应用连接' ? '应用连接 (MCP)' : tab}
+              </h2>
+              {tab === '管理' && (
+                <span
+                  className={
+                    'settings-env-pill' + (allowReg ? ' is-open' : ' is-closed')
                   }
                 >
-                  撤销
-                </Button>
+                  {allowReg ? <Unlock size={12} /> : <Lock size={12} />}
+                  {allowReg
+                    ? '公开注册：已开启（ALLOW_REGISTRATION=true）'
+                    : '公开注册：已关闭（ALLOW_REGISTRATION=false）'}
+                </span>
               )}
             </div>
-          ))}
-          <div className="settings-actions">
-            <Button variant="outline" onClick={() => run(() => leave(false))}>
-              <Users />
-              切换账号
-            </Button>
             <Button
+              size="icon"
               variant="ghost"
-              onClick={() =>
-                run(async () => {
-                  if (await pendingCount(user.id))
-                    throw Error('请先同步或处理冲突，待同步内容仍保存在本机。')
-                  await leave(true)
-                })
-              }
+              aria-label="关闭"
+              className="settings-close-btn"
+              onClick={close}
             >
-              <LogOut />
-              退出此设备
+              <X size={16} />
             </Button>
+          </header>
+
+          <div className="settings-content">
+            <div className="settings-page">
+              {notice && (
+                <div className="settings-banner is-info" role="status">
+                  {notice}
+                </div>
+              )}
+              {error && (
+                <div className="settings-banner is-error" role="alert">
+                  {error}
+                </div>
+              )}
+
+              {tab === '通用' && (
+                <>
+                  <section className="settings-card">
+                    <h3>外观与显示</h3>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">外观主题</span>
+                        <span className="settings-help">
+                          支持跟随系统或固定深浅色块主题
+                        </span>
+                      </div>
+                      <div className="settings-segmented" role="group" aria-label="外观主题">
+                        {(
+                          [
+                            ['system', '系统'],
+                            ['light', '浅色'],
+                            ['dark', '深色'],
+                          ] as const
+                        ).map(([val, label]) => (
+                          <button
+                            type="button"
+                            key={val}
+                            aria-pressed={theme === val}
+                            className={theme === val ? 'is-active' : ''}
+                            onClick={() => {
+                              setTheme(val)
+                              applyTheme(val)
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">列表密度</span>
+                        <span className="settings-help">
+                          调整任务行高与信息排布紧凑度
+                        </span>
+                      </div>
+                      <div className="settings-segmented" role="group" aria-label="列表密度">
+                        {(
+                          [
+                            ['compact', '紧凑'],
+                            ['standard', '标准'],
+                            ['comfortable', '宽松'],
+                          ] as const
+                        ).map(([val, label]) => (
+                          <button
+                            type="button"
+                            key={val}
+                            aria-pressed={display.density === val}
+                            className={display.density === val ? 'is-active' : ''}
+                            onClick={() => setDisplay('density', val)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">动画效果</span>
+                        <span className="settings-help">
+                          控制列表排序、勾选弹跳与抽屉过渡动画
+                        </span>
+                      </div>
+                      <div className="settings-item-control">
+                        <PreferenceSelect
+                          label="动画效果"
+                          value={display.motion}
+                          options={{ system: '跟随系统', reduced: '减少动态效果' }}
+                          onChange={(value) => setDisplay('motion', value)}
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="settings-card">
+                    <h3>任务与启动视图</h3>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">显示已完成任务</span>
+                        <span className="settings-help">
+                          在列表与「今天」视图中保留历史已完成事项
+                        </span>
+                      </div>
+                      <Switch
+                        aria-label="显示已完成任务"
+                        checked={preferences.showCompleted}
+                        onCheckedChange={(showCompleted) =>
+                          updatePreferences({ showCompleted })
+                        }
+                      />
+                    </div>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">启动时打开</span>
+                        <span className="settings-help">
+                          打开 MinTODO 后默认进入的视图
+                        </span>
+                      </div>
+                      <div className="settings-item-control">
+                        <PreferenceSelect
+                          label="启动时打开"
+                          value={preferences.startView}
+                          options={{
+                            inbox: '收件箱',
+                            today: '今天',
+                            last: '上次打开的列表',
+                          }}
+                          onChange={(startView) =>
+                            updatePreferences({ startView })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="settings-card settings-profile-card">
+                    <div className="settings-profile-left">
+                      <span className="settings-profile-avatar">
+                        {displayName.slice(0, 1).toUpperCase()}
+                      </span>
+                      <div className="settings-profile-meta">
+                        <strong>{displayName}</strong>
+                        <small>
+                          @{user.username} ·{' '}
+                          {user.role === 'admin' ? '管理员' : '个人账号'} ·
+                          支持离线编辑与多端同步
+                        </small>
+                      </div>
+                    </div>
+                    <Button
+                      size="small"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          await sync(user.id)
+                          setNotice('已完成最新同步。')
+                        })
+                      }
+                    >
+                      <Cloud size={14} />
+                      立即同步
+                    </Button>
+                  </section>
+                </>
+              )}
+
+              {tab === '设备与通知' && (
+                <>
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <div>
+                        <h3>时间提醒推送</h3>
+                        <p className="settings-help">
+                          在已安装的 PWA 中接收到期与定时提醒通知
+                        </p>
+                      </div>
+                      <div className="settings-inline-actions">
+                        <Button
+                          size="small"
+                          disabled={busy}
+                          onClick={() => run(subscribe)}
+                        >
+                          <Bell size={14} />
+                          开启通知
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              await call('/push', 'DELETE')
+                              const registration =
+                                await navigator.serviceWorker?.getRegistration()
+                              await (
+                                await registration?.pushManager?.getSubscription()
+                              )?.unsubscribe()
+                              setNotice('已关闭此设备的提醒。')
+                            })
+                          }
+                        >
+                          关闭通知
+                        </Button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <h3>已登录设备</h3>
+                      <span className="settings-help">
+                        共 {devices.length} 台活跃设备
+                      </span>
+                    </div>
+                    <div className="settings-list">
+                      {devices.map((d) => {
+                        const isMobile = /iphone|ipad|android|mobile/i.test(
+                          d.label,
+                        )
+                        return (
+                          <div
+                            className={
+                              'settings-list-row' +
+                              (d.current ? ' is-highlighted' : '')
+                            }
+                            key={d.id}
+                          >
+                            <span className="settings-list-icon">
+                              {isMobile ? (
+                                <Smartphone size={18} />
+                              ) : (
+                                <Monitor size={18} />
+                              )}
+                            </span>
+                            <div className="settings-list-details">
+                              <strong title={d.label}>
+                                <span>{d.current ? '当前设备' : d.label}</span>
+                                {d.current ? (
+                                  <span className="settings-pill is-accent">
+                                    当前设备
+                                  </span>
+                                ) : null}
+                              </strong>
+                              <small>
+                                {d.current
+                                  ? d.label
+                                  : d.until && d.until > Date.now()
+                                    ? '已记住设备 · 支持离线缓存'
+                                    : '临时会话'}
+                              </small>
+                            </div>
+                            {!d.current && (
+                              <div className="settings-list-actions">
+                                <Button
+                                  size="small"
+                                  variant="danger"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    run(async () => {
+                                      await call(
+                                        '/account/devices/' + d.id,
+                                        'DELETE',
+                                      )
+                                      await loadDevicesAndTokens()
+                                    })
+                                  }
+                                >
+                                  撤销
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {tab === '应用连接' && (
+                <>
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <div>
+                        <h3>Streamable HTTP MCP 端点</h3>
+                        <p className="settings-help">
+                          使用 Bearer 应用令牌接入 Agent 读取或更新待办事项
+                        </p>
+                      </div>
+                      <Button
+                        size="small"
+                        onClick={() => setShowTokenForm((v) => !v)}
+                      >
+                        <Plus size={14} />
+                        创建应用令牌
+                      </Button>
+                    </div>
+                    <div className="settings-endpoint-bar">
+                      <code>{mcpUrl}</code>
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        onClick={() => void copyText('mcp', mcpUrl)}
+                      >
+                        {copiedKey === 'mcp' ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedKey === 'mcp' ? '已复制' : '复制地址'}
+                      </Button>
+                    </div>
+
+                    {showTokenForm && (
+                      <form
+                        className="fields settings-subform"
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          const formEl = e.currentTarget
+                          const f = new FormData(formEl)
+                          const connName = String(f.get('name') ?? '')
+                          void run(async () => {
+                            const r = await call<{ token: string }>(
+                              '/account/tokens',
+                              'POST',
+                              {
+                                name: connName,
+                                scope: f.get('scope'),
+                                until: f.get('days')
+                                  ? Date.now() + Number(f.get('days')) * 86400000
+                                  : null,
+                              },
+                            )
+                            setSecret(r.token)
+                            setSecretTarget(connName)
+                            setShowTokenForm(false)
+                            formEl.reset()
+                            await loadDevicesAndTokens()
+                          })
+                        }}
+                      >
+                        <label>
+                          连接名称
+                          <FormInput
+                            name="name"
+                            placeholder="例如，桌面 Agent"
+                            required
+                          />
+                        </label>
+                        <div className="pair">
+                          <label>
+                            权限
+                            <select name="scope" defaultValue="read">
+                              <option value="read">只读</option>
+                              <option value="write">读写</option>
+                            </select>
+                          </label>
+                          <label>
+                            有效期
+                            <select name="days" defaultValue="30">
+                              <option value="30">30 天</option>
+                              <option value="90">90 天</option>
+                              <option value="">长期</option>
+                            </select>
+                          </label>
+                        </div>
+                        <div className="settings-inline-actions">
+                          <Button size="small" disabled={busy}>
+                            <KeyRound size={14} />
+                            生成令牌
+                          </Button>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            onClick={() => setShowTokenForm(false)}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+
+                    {secret && (
+                      <div className="activation-result">
+                        <div>
+                          <strong>
+                            请立即保存令牌「{secretTarget}」，仅显示一次
+                          </strong>
+                          <code>{secret}</code>
+                        </div>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          onClick={() => void copyText('token', secret)}
+                        >
+                          {copiedKey === 'token' ? <Check size={13} /> : <Copy size={13} />}
+                          {copiedKey === 'token' ? '已复制' : '复制'}
+                        </Button>
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <h3>已授权应用令牌</h3>
+                      <span className="settings-help">
+                        共 {tokens.length} 个活跃令牌
+                      </span>
+                    </div>
+                    {tokens.length === 0 ? (
+                      <p className="settings-empty">暂无应用令牌</p>
+                    ) : (
+                      <div className="settings-list">
+                        {tokens.map((t) => (
+                          <div className="settings-list-row" key={t.id}>
+                            <span className="settings-list-icon">
+                              <KeyRound size={17} />
+                            </span>
+                            <div className="settings-list-details">
+                              <strong>
+                                <span>{t.name}</span>
+                                <span
+                                  className={
+                                    'settings-pill' +
+                                    (t.scope === 'write' ? ' is-accent' : '')
+                                  }
+                                >
+                                  {t.scope === 'read' ? '只读' : '读写'}
+                                </span>
+                              </strong>
+                              <small>
+                                {t.until
+                                  ? `有效期至 ${new Date(t.until).toLocaleDateString('zh-CN')}`
+                                  : '长期有效'}
+                                {t.scope === 'write'
+                                  ? ' · lists / search_tasks / change_item'
+                                  : ' · lists / search_tasks / get_subtree'}
+                              </small>
+                            </div>
+                            <div className="settings-list-actions">
+                              <Button
+                                size="small"
+                                variant="danger"
+                                aria-label={'撤销 ' + t.name}
+                                disabled={busy}
+                                onClick={() =>
+                                  run(async () => {
+                                    await call('/account/tokens/' + t.id, 'DELETE')
+                                    setSecret('')
+                                    await loadDevicesAndTokens()
+                                  })
+                                }
+                              >
+                                撤销
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
+
+              {tab === '管理' && user.role === 'admin' && (
+                <>
+                  <section className="settings-card">
+                    <form
+                      className="fields"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        const formEl = e.currentTarget
+                        const f = new FormData(formEl)
+                        const uname = String(f.get('username') ?? '').trim()
+                        const dname = String(f.get('displayName') ?? '').trim()
+                        void run(async () => {
+                          const r = await call<{
+                            code: string
+                            username: string
+                          }>('/admin/invite', 'POST', {
+                            username: uname,
+                            displayName: dname || undefined,
+                            expiresInHours: 72,
+                          })
+                          setSecret(r.code)
+                          setSecretTarget(r.username)
+                          formEl.reset()
+                          await loadAdmin()
+                        })
+                      }}
+                    >
+                      <div className="settings-card-head">
+                        <div>
+                          <h3>创建待激活账户</h3>
+                          <p className="settings-help">
+                            关闭公开注册时，由管理员指定用户名生成一次性激活码（72 小时有效）
+                          </p>
+                        </div>
+                        <Button size="small" disabled={busy}>
+                          <KeyRound size={14} />
+                          生成激活码
+                        </Button>
+                      </div>
+                      <div className="pair">
+                        <label>
+                          用户名
+                          <FormInput
+                            name="username"
+                            placeholder="例如 alice"
+                            required
+                          />
+                        </label>
+                        <label>
+                          显示名称（可选）
+                          <FormInput name="displayName" placeholder="例如 Alice" />
+                        </label>
+                      </div>
+                    </form>
+
+                    {secret && (
+                      <div className="activation-result">
+                        <div>
+                          <strong>
+                            激活码仅显示一次，请发送给用户 @{secretTarget}
+                          </strong>
+                          <code>{secret}</code>
+                        </div>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          onClick={() => void copyText('invite', secret)}
+                        >
+                          {copiedKey === 'invite' ? <Check size={13} /> : <Copy size={13} />}
+                          {copiedKey === 'invite' ? '已复制' : '复制'}
+                        </Button>
+                      </div>
+                    )}
+
+                    {adminInvites.length > 0 && (
+                      <div className="settings-list">
+                        {adminInvites.map((inv) => (
+                          <div className="settings-list-row" key={inv.id}>
+                            <span className="settings-list-icon">
+                              <UserRound size={17} />
+                            </span>
+                            <div className="settings-list-details">
+                              <strong>
+                                <span>{inv.displayName}</span>
+                                <span className="settings-pill is-warning">
+                                  待激活
+                                </span>
+                              </strong>
+                              <small>
+                                @{inv.username} · 有效期至{' '}
+                                {new Date(inv.until).toLocaleString('zh-CN', {
+                                  month: '2-digit',
+                                  day: '2-digit',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </small>
+                            </div>
+                            <div className="settings-list-actions">
+                              <Button
+                                size="small"
+                                variant="secondary"
+                                disabled={busy}
+                                onClick={() =>
+                                  run(async () => {
+                                    await call(
+                                      '/admin/invites/' + encodeURIComponent(inv.id),
+                                      'DELETE',
+                                    )
+                                    await loadAdmin()
+                                  })
+                                }
+                              >
+                                取消
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <h3>已有用户</h3>
+                      <span className="settings-help">
+                        共 {adminUsers.length} 位用户
+                      </span>
+                    </div>
+                    <div className="settings-list">
+                      {adminUsers.map((entry) => {
+                        const isSelf = entry.id === user.id
+                        return (
+                          <div
+                            className={
+                              'settings-list-row' +
+                              (isSelf ? ' is-highlighted' : '')
+                            }
+                            key={entry.id}
+                          >
+                            <span className="settings-list-icon">
+                              <UserRound size={17} />
+                            </span>
+                            <div className="settings-list-details">
+                              <strong>
+                                <span className={entry.disabled ? 'muted' : ''}>
+                                  {entry.displayName}
+                                </span>
+                                {isSelf && (
+                                  <span className="settings-pill is-accent">
+                                    当前账号
+                                  </span>
+                                )}
+                                {entry.disabled && (
+                                  <span className="settings-pill is-danger">
+                                    已禁用
+                                  </span>
+                                )}
+                              </strong>
+                              <small>
+                                @{entry.username} ·{' '}
+                                {entry.role === 'admin' ? '管理员' : '普通用户'}{' '}
+                                · {entry.taskCount} 项任务 · {entry.deviceCount}{' '}
+                                台设备
+                              </small>
+                            </div>
+                            {!isSelf && (
+                              <div className="settings-list-actions">
+                                <Button
+                                  size="small"
+                                  variant={entry.disabled ? 'default' : 'secondary'}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    run(async () => {
+                                      await call('/admin/users/' + entry.id, 'PATCH', {
+                                        disabled: !entry.disabled,
+                                      })
+                                      setNotice(
+                                        entry.disabled
+                                          ? `已启用用户「${entry.displayName}」`
+                                          : `已禁用用户「${entry.displayName}」`,
+                                      )
+                                      await loadAdmin()
+                                    })
+                                  }
+                                >
+                                  {entry.disabled ? (
+                                    <UserRoundCheck size={13} />
+                                  ) : (
+                                    <UserRoundX size={13} />
+                                  )}
+                                  {entry.disabled ? '启用' : '禁用'}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  variant="danger"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setConfirmUsername('')
+                                    setAdminPassword('')
+                                    setDeleteTarget(entry)
+                                  }}
+                                >
+                                  <Trash2 size={13} />
+                                  删除
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </section>
+
+                  {deleteTarget && (
+                    <Modal
+                      title={`删除用户「${deleteTarget.username}」`}
+                      close={() => setDeleteTarget(null)}
+                    >
+                      <p className="muted">
+                        此操作将永久删除该用户的全部待办列表、任务、设备会话与应用令牌，且无法撤销。
+                      </p>
+                      <form
+                        className="fields"
+                        style={{ marginTop: 14 }}
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          void run(async () => {
+                            const sec = await derivedSecret(
+                              user.username,
+                              adminPassword,
+                            )
+                            await call('/admin/users/' + deleteTarget.id, 'DELETE', {
+                              confirmationUsername: confirmUsername,
+                              secret: sec,
+                            })
+                            setDeleteTarget(null)
+                            setNotice(`已删除用户 @${deleteTarget.username}`)
+                            await loadAdmin()
+                          })
+                        }}
+                      >
+                        <label>
+                          请输入目标用户名确认（{deleteTarget.username}）
+                          <FormInput
+                            value={confirmUsername}
+                            onChange={(e) => setConfirmUsername(e.target.value)}
+                            placeholder={deleteTarget.username}
+                            required
+                          />
+                        </label>
+                        <label>
+                          当前管理员密码
+                          <FormInput
+                            type="password"
+                            value={adminPassword}
+                            onChange={(e) => setAdminPassword(e.target.value)}
+                            autoComplete="current-password"
+                            required
+                          />
+                        </label>
+                        <div className="settings-inline-actions" style={{ justifyContent: 'flex-end' }}>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="small"
+                            onClick={() => setDeleteTarget(null)}
+                          >
+                            取消
+                          </Button>
+                          <Button
+                            type="submit"
+                            variant="dangerSolid"
+                            size="small"
+                            disabled={
+                              busy ||
+                              confirmUsername.trim().toLowerCase() !==
+                                deleteTarget.username.toLowerCase() ||
+                              !adminPassword
+                            }
+                          >
+                            确认永久删除
+                          </Button>
+                        </div>
+                      </form>
+                    </Modal>
+                  )}
+                </>
+              )}
+
+              {tab === '回收站' && (
+                <section className="settings-card">
+                  <div className="settings-card-head">
+                    <div>
+                      <h3>回收站</h3>
+                      <p className="settings-help">
+                        已删除的事项与列表将在回收站保留 30 天
+                      </p>
+                    </div>
+                  </div>
+                  {trashItems.length === 0 ? (
+                    <p className="settings-empty">回收站为空</p>
+                  ) : (
+                    <div className="settings-list">
+                      {trashItems.map((item) => (
+                        <div className="settings-list-row" key={item.op}>
+                          <span className="settings-list-icon">
+                            <Trash2 size={17} />
+                          </span>
+                          <div className="settings-list-details">
+                            <strong>{item.title}</strong>
+                            <small>
+                              共 {item.count} 项 · 删除于{' '}
+                              {new Date(item.deletedAt).toLocaleDateString('zh-CN')}
+                            </small>
+                          </div>
+                          <div className="settings-list-actions">
+                            <Button
+                              size="small"
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() =>
+                                run(async () => {
+                                  await call(
+                                    '/account/trash/' + item.op + '/restore',
+                                    'POST',
+                                  )
+                                  await loadTrash()
+                                  await sync(user.id)
+                                  setNotice(`已恢复「${item.title}」`)
+                                })
+                              }
+                            >
+                              恢复
+                            </Button>
+                            <AlertDialog>
+                              <AlertDialogTrigger asChild>
+                                <Button
+                                  type="button"
+                                  size="small"
+                                  variant="danger"
+                                  disabled={busy}
+                                >
+                                  永久删除
+                                </Button>
+                              </AlertDialogTrigger>
+                              <AlertDialogContent>
+                                <AlertDialogHeader>
+                                  <AlertDialogTitle>
+                                    永久删除「{item.title}」？
+                                  </AlertDialogTitle>
+                                  <AlertDialogDescription>
+                                    删除后无法从回收站恢复。
+                                  </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                  <AlertDialogCancel>取消</AlertDialogCancel>
+                                  <AlertDialogAction
+                                    variant="dangerSolid"
+                                    onClick={() =>
+                                      void run(async () => {
+                                        await call(
+                                          '/account/trash/' + item.op,
+                                          'DELETE',
+                                        )
+                                        await loadTrash()
+                                      })
+                                    }
+                                  >
+                                    永久删除
+                                  </AlertDialogAction>
+                                </AlertDialogFooter>
+                              </AlertDialogContent>
+                            </AlertDialog>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
           </div>
-        </>
-      )}
-      {tab === '应用连接' && (
-        <>
-          <p className="muted">MCP 地址</p>
-          <code className="code">{location.origin}/mcp</code>
-          <form
-            className="fields"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const f = new FormData(e.currentTarget)
-              void run(async () => {
-                const r = await call('/account/tokens', 'POST', {
-                  name: f.get('name'),
-                  scope: f.get('scope'),
-                  until: f.get('days')
-                    ? Date.now() + Number(f.get('days')) * 86400000
-                    : null,
-                })
-                setSecret(r.token)
-                await load()
-              })
-            }}
-          >
-            <label>
-              连接名称
-              <FormInput name="name" placeholder="例如，桌面 Agent" required />
-            </label>
-            <div className="pair">
-              <label>
-                权限
-                <select name="scope">
-                  <option value="read">只读</option>
-                  <option value="write">读写</option>
-                </select>
-              </label>
-              <label>
-                有效期
-                <select name="days">
-                  <option value="30">30 天</option>
-                  <option value="90">90 天</option>
-                  <option value="">长期</option>
-                </select>
-              </label>
-            </div>
-            <Button disabled={busy}>
-              <KeyRound />
-              创建应用令牌
-            </Button>
-          </form>
-          {tokens.map((t) => (
-            <div className="settings-row" key={t.id}>
-              <KeyRound />
-              <span>
-                {t.name} · {t.scope === 'read' ? '只读' : '读写'}
-              </span>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label={'撤销 ' + t.name}
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    await call('/account/tokens/' + t.id, 'DELETE')
-                    setSecret('')
-                    await load()
-                  })
-                }
-              >
-                <X />
-              </Button>
-            </div>
-          ))}
-        </>
-      )}
-      {tab === '邀请' && (
-        <form
-          className="fields"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const f = new FormData(e.currentTarget)
-            void run(async () =>
-              setSecret(
-                (
-                  await call('/admin/invite', 'POST', {
-                    username: f.get('name'),
-                  })
-                ).code,
-              ),
-            )
-          }}
-        >
-          <label>
-            新用户的用户名
-            <FormInput name="name" required />
-          </label>
-          <Button disabled={busy}>生成 24 小时激活码</Button>
-        </form>
-      )}
-      {secret && (
-        <label className="secret">
-          {tab === '邀请' ? '复制激活码给该用户' : '请立即保存令牌，仅显示一次'}
-          <Textarea
-            readOnly
-            value={secret}
-            onFocus={(e) => e.target.select()}
-          />
-        </label>
-      )}
-      {notice && <p role="status">{notice}</p>}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+        </div>
+      </div>
     </Modal>
   )
 }
 
-function PreferenceSelect<T extends string>({ label, value, options, onChange }: {
+function PreferenceSelect<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
   label: string
   value: T
   options: Record<T, string>
   onChange: (value: T) => void
 }) {
-  return <Select value={value} onValueChange={value => onChange(value as T)}>
-    <SelectTrigger aria-label={label}><SelectValue /></SelectTrigger>
-    <SelectContent><SelectGroup>
-      {(Object.keys(options) as T[]).map(key => <SelectItem key={key} value={key}>{options[key]}</SelectItem>)}
-    </SelectGroup></SelectContent>
-  </Select>
+  return (
+    <Select value={value} onValueChange={(value) => onChange(value as T)}>
+      <SelectTrigger aria-label={label} className="settings-select-trigger">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {(Object.keys(options) as T[]).map((key) => (
+            <SelectItem key={key} value={key}>
+              {options[key]}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  )
 }

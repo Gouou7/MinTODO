@@ -70,7 +70,7 @@ export function TaskActionDialog({ action, workspace, today, close, apply }: {
       {action.kind === 'remove' && <p>将删除 {affectedCount} 项，含 {affectedCount - action.tasks.length} 个子任务。可从回收站恢复。</p>}
       {failed && <p role="alert">操作未能保存，请检查事项状态后重试。</p>}
       <Button disabled={busy || (action.kind === 'move' && !destination) || (action.kind === 'tag' && !tag.trim())}
-        variant={action.kind === 'remove' ? 'danger' : 'default'}>{confirmClear ? '确认清除日期和重复' : '确认'}</Button>
+        variant={action.kind === 'remove' ? 'dangerSolid' : 'default'}>{confirmClear ? '确认清除日期和重复' : '确认'}</Button>
     </form>
   </Modal>
 }
@@ -151,7 +151,7 @@ export function TrashDialog({ uid, close, refresh }: {
           <AlertDialogDescription>删除后无法从回收站恢复。</AlertDialogDescription>
         </AlertDialogHeader><AlertDialogFooter>
           <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction variant="danger" onClick={() => void change(item.op, false)}>永久删除</AlertDialogAction>
+          <AlertDialogAction variant="dangerSolid" onClick={() => void change(item.op, false)}>永久删除</AlertDialogAction>
         </AlertDialogFooter></AlertDialogContent>
       </AlertDialog>
     </div>)}

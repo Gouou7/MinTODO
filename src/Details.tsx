@@ -37,7 +37,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from './components/ui/select'
-import { Separator } from './components/ui/separator'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from './components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip'
 
@@ -90,6 +89,7 @@ type DetailsProps = {
   onBeforeReorder?: () => void
   guardRef?: RefObject<((action: () => void) => void) | null>
   onRemove?: (task: Task) => void
+  onSaveTemplate?: (task: Task) => void
   onAddSubtasks?: (task: Task, lines: string[]) => Promise<boolean>
 }
 export default function Details(props: DetailsProps) {
@@ -129,6 +129,7 @@ function DetailsBody({
   onBeforeReorder,
   guardRef,
   onRemove,
+  onSaveTemplate,
   onAddSubtasks,
 }: DetailsProps) {
   const existing = w[target.id],
@@ -429,6 +430,7 @@ function DetailsBody({
           <TooltipContent>关闭详情 (Esc)</TooltipContent>
         </Tooltip>
       </div>
+      <div className="detail-scroll">
       {(parentList || chain.length > 0) && (
         <nav className="detail-breadcrumbs" aria-label="事项层级">
           {parentList && <span>{parentList}</span>}
@@ -506,39 +508,41 @@ function DetailsBody({
         </div>
       )}
       <div className="fields detail-form">
-        <label>
-          标题
-          <FormInput
-            autoFocus={!!target.fresh}
-            required
-            maxLength={500}
-            value={form.title}
-            onKeyDown={e => {
-              if (target.fresh && e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                e.preventDefault()
-                void commit().then(ok => { if (ok) close() })
-              }
-            }}
-            onChange={(e) => update({ title: e.target.value })}
-            onBlur={handleFieldBlur}
-          />
-        </label>
-        {p && existing?.kind === 'task' && (
-          <div className="detail-progress">
-            <Ring percent={p.percent} complete={p.complete}
-              label={p.complete ? '重开此事项' : '完成此事项'}
-              onClick={() => onToggleTask?.(existing, !p.complete)} />
-            <span>完成进度</span><strong>{p.done}/{p.total} · {p.percent}%</strong>
-            {p.total > 1 && <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>}
-          </div>
-        )}
+        <div className="detail-card">
+          <label>
+            标题
+            <FormInput
+              autoFocus={!!target.fresh}
+              required
+              maxLength={500}
+              value={form.title}
+              onKeyDown={e => {
+                if (target.fresh && e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  e.preventDefault()
+                  void commit().then(ok => { if (ok) close() })
+                }
+              }}
+              onChange={(e) => update({ title: e.target.value })}
+              onBlur={handleFieldBlur}
+            />
+          </label>
+          {p && existing?.kind === 'task' && (
+            <div className="detail-progress">
+              <Ring percent={p.percent} complete={p.complete}
+                label={p.complete ? '重开此事项' : '完成此事项'}
+                onClick={() => onToggleTask?.(existing, !p.complete)} />
+              <span>完成进度</span><strong>{p.done}/{p.total} · {p.percent}%</strong>
+              {p.total > 1 && <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>}
+            </div>
+          )}
 
-        <label>备注
-          <Textarea rows={2} value={form.notes} onChange={e => update({ notes: e.target.value })} onBlur={handleFieldBlur} />
-        </label>
+          <label>备注
+            <Textarea rows={2} value={form.notes} onChange={e => update({ notes: e.target.value })} onBlur={handleFieldBlur} />
+          </label>
+        </div>
 
       {existing && (
-        <div className="detail-subtasks">
+        <div className="detail-card detail-subtasks">
           <h3>子事项{subtasks.length > 0 ? `（${subtasks.length}）` : ''}</h3>
           {subtasks.map((sub) => {
             const sp = progress(w, sub)
@@ -621,8 +625,7 @@ function DetailsBody({
           </form>
         </div>
       )}
-        <Separator />
-
+        <div className="detail-card">
         <div className="pair">
           <div className="field-block">
             <span className="field-label">截止日期</span>
@@ -730,8 +733,6 @@ function DetailsBody({
           </label>
         </div>
 
-        <Separator />
-
         <div className="pair">
           <div className="field-block">
             <span className="field-label">列表</span>
@@ -803,28 +804,52 @@ function DetailsBody({
         </div>
           </div>
         </details>
+        </div>
         {target.fresh && <Button type="button" disabled={!form.title.trim()}
           onClick={() => void commit().then(ok => { if (ok) close() })}>新建事项</Button>}
       </div>
       {existing && (
         <div className="detail-actions">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => subInputRef.current?.focus()}
-          >
-            <Plus />
-            添加子事项
-          </Button>
+          {existing.kind === 'task' && onSaveTemplate ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="detail-action-grow"
+              onClick={() => onSaveTemplate(existing)}
+            >
+              <Plus />
+              存为模板
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              className="detail-action-grow"
+              onClick={() => subInputRef.current?.focus()}
+            >
+              <Plus />
+              添加子事项
+            </Button>
+          )}
+          {existing.kind === 'task' && onRemove && (
+            <Button
+              type="button"
+              variant="danger"
+              className="detail-action-grow"
+              onClick={() => void guarded(() => onRemove(existing))}
+            >
+              <Trash2 />
+              删除事项
+            </Button>
+          )}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label="事项操作"><MoreHorizontal /></Button></DropdownMenuTrigger>
+            <DropdownMenuTrigger asChild><Button size="icon" variant="secondary" aria-label="事项操作"><MoreHorizontal /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuGroup>
+                <DropdownMenuItem onSelect={() => subInputRef.current?.focus()}><Plus />添加子事项</DropdownMenuItem>
                 <DropdownMenuItem disabled={index <= 0} onSelect={() => void guarded(() => void shift(-1))}><ArrowUp />上移</DropdownMenuItem>
                 <DropdownMenuItem disabled={index < 0 || index === siblings.length - 1}
                   onSelect={() => void guarded(() => void shift(1))}><ArrowDown />下移</DropdownMenuItem>
-                {existing.kind === 'task' && <DropdownMenuItem variant="destructive"
-                  onSelect={() => void guarded(() => onRemove?.(existing))}><Trash2 />删除</DropdownMenuItem>}
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -835,6 +860,7 @@ function DetailsBody({
           {notice}
         </p>
       )}
+      </div>
     </div>
   )
 }

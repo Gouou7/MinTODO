@@ -1,33 +1,86 @@
-import { Textarea } from './components/ui/input'
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Check, Copy } from 'lucide-react'
 import { Auth, type AuthState } from './Auth'
 import { api, forgetCache, type User } from './cache'
 import { Brand, Modal, applyTheme, getTheme } from './components/Common'
 import { Button } from './components/ui/button'
+import { Textarea } from './components/ui/input'
 import { TooltipProvider } from './components/ui/tooltip'
 import { Toaster } from './components/ui/sonner'
 import { WorkspaceView } from './Workspace'
 import './style.css'
-const key = 'mintodo.remembered'
+
+const activeKey = 'mintodo.remembered'
+const accountsKey = 'mintodo.remembered.accounts'
+const REMEMBER_TTL = 90 * 86400000
+
+type StoredAccount = { user: User; until: number }
+
+function readStoredAccounts(): User[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(accountsKey) ?? '[]') as StoredAccount[]
+    if (!Array.isArray(raw)) return []
+    const now = Date.now()
+    return raw
+      .filter((entry) => entry?.user?.id && entry.until > now)
+      .map((entry) => entry.user)
+  } catch {
+    return []
+  }
+}
+
+function writeStoredAccounts(users: User[]) {
+  try {
+    const until = Date.now() + REMEMBER_TTL
+    localStorage.setItem(
+      accountsKey,
+      JSON.stringify(users.map((user) => ({ user, until }))),
+    )
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function upsertStoredAccount(user: User) {
+  const existing = readStoredAccounts().filter((u) => u.id !== user.id)
+  writeStoredAccounts([user, ...existing])
+}
+
+function removeStoredAccount(uid: string) {
+  writeStoredAccounts(readStoredAccounts().filter((u) => u.id !== uid))
+}
+
+function mergeAccounts(server: User[], local: User[]) {
+  const map = new Map<string, User>()
+  for (const a of server) map.set(a.id, a)
+  for (const a of local) if (!map.has(a.id)) map.set(a.id, a)
+  return [...map.values()]
+}
+
 function remembered(): User | null {
   try {
-    const v = JSON.parse(localStorage.getItem(key) ?? 'null')
+    const v = JSON.parse(localStorage.getItem(activeKey) ?? 'null')
     return v?.until > Date.now() ? v.user : null
   } catch {
     return null
   }
 }
+
 function App() {
-  const [user, setUser] = useState<User | null>(null),
-    [state, setState] = useState<AuthState | null>(null),
-    [recovery, setRecovery] = useState(''),
-    [offline, setOffline] = useState(false),
-    [failure, setFailure] = useState(''),
-    [swWaiting, setSwWaiting] = useState<ServiceWorker | null>(null)
+  const [user, setUser] = useState<User | null>(null)
+  const [state, setState] = useState<AuthState | null>(null)
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'chooser'>('login')
+  const [recovery, setRecovery] = useState('')
+  const [recoveryCopied, setRecoveryCopied] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [swWaiting, setSwWaiting] = useState<ServiceWorker | null>(null)
+
   useEffect(() => {
     applyTheme(getTheme())
   }, [])
+
   useEffect(() => {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
     let reloaded = false
@@ -57,20 +110,40 @@ function App() {
         onController,
       )
   }, [])
+
   function select(u: User, remember: boolean, secret?: string) {
-    if (remember)
+    if (remember) {
       localStorage.setItem(
-        key,
-        JSON.stringify({ user: u, until: Date.now() + 90 * 86400000 }),
+        activeKey,
+        JSON.stringify({ user: u, until: Date.now() + REMEMBER_TTL }),
       )
-    else localStorage.removeItem(key)
+      upsertStoredAccount(u)
+    } else {
+      localStorage.removeItem(activeKey)
+    }
     setUser(u)
     setRecovery(secret ?? '')
+    setRecoveryCopied(false)
     setOffline(false)
+    setState((prev) => {
+      const base: AuthState = prev ?? {
+        bootstrap: false,
+        allowRegistration: false,
+        user: u,
+        remembered: remember,
+        accounts: readStoredAccounts(),
+      }
+      const nextAccounts = remember
+        ? mergeAccounts([u], base.accounts)
+        : base.accounts
+      return { ...base, bootstrap: false, user: u, remembered: remember, accounts: nextAccounts }
+    })
   }
+
   async function start() {
     try {
       const s = await api<AuthState>('/auth/state')
+      writeStoredAccounts(s.accounts)
       setState(s)
       setOffline(false)
       setFailure('')
@@ -86,9 +159,13 @@ function App() {
         if (targetId) {
           const r = await api('/auth/resume', 'POST', { id: targetId })
           select(r.user, true)
-        } else localStorage.removeItem(key)
+        } else {
+          localStorage.removeItem(activeKey)
+          setAuthInitialMode(s.accounts.length > 0 ? 'chooser' : 'login')
+        }
       }
     } catch {
+      const localAccounts = readStoredAccounts()
       const u = remembered()
       if (u) {
         setUser(u)
@@ -96,61 +173,134 @@ function App() {
       } else {
         setFailure('无法连接服务器，请检查网络后重试。')
         setOffline(true)
+        setAuthInitialMode(localAccounts.length > 0 ? 'chooser' : 'login')
       }
       setState(
         (s) =>
           s ?? {
             bootstrap: false,
+            allowRegistration: false,
             user: null,
             remembered: false,
-            accounts: [],
+            accounts: localAccounts,
           },
       )
     }
   }
+
   useEffect(() => {
     void start()
   }, [])
+
   const onAuth = useCallback(() => {
     setUser(null)
-    localStorage.removeItem(key)
+    localStorage.removeItem(activeKey)
+    setAuthInitialMode('login')
     api<AuthState>('/auth/state')
-      .then(setState)
+      .then((s) => {
+        writeStoredAccounts(s.accounts)
+        setState(s)
+      })
       .catch(() => {})
   }, [])
-  async function leave(logout: boolean) {
+
+  const switchAccount = useCallback(async (account: User) => {
+    try {
+      const r = await api<{ user: User }>('/auth/resume', 'POST', {
+        id: account.id,
+      })
+      select(r.user, true)
+      const s = await api<AuthState>('/auth/state').catch(() => null)
+      if (s) {
+        writeStoredAccounts(s.accounts)
+        setState(s)
+      }
+    } catch (e) {
+      if (!navigator.onLine) {
+        select(account, true)
+        setOffline(true)
+        return
+      }
+      throw e
+    }
+  }, [])
+
+  async function leave(logout: boolean, targetMode?: 'login' | 'chooser') {
     if (!user) return
+    const currentId = user.id
     if (logout) {
-      await api('/auth/logout', 'POST', {}, user.id)
-      await forgetCache(user.id)
-    } else await api('/auth/switch', 'POST', {}, user.id)
-    const s = await api<AuthState>('/auth/state')
-    setState(s)
+      try {
+        await api('/auth/logout', 'POST', {}, currentId)
+      } catch {
+        // allow local forget if offline
+      }
+      await forgetCache(currentId)
+      removeStoredAccount(currentId)
+    } else {
+      try {
+        await api('/auth/switch', 'POST', {}, currentId)
+      } catch {
+        // offline switch still transitions to local chooser
+      }
+    }
+    localStorage.removeItem(activeKey)
     setUser(null)
     setRecovery('')
-    localStorage.removeItem(key)
+    try {
+      const s = await api<AuthState>('/auth/state')
+      writeStoredAccounts(s.accounts)
+      setState(s)
+      setAuthInitialMode(
+        targetMode ?? (s.accounts.length > 0 ? 'chooser' : 'login'),
+      )
+    } catch {
+      const localAccounts = readStoredAccounts()
+      setState((prev) => ({
+        bootstrap: false,
+        allowRegistration: prev?.allowRegistration ?? false,
+        user: null,
+        remembered: false,
+        accounts: localAccounts,
+      }))
+      setAuthInitialMode(
+        targetMode ?? (localAccounts.length > 0 ? 'chooser' : 'login'),
+      )
+    }
   }
+
+  const rememberedAccounts = mergeAccounts(
+    state?.accounts ?? [],
+    readStoredAccounts(),
+  )
+
   return (
     <TooltipProvider delayDuration={300}>
       {user ? (
         <WorkspaceView
           key={user.id}
           user={user}
+          accounts={rememberedAccounts}
           onAuth={onAuth}
+          onSwitchAccount={switchAccount}
+          onLoginOther={() => leave(false, 'login')}
           leave={leave}
         />
       ) : state ? (
         <>
           <Auth
-            key={String(state.bootstrap)}
-            state={state}
+            key={String(state.bootstrap) + ':' + authInitialMode}
+            state={{ ...state, accounts: rememberedAccounts }}
             select={select}
+            resumeAccount={switchAccount}
             offline={offline}
+            initialMode={authInitialMode}
           />
           {failure && (
             <div className="floating-message" role="alert">
-              {failure}
-              <button onClick={() => void start()}>重试</button>
+              <span>{failure}</span>
+              <Button size="small" variant="secondary" onClick={() => void start()}>
+                重试
+              </Button>
             </div>
           )}
         </>
@@ -161,7 +311,9 @@ function App() {
       )}
       {recovery && (
         <Modal title="保存恢复密钥">
-          <p>忘记密码时，用这串密钥找回账号。请先复制到密码管理器。</p>
+          <p className="muted">
+            忘记密码时，用这串密钥找回账号。请先复制到密码管理器妥善保存。
+          </p>
           <Textarea
             className="code"
             readOnly
@@ -169,12 +321,27 @@ function App() {
             aria-label="恢复密钥"
             onFocus={(e) => e.target.select()}
           />
-          <Button onClick={() => setRecovery('')}>我已保存</Button>
+          <div className="settings-inline-actions" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(recovery)
+                  setRecoveryCopied(true)
+                } catch {}
+              }}
+            >
+              {recoveryCopied ? <Check size={14} /> : <Copy size={14} />}
+              {recoveryCopied ? '已复制' : '复制密钥'}
+            </Button>
+            <Button onClick={() => setRecovery('')}>我已保存</Button>
+          </div>
         </Modal>
       )}
       {swWaiting && (
         <div className="floating-message" role="status">
-          发现新版本
+          <span>发现新版本</span>
           <Button
             size="small"
             onClick={() => swWaiting.postMessage({ type: 'SKIP_WAITING' })}
@@ -187,4 +354,5 @@ function App() {
     </TooltipProvider>
   )
 }
+
 createRoot(document.getElementById('root')!).render(<App />)

@@ -413,3 +413,125 @@ test('expired unremembered devices are hidden and MCP validates zone & returns r
     await app.close()
   }
 })
+
+test('ALLOW_REGISTRATION env toggle and admin user management lifecycle', async () => {
+  const prev = process.env.ALLOW_REGISTRATION
+  const { app } = await createApp(':memory:', false)
+  try {
+    const host = 'localhost:8788'
+    const origin = 'http://localhost:8788'
+    const call = (
+      url: string,
+      method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+      payload?: any,
+      cookie = '',
+      uid = '',
+    ) =>
+      app.inject({
+        method,
+        url,
+        headers: { host, origin, cookie, 'x-mintodo-account': uid },
+        ...(payload ? { payload } : {}),
+      })
+    const secret = 'b'.repeat(64)
+
+    // Default ALLOW_REGISTRATION is false
+    delete process.env.ALLOW_REGISTRATION
+    const initState = (await call('/api/auth/state', 'GET')).json()
+    assert.equal(initState.bootstrap, true)
+    assert.equal(initState.allowRegistration, false)
+
+    const adminRes = await call('/api/auth/register', 'POST', {
+      username: 'Admin',
+      displayName: 'Helios',
+      secret,
+      remember: true,
+    })
+    assert.equal(adminRes.statusCode, 200)
+    const adminCookie = adminRes.cookies.map((c) => c.name + '=' + c.value).join('; ')
+    const adminId = adminRes.json().user.id
+    assert.equal(adminRes.json().user.displayName, 'Helios')
+
+    // Closed registration rejects direct registration
+    const blocked = await call('/api/auth/register', 'POST', { username: 'Alice', secret })
+    assert.equal(blocked.statusCode, 403)
+
+    // Open registration via env allows direct registration
+    process.env.ALLOW_REGISTRATION = 'true'
+    assert.equal((await call('/api/auth/state', 'GET')).json().allowRegistration, true)
+    const aliceRes = await call('/api/auth/register', 'POST', {
+      username: 'Alice',
+      displayName: 'Alice Wang',
+      secret,
+      remember: true,
+    })
+    assert.equal(aliceRes.statusCode, 200, aliceRes.body)
+    const aliceId = aliceRes.json().user.id
+    const aliceCookie = aliceRes.cookies.map((c) => c.name + '=' + c.value).join('; ')
+
+    // Close registration again and test admin invite create + cancel
+    process.env.ALLOW_REGISTRATION = 'false'
+    const inv = (
+      await call('/api/admin/invite', 'POST', { username: 'Bob', displayName: 'Bob Li' }, adminCookie, adminId)
+    ).json()
+    assert.ok(inv.id && inv.code)
+    let adminData = (await call('/api/admin/users', 'GET', undefined, adminCookie, adminId)).json()
+    assert.equal(adminData.allowRegistration, false)
+    assert.equal(adminData.users.length, 2)
+    assert.equal(adminData.invites.length, 1)
+
+    assert.equal(
+      (await call('/api/admin/invites/' + inv.id, 'DELETE', undefined, adminCookie, adminId)).statusCode,
+      200,
+    )
+    adminData = (await call('/api/admin/users', 'GET', undefined, adminCookie, adminId)).json()
+    assert.equal(adminData.invites.length, 0)
+
+    // Disable Alice revokes session and blocks login
+    assert.equal(
+      (await call('/api/admin/users/' + aliceId, 'PATCH', { disabled: true }, adminCookie, adminId)).statusCode,
+      200,
+    )
+    assert.equal((await call('/api/sync', 'GET', undefined, aliceCookie, aliceId)).statusCode, 401)
+    assert.equal((await call('/api/auth/login', 'POST', { username: 'Alice', secret })).statusCode, 401)
+
+    // Re-enable Alice allows login again
+    assert.equal(
+      (await call('/api/admin/users/' + aliceId, 'PATCH', { disabled: false }, adminCookie, adminId)).statusCode,
+      200,
+    )
+    assert.equal((await call('/api/auth/login', 'POST', { username: 'Alice', secret })).statusCode, 200)
+
+    // Delete Alice requires matching confirmationUsername and admin password
+    assert.equal(
+      (
+        await call(
+          '/api/admin/users/' + aliceId,
+          'DELETE',
+          { confirmationUsername: 'Wrong', secret },
+          adminCookie,
+          adminId,
+        )
+      ).statusCode,
+      400,
+    )
+    assert.equal(
+      (
+        await call(
+          '/api/admin/users/' + aliceId,
+          'DELETE',
+          { confirmationUsername: 'Alice', secret },
+          adminCookie,
+          adminId,
+        )
+      ).statusCode,
+      200,
+    )
+    adminData = (await call('/api/admin/users', 'GET', undefined, adminCookie, adminId)).json()
+    assert.equal(adminData.users.length, 1)
+  } finally {
+    if (prev === undefined) delete process.env.ALLOW_REGISTRATION
+    else process.env.ALLOW_REGISTRATION = prev
+    await app.close()
+  }
+})

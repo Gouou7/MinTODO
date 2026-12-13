@@ -109,6 +109,7 @@ import { dropCommand, hitDropTarget } from './lib/workspaceDrop'
 import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, TrashDialog, type TaskAction } from './components/TaskActions'
+import { SidebarAccountSwitcher } from './components/AccountSwitcher'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
 import type { SmartList, TaskTemplate } from '../shared/preferences'
 import Details, { type Target } from './Details'
@@ -151,11 +152,17 @@ function isEditableElement(el: HTMLElement | null) {
 
 export function WorkspaceView({
   user,
+  accounts,
   onAuth,
+  onSwitchAccount,
+  onLoginOther,
   leave,
 }: {
   user: User
+  accounts: User[]
   onAuth: () => void
+  onSwitchAccount: (account: User) => Promise<void>
+  onLoginOther: () => Promise<void>
   leave: (logout: boolean) => Promise<void>
 }) {
   const { data, error, offline } = useWorkspace(user.id, onAuth)
@@ -596,6 +603,9 @@ export function WorkspaceView({
       const id = toast.custom(
         () => (
           <div className="sonner-undo-toast" role="status" aria-live="polite">
+            <span className="sonner-toast-icon" aria-hidden="true">
+              <CheckCheck className="size-4" />
+            </span>
             <span className="sonner-undo-text">{msg}</span>
             <button
               type="button"
@@ -1616,19 +1626,35 @@ export function WorkspaceView({
             <PanelLeftClose />
           </Button>
         </div>
-        <div className="nav-group">
-          <h2>工作区</h2>
-          {smart.map(({ id, name, Icon }) => (
-            <button
-              className={'nav-item ' + (view === id ? 'active' : '')}
-              key={id}
-              onClick={() => pick(id)}
-            >
-              <Icon />
-              <span>{name}</span>
-              <small>{id !== 'done' && tasks.filter((t) => matches(t, id, true)).length}</small>
-            </button>
-          ))}
+        <button
+          type="button"
+          className="sidebar-search-trigger"
+          onClick={() => {
+            setMobileMenu(false)
+            setPalette(true)
+          }}
+        >
+          <Search size={15} aria-hidden="true" />
+          <span>搜索或命令…</span>
+          <kbd className="desktop-only">Ctrl K</kbd>
+        </button>
+        <div className="nav-scroll">
+        <div className="nav-group nav-block">
+          <h2 className="sr-only">工作区</h2>
+          {smart.map(({ id, name, Icon }) => {
+            const count = id !== 'done' ? tasks.filter((t) => matches(t, id, true)).length : 0
+            return (
+              <button
+                className={'nav-item ' + (view === id ? 'active' : '')}
+                key={id}
+                onClick={() => pick(id)}
+              >
+                <Icon />
+                <span>{name}</span>
+                {id !== 'done' && <small>{count}</small>}
+              </button>
+            )
+          })}
         </div>
         <div className="nav-group">
           <header>
@@ -1645,7 +1671,9 @@ export function WorkspaceView({
               <TooltipContent>新建列表</TooltipContent>
             </Tooltip>
           </header>
-          {lists.map((l) => (
+          {lists.map((l) => {
+            const listCount = tasks.filter((t) => matches(t, l.inbox ? 'inbox' : l.id, true)).length
+            return (
             <div
               className={'list-nav ' + (selected?.id === l.id ? 'active' : '')}
               data-drop-task={l.id}
@@ -1660,6 +1688,7 @@ export function WorkspaceView({
                 {l.inbox ? <Inbox /> : <FolderClosed />}
                 <span>{l.title}</span>
               </button>
+              {listCount > 0 && <small className="list-count" aria-hidden="true">{listCount}</small>}
               <button
                 className="list-more"
                 aria-label={'管理 ' + l.title}
@@ -1668,7 +1697,8 @@ export function WorkspaceView({
                 <MoreHorizontal size={16} />
               </button>
             </div>
-          ))}
+            )
+          })}
         </div>
         {(preferences.smartLists?.length ?? 0) > 0 && <div className="nav-group">
           <h2>智能列表</h2>
@@ -1676,32 +1706,49 @@ export function WorkspaceView({
             className={'nav-item ' + (view === item.id ? 'active' : '')}
             onClick={() => pick(item.id)}><ListFilter /><span>{item.title}</span></button>)}
         </div>}
+        </div>
         <div className="side-bottom">
           <button className="profile" onClick={() => setSettings(true)}>
             <span className="avatar">
-              {user.username.slice(0, 1).toUpperCase()}
+              {(user.displayName || user.username).slice(0, 1).toUpperCase()}
             </span>
             <span>
-              {user.username}
+              {user.displayName || user.username}
               <small>{user.role === 'admin' ? '管理员' : '个人账号'}</small>
             </span>
-            <Settings2 size={17} />
           </button>
+          <div className="side-footer-actions">
+            <SidebarAccountSwitcher
+              current={user}
+              accounts={accounts}
+              onSwitch={onSwitchAccount}
+              onLoginOther={onLoginOther}
+            />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="icon" variant="ghost" aria-label="回收站" onClick={() => setTrashOpen(true)}>
+                  <Trash2 />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>回收站</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="icon" variant="ghost" aria-label="打开设置" onClick={() => setSettings(true)}>
+                  <Settings2 />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>设置</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </nav>
       <main
         className="main"
-        data-drag-scroll
-        ref={mainRef}
         inert={mainInert || undefined}
-        style={
-          keyboardInset > 0
-            ? { paddingBottom: keyboardInset + 24 }
-            : undefined
-        }
       >
         <div className="main-dim" aria-hidden="true" />
-        <div className="canvas" ref={canvasRef}>
+        <header className="view-toolbar">
           <div className="heading">
             <Button className="mobile-only" size="icon" variant="ghost" aria-label="打开导航" onClick={openMobileDrawer}><Menu /></Button>
             {(displayPrefs.sidebar === 'closed' || focusMode) && (
@@ -1713,17 +1760,46 @@ export function WorkspaceView({
               {view === 'today' && <span className="date-line">
                 {Temporal.PlainDate.from(now).toLocaleString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}
               </span>}
+              {visible.length > 0 && (
+                <span className="view-count-pill desktop-only" aria-hidden="true">
+                  {visible.length} 项
+                </span>
+              )}
             </div>
-            <span className="sync-state" role="status"
-              title={data?.initialized && !data.queue.length && !data.preferenceQueue?.length && !offline && !error ? '已同步' : '同步状态'}>
-              {offline ? <CloudOff /> : <Cloud />}
-              {offline ? '离线' : data?.conflict ? '同步冲突'
-                : data?.queue.length || data?.preferenceQueue?.length
-                  ? ((data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)) + ' 项待同步'
-                  : error ? '等待同步' : data?.initialized ? <span className="sr-only">已同步</span> : '正在连接'}
-            </span>
-            {view !== 'done' && <Button variant="ghost" size="icon" aria-label="添加事项"
-              disabled={!inbox} onClick={openDefaultDraft}><Plus /></Button>}
+            <div className="search view-search" role="search">
+              <Search aria-hidden="true" />
+              <TextInput ref={searchRef} type="search" aria-label="搜索事项" placeholder="搜索当前视图…"
+                value={query} onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setQuery('')
+                  }
+                }} />
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="筛选"
+              className={showFilters || tag ? 'is-filter-active' : undefined}
+              onClick={() => setShowFilters(!showFilters)}
+            >
+              <ListFilter />
+            </Button>
+            {view !== 'done' && (
+              <Button
+                variant="default"
+                size="small"
+                className="toolbar-add-btn"
+                aria-label="添加事项"
+                disabled={!inbox}
+                onClick={openDefaultDraft}
+              >
+                <Plus />
+                <span className="desktop-only">新建事项</span>
+              </Button>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="视图选项"><MoreHorizontal /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end"><DropdownMenuGroup>
@@ -1748,18 +1824,18 @@ export function WorkspaceView({
               </DropdownMenuGroup></DropdownMenuContent>
             </DropdownMenu>
           </div>
-          <div className="search view-search" role="search">
-            <Search aria-hidden="true" />
-            <TextInput ref={searchRef} type="search" aria-label="搜索事项" placeholder="搜索当前视图…"
-              value={query} onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  setQuery('')
-                }
-              }} />
-          </div>
+        </header>
+        <div
+          className="canvas-surface"
+          data-drag-scroll
+          ref={mainRef as React.RefObject<HTMLDivElement>}
+          style={
+            keyboardInset > 0
+              ? { paddingBottom: keyboardInset + 24 }
+              : undefined
+          }
+        >
+        <div className="canvas" ref={canvasRef}>
           <Collapsible open={showFilters}>
             <div className="filters">
               <Tag />
@@ -2012,6 +2088,23 @@ export function WorkspaceView({
             </Button>
           )}
         </div>
+        </div>
+        <footer className="status-bar">
+          <span
+            className={'sync-state' + (offline ? ' is-offline' : data?.conflict ? ' is-error' : '')}
+            role="status"
+            title={data?.initialized && !data.queue.length && !data.preferenceQueue?.length && !offline && !error ? '已同步' : '同步状态'}
+          >
+            {offline ? <CloudOff /> : <Cloud />}
+            {offline ? '离线 · 本机保存' : data?.conflict ? '同步冲突'
+              : data?.queue.length || data?.preferenceQueue?.length
+                ? ((data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)) + ' 项待同步'
+                : error ? '等待同步' : data?.initialized ? '已同步' : '正在连接'}
+          </span>
+          <span className="status-hints desktop-only">
+            N 新建 · Ctrl+K 命令面板 · ? 快捷键
+          </span>
+        </footer>
       </main>
       {dragPreview && createPortal(
         <div className="drag-overlay" aria-hidden="true">
@@ -2102,6 +2195,7 @@ export function WorkspaceView({
             reveal([...ancestors(w, task).map(t => t.id), task.id])
             return dispatchBatch(lines.map(line => createCommand(line, task.listId, task.sectionId, task.id)))
           }}
+          onSaveTemplate={saveTemplate}
           onRemove={t => requestDelete([t])}
         />
       )}

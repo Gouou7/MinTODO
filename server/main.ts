@@ -1,3 +1,8 @@
+try {
+  process.loadEnvFile?.()
+} catch {
+  // .env is optional
+}
 import { createApp } from './app.ts'
 const port = Number(process.env.PORT || 8788)
 const { app } = await createApp(process.env.DB_PATH || 'data/mintodo.sqlite')

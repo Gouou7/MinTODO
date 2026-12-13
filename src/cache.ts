@@ -17,7 +17,12 @@ import type {
   Workspace,
   Fields,
 } from '../shared/model.ts'
-export type User = { id: string; username: string; role: string }
+export type User = {
+  id: string
+  username: string
+  displayName?: string
+  role: string
+}
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -156,6 +161,15 @@ export const forgetCache = (uid: string) => db.accounts.delete(uid)
 export async function pendingCount(uid: string) {
   const row = await db.accounts.get(uid)
   return (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0)
+}
+export async function pendingCounts(uids: string[]): Promise<Record<string, number>> {
+  const rows = await db.accounts.bulkGet(uids)
+  const out: Record<string, number> = {}
+  for (let i = 0; i < uids.length; i++) {
+    const row = rows[i]
+    out[uids[i]] = (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0)
+  }
+  return out
 }
 type Sync = {
   cursor: number

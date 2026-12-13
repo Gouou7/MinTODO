@@ -12,6 +12,7 @@ export const buttonVariants = cva('button', {
       ghost: 'ghost',
       danger: 'danger',
       destructive: 'danger',
+      dangerSolid: 'danger-solid',
       secondary: 'btn-outline',
       link: 'ghost',
     },
