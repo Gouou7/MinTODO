@@ -6,6 +6,7 @@ import {
   Trash2,
   X,
   ListTree,
+  ChevronLeft,
   ChevronRight,
   CornerDownLeft,
 } from 'lucide-react'
@@ -85,6 +86,7 @@ type DetailsProps = {
   target: Target
   dispatch: Dispatch
   close: () => void
+  back?: () => void
   open: (t: Target) => void
   offline?: boolean
   closing?: boolean
@@ -104,6 +106,7 @@ export default function Details(props: DetailsProps) {
       aria-label="事项详情"
       inert={props.closing || undefined}
       onTouchStart={e => {
+        if (props.back) return
         const point = e.touches[0]
         touch.current = point && point.clientX < 25 ? { x: point.clientX, y: point.clientY } : null
       }}
@@ -126,6 +129,7 @@ function DetailsBody({
   target,
   dispatch,
   close,
+  back,
   open,
   notice,
   offline = false,
@@ -358,7 +362,7 @@ function DetailsBody({
 
   useLayoutEffect(() => {
     if (!guardRef) return
-    guardRef.current = action => { void guarded(action) }
+    guardRef.current = dirty ? action => { void guarded(action) } : null
     return () => { guardRef.current = null }
   })
 
@@ -393,7 +397,8 @@ function DetailsBody({
         if (e.nativeEvent.isComposing || e.keyCode === 229) return
         if (e.key === 'Escape') {
           e.stopPropagation()
-          void guarded(close)
+          if (back) back()
+          else void guarded(close)
         } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
           e.preventDefault()
           void commit().then((ok) => {
@@ -403,6 +408,11 @@ function DetailsBody({
       }}
     >
       <div className="panel-title">
+        {back && (
+          <Button type="button" size="icon" variant="ghost" aria-label="返回上一级" onClick={back}>
+            <ChevronLeft />
+          </Button>
+        )}
         <span ref={headingRef} tabIndex={-1} className="detail-heading">
           <ListTree size={17} />
           {target.fresh ? '新建事项' : '事项详情'}
@@ -415,7 +425,7 @@ function DetailsBody({
             </small>
           )}
         </span>
-        <Tooltip>
+        {!back && <Tooltip>
           <TooltipTrigger asChild>
             <Button
               size="icon"
@@ -427,7 +437,7 @@ function DetailsBody({
             </Button>
           </TooltipTrigger>
           <TooltipContent>关闭详情 (Esc)</TooltipContent>
-        </Tooltip>
+        </Tooltip>}
       </div>
       <ScrollArea label="事项详情" className="scroll-area-fill" viewportProps={{ className: 'detail-scroll' }} quickScroll>
       {(parentList || chain.length > 0) && (

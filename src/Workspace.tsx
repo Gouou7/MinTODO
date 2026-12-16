@@ -21,6 +21,7 @@ import {
   CalendarDays,
   CalendarRange,
   CheckCheck,
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   Cloud,
@@ -34,7 +35,6 @@ import {
   ListPlus,
   MapPin,
   Pin,
-  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightOpen,
@@ -104,6 +104,7 @@ import { Input as TextInput } from './components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from './components/ui/popover'
 import { dropCommand, hitDropTarget } from './lib/workspaceDrop'
 import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
+import { useWorkspaceHistory } from './lib/useWorkspaceHistory'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, type TaskAction } from './components/TaskActions'
 import { ListMenuItems, SectionMenuItems, SmartListMenuItems, TaskMenuItems, WorkspaceActionMenu, type ListSort, type MenuAnchor } from './components/WorkspaceMenus'
@@ -206,7 +207,6 @@ export function WorkspaceView({
     return () => window.removeEventListener('resize', update)
   }, [])
   const [view, setView] = useState('inbox'),
-    [mobileMenu, setMobileMenu] = useState(false),
     [detail, setDetail] = useState<Target | null>(null),
     [detailClosing, setDetailClosing] = useState(false),
     [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null),
@@ -228,6 +228,9 @@ export function WorkspaceView({
     draftInputRef = useRef<HTMLInputElement>(null),
     mainRef = useRef<HTMLDivElement>(null),
     canvasRef = useRef<HTMLDivElement>(null),
+    viewHeadingRef = useRef<HTMLHeadingElement>(null),
+    homeSearchRef = useRef<HTMLButtonElement>(null),
+    homeOrigin = useRef<HTMLElement | null>(null),
     lastFocusedTaskRef = useRef<string | null>(null),
     detailStackRef = useRef<Target[]>([]),
     detailCloseTimerRef = useRef<number | null>(null),
@@ -235,6 +238,7 @@ export function WorkspaceView({
     undoToastIdRef = useRef<string | number | null>(null),
     edgeTouchRef = useRef<{ x: number; y: number } | null>(null),
     submittingDraftRef = useRef(false),
+    draftCommitRef = useRef<Promise<boolean> | null>(null),
     markedAnchor = useRef<string | null>(null),
     detailsGuard = useRef<((action: () => void) => void) | null>(null),
     touchRow = useRef<{ id: string; x: number; y: number } | null>(null),
@@ -246,6 +250,9 @@ export function WorkspaceView({
 
   const observedView = useRef<{ id: string; workspace: Workspace; retained: ReadonlyMap<string, Task> } | null>(null)
   const startApplied = useRef(false)
+  const navigation = useWorkspaceHistory(restorePage, guardHistoryNavigation)
+  const onHome = isMobileViewport && navigation.page.kind === 'home'
+  const previousNarrow = useRef(isMobileViewport)
   const w = data?.view ?? EMPTY_WORKSPACE,
     all = entries(w),
     lists = all.filter((v): v is TaskList => v.kind === 'list')
@@ -340,7 +347,7 @@ export function WorkspaceView({
   }, [w, view, currentRetained])
 
   useEffect(() => {
-    if (startApplied.current || !data?.initialized ||
+    if (isMobileViewport || startApplied.current || !data?.initialized ||
         (!data.preferences && !error && navigator.onLine)) return
     startApplied.current = true
     if (new URLSearchParams(location.search).has('task')) return
@@ -348,7 +355,7 @@ export function WorkspaceView({
     const initial = preferences.startView === 'last' ? last : preferences.startView
     if (smart.some(item => item.id === initial) || preferences.smartLists?.some(item => item.id === initial) || w[initial]?.kind === 'list')
       setView(initial === inbox?.id ? 'inbox' : initial)
-  }, [data, inbox?.id, preferences.startView, user.id, w, error])
+  }, [data, inbox?.id, preferences.startView, user.id, w, error, isMobileViewport])
 
 
   function readLocalPreference(key: string, fallback: string) {
@@ -376,6 +383,11 @@ export function WorkspaceView({
     return () => { delete document.documentElement.dataset.scrollbar }
   }, [displayPrefs.scrollbar])
   function focusSearch() {
+    if (onHome) {
+      setPalette(true)
+      return
+    }
+    if (isMobileViewport) setShowFilters(true)
     requestAnimationFrame(() => searchRef.current?.focus())
   }
   function updatePreferences(change: Parameters<typeof savePreference>[1]) {
@@ -493,7 +505,7 @@ export function WorkspaceView({
     }
   }, [])
 
-  const closeDetailImmediate = useCallback(() => {
+  const closeDetailImmediate = useCallback((restoreFocus = true) => {
     if (detailCloseTimerRef.current !== null) {
       window.clearTimeout(detailCloseTimerRef.current)
       detailCloseTimerRef.current = null
@@ -502,7 +514,7 @@ export function WorkspaceView({
     setDetailClosing(false)
     setDetail(null)
     detailStackRef.current = []
-    if (focusId) {
+    if (restoreFocus && focusId) {
       requestAnimationFrame(() => {
         const active = document.activeElement
         if (active && active !== document.body && !active.closest('.details')) return
@@ -527,18 +539,28 @@ export function WorkspaceView({
 
   function pick(v: string, after?: () => void) {
     const next = v === inbox?.id ? 'inbox' : v
-    if (next !== view && detailsGuard.current) {
-      detailsGuard.current(() => { switchView(next); after?.() })
-    } else { switchView(next); after?.() }
+    const show = () => {
+      switchView(next)
+      writeLocalPreference('lastView', next)
+      after?.()
+    }
+    const managed = isMobileViewport || navigation.page.kind !== 'home'
+    const navigate = () => {
+      if (managed) {
+        if (detail) closeDetailImmediate(false)
+        navigation.openList(next, show)
+      } else show()
+    }
+    if ((next !== view || managed || after) && detailsGuard.current) detailsGuard.current(navigate)
+    else navigate()
   }
   function switchView(v: string) {
     startApplied.current = true
     if (v === inbox?.id) v = 'inbox'
-    setMobileMenu(false)
     if (v === view) return
     if (mainRef.current) restoreScroll.current.set(view, mainRef.current.scrollTop)
     setView(v)
-    if (motionDuration(150, 0) > 0) mainRef.current?.animate([{ opacity: .82 }, { opacity: 1 }], 150)
+    if (!isMobileViewport && motionDuration(150, 0) > 0) mainRef.current?.animate([{ opacity: .82 }, { opacity: 1 }], 150)
     if (rowClick.current !== null) { window.clearTimeout(rowClick.current); rowClick.current = null }
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = restoreScroll.current.get(v) ?? 0
@@ -548,33 +570,28 @@ export function WorkspaceView({
     setRename(null)
     setObjectMenu(null)
     setLastViewedTaskId(null)
-    writeLocalPreference('lastView', v)
     setTemporarilyExpanded(new Set())
     setClosedGroups(new Set())
     setDraft(null)
-    closeDetailImmediate()
-    setMobileMenu(false)
+    closeDetailImmediate(false)
     setQuery('')
     setTag('')
+    setShowFilters(false)
   }
 
-  function openTarget(next: Target, pushHistory = true) {
+  function openTarget(next: Target) {
     if (detailCloseTimerRef.current !== null) {
       window.clearTimeout(detailCloseTimerRef.current)
       detailCloseTimerRef.current = null
       setDetailClosing(false)
     }
-    if (detail && detail.id !== next.id) {
+    if (navigation.page.kind === 'home' && !isMobileViewport && detail && detail.id !== next.id) {
       detailStackRef.current.push(detail)
-    } else if (!detail) {
+    }
+    if (!detail || detailClosing) {
       lastFocusedTaskRef.current = next.id
     }
-    if (pushHistory && window.innerWidth <= 680) {
-      history.pushState(
-        { mintodoLayer: 'detail', depth: detailStackRef.current.length + 1 },
-        '',
-      )
-    }
+    navigation.openDetail(next)
     if (!next.fresh) setLastViewedTaskId(next.id)
     setDetail(next)
   }
@@ -590,33 +607,86 @@ export function WorkspaceView({
     else action()
   }
 
-  function openMobileDrawer() {
-    if (!mobileMenu && window.innerWidth <= 680) {
-      history.pushState({ mintodoLayer: 'drawer' }, '')
+  function quickAddFromHome() {
+    if (!inbox) return
+    pick('inbox', () => {
+      setQuery('')
+      setTag('')
+      setShowFilters(false)
+      openInlineDraft(null, null, inbox.id)
+    })
+  }
+
+  function restorePage(page: typeof navigation.page) {
+    if (page.kind === 'home') {
+      closeDetailImmediate(false)
+      if (isMobileViewport) {
+        const origin = homeOrigin.current
+        requestAnimationFrame(() => (origin?.isConnected ? origin : homeSearchRef.current)?.focus({ preventScroll: true }))
+      }
+      return
     }
-    setMobileMenu(true)
+    if (data?.initialized && !validView(page.view)) {
+      navigation.back('home')
+      return
+    }
+    switchView(page.view)
+    if (page.kind === 'detail' && (page.target.fresh || w[page.target.id]?.kind === 'task')) {
+      if (detailCloseTimerRef.current !== null) {
+        window.clearTimeout(detailCloseTimerRef.current)
+        detailCloseTimerRef.current = null
+      }
+      setDetailClosing(false)
+      setLastViewedTaskId(page.target.id)
+      setDetail(page.target)
+    } else if (page.kind === 'detail') navigation.back('list')
+    else if (detail) closeDetail()
+  }
+
+  function validView(id: string) {
+    return id === 'inbox' || w[id]?.kind === 'list' ||
+      smart.some(item => item.id === id) || preferences.smartLists?.some(item => item.id === id)
+  }
+
+  function leaveRemovedList() {
+    if (!isMobileViewport) pick('inbox')
+    else {
+      if (!onHome) navigation.back('home')
+      switchView('inbox')
+    }
+  }
+
+  function guardHistoryNavigation(page: typeof navigation.page) {
+    const dismiss = dismissWorkspaceOverlay()
+    if (dismiss) return () => dismiss()
+    if (detail && (detail.fresh || w[detail.id]?.kind === 'task') &&
+        (page.kind !== 'detail' || page.target.id !== detail.id) && detailsGuard.current)
+      return detailsGuard.current
+    if (draft && (page.kind !== 'list' || page.view !== view)) {
+      return (proceed: () => void) => { void commitDraft(false).then(ok => { if (ok) proceed() }) }
+    }
   }
 
   useEffect(() => {
-    const onPop = () => {
-      if (mobileMenu) {
-        setMobileMenu(false)
-        return
-      }
-      if (detailStackRef.current.length > 0) {
-        const back = () => { const prev = detailStackRef.current.pop(); if (prev) setDetail(prev) }
-        if (detailsGuard.current) detailsGuard.current(back)
-        else back()
-        return
-      }
-      if (detail) {
-        if (detailsGuard.current) detailsGuard.current(closeDetail)
-        else closeDetail()
-      }
+    const enteringNarrow = isMobileViewport && !previousNarrow.current
+    previousNarrow.current = isMobileViewport
+    if (enteringNarrow && navigation.page.kind === 'home') {
+      navigation.openList(view)
+      for (const target of detailStackRef.current) navigation.openDetail(target)
+      if (detail) navigation.openDetail(detail)
+      detailStackRef.current = []
     }
-    window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [mobileMenu, detail, closeDetail])
+  }, [isMobileViewport])
+
+  useEffect(() => {
+    if (!isMobileViewport || navigation.page.kind !== 'list' || detail || draft) return
+    const frame = requestAnimationFrame(() => {
+      if (!workspaceRef.current?.querySelector('.main')?.contains(document.activeElement)) {
+        viewHeadingRef.current?.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [isMobileViewport, navigation.page.kind, view, detail, draft])
 
   // Auto-expand ancestors and scroll selected task into view when detail changes.
   useEffect(() => {
@@ -658,11 +728,19 @@ export function WorkspaceView({
         t = id ? w[id] : null
       if (t?.kind === 'task' && account === user.id) {
         const targetView = t.listId === inbox?.id ? 'inbox' : t.listId
+        if (!fromMsg) {
+          params.delete('account')
+          params.delete('task')
+          const search = params.toString()
+          history.replaceState(history.state, '', location.pathname + (search ? '?' + search : '') + location.hash)
+        }
         pick(targetView, () => {
+          setQuery('')
+          setTag('')
+          setClosedGroups(previous => new Set([...previous].filter(id => id !== (t.sectionId ?? 'root'))))
           reveal(ancestors(w, t).map(a => a.id))
-          open(t, targetView === view)
+          open(t, false)
         })
-        if (!fromMsg) history.replaceState(null, '', '/')
       }
     }
     activate()
@@ -805,26 +883,35 @@ export function WorkspaceView({
     else setDraft(current => current?.key === draft.key ? null : current)
   }
 
-  async function commitDraft(keepOpen: boolean) {
-    if (!draft || !inbox || submittingDraftRef.current) return
+  async function commitDraft(keepOpen: boolean): Promise<boolean> {
+    if (draftCommitRef.current) return draftCommitRef.current
+    if (!draft || !inbox) return true
+    if (submittingDraftRef.current) return false
     const title = draft.title.trim()
     if (!title) {
       if (!keepOpen) setDraft(null)
-      return
+      return true
     }
     submittingDraftRef.current = true
-    try {
+    const save = async () => {
       const commands = draftCommands([title])
-      if (await dispatchBatch(commands)) {
-        markEntering(commands[0].id)
-        setDraft(current => current?.key !== draft.key ? current : keepOpen
-          ? { ...current, title: '', ignoredTokens: new Set(), afterId: draft.afterId ? commands[0].id : undefined }
-          : null)
-        if (keepOpen && draftKey.current === draft.key) {
-          requestAnimationFrame(focusDraft)
-        }
+      if (!await dispatchBatch(commands)) return false
+      markEntering(commands[0].id)
+      setDraft(current => current?.key !== draft.key ? current : keepOpen
+        ? { ...current, title: '', ignoredTokens: new Set(), afterId: draft.afterId ? commands[0].id : undefined }
+        : null)
+      if (keepOpen && draftKey.current === draft.key) {
+        requestAnimationFrame(focusDraft)
       }
-    } finally { submittingDraftRef.current = false }
+      return true
+    }
+    draftCommitRef.current = save()
+    try {
+      return await draftCommitRef.current
+    } finally {
+      draftCommitRef.current = null
+      submittingDraftRef.current = false
+    }
   }
 
   function draftCommands(lines: string[]) {
@@ -1004,7 +1091,7 @@ export function WorkspaceView({
         (custom.date === 'any' || (custom.date === 'none' ? !due
           : !!due && (custom.date === 'today' ? due <= now : due > now))) &&
         (custom.status === 'any' || (custom.status === 'done' ? completed
-          : !completed || (v === view && currentRetained.has(t.id))))
+          : !completed || (!countsOnly && v === view && currentRetained.has(t.id))))
     }
     const keep = !countsOnly && v === view && currentRetained.has(t.id)
     if (v === 'today' || v === 'scheduled') {
@@ -1045,14 +1132,25 @@ export function WorkspaceView({
   const menuSmart = objectMenu?.kind === 'smart' ? preferences.smartLists?.find(item => item.id === objectMenu.id) : undefined
   const menuTitle = (menuList ?? menuTask ?? menuSection ?? menuSmart)?.title
   const modalOpen = manage || settingsTab || palette || help || taskAction || smartEditor || templateList || removingSmart || menuTitle
+  function dismissWorkspaceOverlay() {
+    if (manage) return () => setManage(null)
+    if (settingsTab) return () => setSettingsTab(null)
+    if (palette) return () => setPalette(false)
+    if (help) return () => setHelp(false)
+    if (taskAction) return () => setTaskAction(null)
+    if (smartEditor) return () => setSmartEditor(null)
+    if (templateList) return () => setTemplateListId(null)
+    if (removingSmart) return () => setRemovingSmart(null)
+    if (menuTitle) return () => setObjectMenu(null)
+  }
   const canDragTasks = !flat && sortBy === 'manual'
   const drag = useWorkspaceDrag({
     canDrag(source) {
       const item = w[source.id]
       if (!item || modalOpen) return false
-      if (item.kind === 'task') return canDragTasks && !mobileMenu && visibleIds.has(item.id) &&
+      if (item.kind === 'task') return canDragTasks && !onHome && visibleIds.has(item.id) &&
         displayW[item.id] === item && rename?.id !== item.id
-      return item.kind === 'section' ? !flat && !mobileMenu : !item.inbox
+      return item.kind === 'section' ? !flat && !onHome : !item.inbox
     },
     resolve(source, point, ringX) {
       const root = workspaceRef.current
@@ -1282,11 +1380,6 @@ export function WorkspaceView({
 
       if (e.key === 'Escape') {
         if (manage || settingsTab || detail) return
-        if (mobileMenu) {
-          e.preventDefault()
-          setMobileMenu(false)
-          return
-        }
         if (draft) {
           e.preventDefault()
           setDraft(null)
@@ -1300,6 +1393,10 @@ export function WorkspaceView({
           e.preventDefault()
           setShowFilters(false)
           return
+        }
+        if (isMobileViewport && !onHome && !editing) {
+          e.preventDefault()
+          navigation.back()
         }
         return
       }
@@ -1326,9 +1423,10 @@ export function WorkspaceView({
         focusSearch()
         return
       }
-      if (e.key.toLowerCase() === 'n' && view !== 'done') {
+      if (e.key.toLowerCase() === 'n' && (onHome || view !== 'done')) {
         e.preventDefault()
-        openDefaultDraft()
+        if (onHome) quickAddFromHome()
+        else openDefaultDraft()
         return
       }
 
@@ -1629,9 +1727,12 @@ export function WorkspaceView({
 
   const conflict = data?.conflict && data.queue[0]
   const activeTaskExists = detail?.fresh || (detail && w[detail.id])
-  useLayoutEffect(() => {
-    if (detail && !activeTaskExists) closeDetailImmediate()
-  }, [detail, activeTaskExists, closeDetailImmediate])
+  useEffect(() => {
+    if (detail && !activeTaskExists && !modalOpen) {
+      if (navigation.page.kind === 'detail') navigation.back('list')
+      else closeDetailImmediate()
+    }
+  }, [detail, activeTaskExists, modalOpen, closeDetailImmediate])
   const detailActive = !!(detail && (detail.fresh || w[detail.id]))
   const detailOpen = detailActive && !detailClosing
   const sidebarOpen = displayPrefs.sidebar !== 'closed' && !focusMode
@@ -1645,7 +1746,21 @@ export function WorkspaceView({
   const leftWidth = Math.max(LEFT_PANE_MIN, Math.min(preferredLeft, leftLimit))
   const rightDragLimit = Math.max(RIGHT_PANE_MIN, dockDetails && sidebarOpen ? Math.min(rightLimit, paneRoom - leftWidth) : rightLimit)
   const lastViewedTask = lastViewedTaskId ? w[lastViewedTaskId] : undefined
-  const mainInert = mobileMenu || (detailActive && isMobileViewport)
+  const narrowPage = detailOpen ? 'detail' : onHome ? 'home' : 'list'
+  const mainInert = isMobileViewport && narrowPage !== 'list'
+  const syncState = (
+    <span
+      className={'sync-state' + (offline ? ' is-offline' : data?.conflict ? ' is-error' : '')}
+      role="status"
+      title={data?.initialized && !data.queue.length && !data.preferenceQueue?.length && !offline && !error ? '已同步' : '同步状态'}
+    >
+      {offline ? <CloudOff /> : <Cloud />}
+      {offline ? '离线 · 本机保存' : data?.conflict ? '同步冲突'
+        : data?.queue.length || data?.preferenceQueue?.length
+          ? ((data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)) + ' 项待同步'
+          : error ? '等待同步' : data?.initialized ? '已同步' : '正在连接'}
+    </span>
+  )
   const allTags = [...new Set(tasks.flatMap((t) => t.tags))].sort()
   const showEmptyDropGroups = dragPreview?.source.kind === 'task'
   const emptyState = !visible.length && !draft && !showEmptyDropGroups ? (
@@ -1663,88 +1778,77 @@ export function WorkspaceView({
       className={
         'workspace density-' + displayPrefs.density + (sidebarOpen ? '' : ' sidebar-collapsed') + (detailOpen ? ' with-details' : '')
       }
+      data-page={narrowPage}
       style={{ '--left-pane-width': `${leftWidth}px`, '--right-pane-width': `${rightWidth}px` } as CSSProperties}
       onTouchStart={(e) => {
-        if (mobileMenu || detailActive) return
         const touch = e.touches[0]
-        if (touch && touch.clientX <= 20) {
-          edgeTouchRef.current = { x: touch.clientX, y: touch.clientY }
-        } else {
-          edgeTouchRef.current = null
-        }
+        const target = e.target as Element
+        edgeTouchRef.current = isMobileViewport && !onHome && !modalOpen &&
+          e.touches.length === 1 && touch.clientX <= 20 &&
+          !target.closest('input, textarea, select, [contenteditable], button:not(.task-label)')
+          ? { x: touch.clientX, y: touch.clientY } : null
       }}
-      onTouchMove={(e) => {
+      onTouchEnd={(e) => {
         const start = edgeTouchRef.current
-        if (!start) return
-        const touch = e.touches[0]
-        if (!touch) return
-        const dx = touch.clientX - start.x
-        const dy = Math.abs(touch.clientY - start.y)
-        if (dx > 48 && dy < 36) {
-          edgeTouchRef.current = null
-          openMobileDrawer()
+        edgeTouchRef.current = null
+        const touch = e.changedTouches[0]
+        if (start && touch && !modalOpen && touch.clientX - start.x > 70 && Math.abs(touch.clientY - start.y) < 36) {
+          suppressLongPressClick.current = performance.now() + 350
+          navigation.back()
         }
       }}
-      onTouchEnd={() => {
-        edgeTouchRef.current = null
-      }}
+      onTouchCancel={() => { edgeTouchRef.current = null }}
     >
-      <button
-        type="button"
-        aria-label="关闭侧栏"
-        tabIndex={mobileMenu ? 0 : -1}
-        aria-hidden={!mobileMenu || undefined}
-        className={'scrim' + (mobileMenu ? ' visible' : '')}
-        onClick={() => setMobileMenu(false)}
-      />
       <div className="sidebar-column">
       <div className="sidebar-clip">
       <nav
         id="workspace-navigation"
-        className={'sidebar' + (mobileMenu ? ' visible' : '')}
+        className="sidebar"
         aria-label="工作区导航"
-        inert={(isMobileViewport ? !mobileMenu : !sidebarOpen) || undefined}
+        inert={(isMobileViewport ? !onHome : !sidebarOpen) || undefined}
       >
         <div className="brand-row">
           <Brand />
           <Button size="icon" variant="ghost" className="desktop-only" aria-label="收起侧栏"
             onClick={() => setDisplay('sidebar', 'closed')}><PanelLeftClose /></Button>
           <Button
+            type="button"
             size="icon"
-            variant="ghost"
             className="mobile-only"
-            onClick={() => setMobileMenu(false)}
-            aria-label="关闭导航"
+            disabled={!inbox}
+            onClick={e => { homeOrigin.current = e.currentTarget; quickAddFromHome() }}
+            aria-label="快速添加事项"
           >
-            <PanelLeftClose />
+            <Plus />
           </Button>
         </div>
         <button
           type="button"
+          ref={homeSearchRef}
           className="sidebar-search-trigger"
-          onClick={() => {
-            setMobileMenu(false)
+          onClick={e => {
+            if (onHome) homeOrigin.current = e.currentTarget
             setPalette(true)
           }}
         >
           <Search size={15} aria-hidden="true" />
-          <span>搜索或命令…</span>
+          <span><span className="desktop-only">搜索或命令…</span><span className="mobile-only">搜索任务、列表或命令…</span></span>
           <kbd className="desktop-only">Ctrl K</kbd>
         </button>
         <ScrollArea label="工作区导航" className="scroll-area-fill" viewportProps={{ className: 'nav-scroll', 'data-drag-scroll': true }} quickScroll>
         <div className="nav-group nav-block">
           <h2 className="sr-only">工作区</h2>
           {smart.map(({ id, name, Icon }) => {
-            const count = id !== 'done' ? tasks.filter((t) => matches(t, id, true)).length : 0
+            const count = id !== 'done' || isMobileViewport ? tasks.filter((t) => matches(t, id, true)).length : 0
             return (
               <button
-                className={'nav-item ' + (view === id ? 'active' : '')}
+                className={'nav-item ' + (!isMobileViewport && view === id ? 'active' : '')}
                 key={id}
-                onClick={() => pick(id)}
+                onClick={e => { if (onHome) homeOrigin.current = e.currentTarget; pick(id) }}
               >
                 <Icon />
                 <span>{name}</span>
-                {id !== 'done' && <small>{count}</small>}
+                {(id !== 'done' || isMobileViewport) && <small>{count}</small>}
               </button>
             )
           })}
@@ -1768,7 +1872,7 @@ export function WorkspaceView({
             const listCount = tasks.filter((t) => matches(t, l.inbox ? 'inbox' : l.id, true)).length
             return (
             <div
-              className={'list-nav ' + (selected?.id === l.id ? 'active' : '')}
+              className={'list-nav ' + (!isMobileViewport && selected?.id === l.id ? 'active' : '')}
               data-drop-task={l.id}
               data-sort-list={l.inbox ? undefined : l.id}
               data-drop-inside={insideTarget === l.id ? '' : undefined}
@@ -1780,11 +1884,13 @@ export function WorkspaceView({
               }}
               key={l.id}
             >
-              <button className="nav-item" data-drag-surface={l.inbox ? undefined : ''} onClick={() => pick(l.id)}>
+              <button className="nav-item" data-drag-surface={l.inbox ? undefined : ''}
+                onClick={e => { if (onHome) homeOrigin.current = e.currentTarget; pick(l.id) }}>
                 {l.inbox ? <Inbox /> : <FolderClosed />}
                 <span>{l.title}</span>
+                {listCount > 0 && <small className="list-count" aria-hidden="true">{listCount}</small>}
+                <ChevronRight className="nav-chevron mobile-only" aria-hidden="true" />
               </button>
-              {listCount > 0 && <small className="list-count" aria-hidden="true">{listCount}</small>}
             </div>
             )
           })}
@@ -1800,15 +1906,21 @@ export function WorkspaceView({
             </Tooltip>
           </header>
           {preferences.smartLists?.map(item => (
-            <div key={item.id} className={'list-nav ' + (view === item.id ? 'active' : '')}
+            <div key={item.id} className={'list-nav ' + (!isMobileViewport && view === item.id ? 'active' : '')}
               {...objectMenuHandlers({ kind: 'smart', id: item.id })}>
-              <button type="button" className="nav-item" onClick={() => pick(item.id)}>
+              <button type="button" className="nav-item"
+                onClick={e => { if (onHome) homeOrigin.current = e.currentTarget; pick(item.id) }}>
                 <ListFilter /><span>{item.title}</span>
+                {isMobileViewport && <small className="list-count" aria-hidden="true">{tasks.filter(t => matches(t, item.id, true)).length}</small>}
+                <ChevronRight className="nav-chevron mobile-only" aria-hidden="true" />
               </button>
             </div>
           ))}
         </div>
         </ScrollArea>
+        {onHome && (offline || data?.conflict || data?.queue.length || data?.preferenceQueue?.length || error) ? (
+          <div className="status-bar home-status">{syncState}</div>
+        ) : null}
         <div className="side-bottom">
           <button className="profile" onClick={() => setSettingsTab('通用')}>
             <UserAvatar user={user} className="avatar" />
@@ -1841,13 +1953,14 @@ export function WorkspaceView({
       </div>
       <main
         className="main"
+        data-filters={showFilters || undefined}
         inert={mainInert || undefined}
       >
-        <div className="main-dim" aria-hidden="true" />
         <header className="view-toolbar">
           <div className="heading">
             <div className="view-heading-start">
-            <Button className="mobile-only" size="icon" variant="ghost" aria-label="打开导航" onClick={openMobileDrawer}><Menu /></Button>
+            <Button className="mobile-only" size="icon" variant="ghost" aria-label="返回主屏"
+              onClick={() => navigation.back()}><ChevronLeft /></Button>
             {!sidebarOpen && (
               <Button className="desktop-only" size="icon" variant="ghost" aria-label="展开侧栏" aria-controls="workspace-navigation"
                 onClick={() => { setFocusMode(false); setDisplay('sidebar', 'open') }}><PanelLeftOpen /></Button>
@@ -1857,7 +1970,7 @@ export function WorkspaceView({
                 tabIndex: 0, 'aria-haspopup': 'menu', 'aria-expanded': menuList?.id === selected.id,
                 ...objectMenuHandlers({ kind: 'list', id: selected.id }),
               } as const : {})}>
-              <h1 title={name}>{name}</h1>
+              <h1 ref={viewHeadingRef} tabIndex={-1} title={name}>{name}</h1>
               {view === 'today' && <span className="date-line">
                 {Temporal.PlainDate.from(now).toLocaleString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}
               </span>}
@@ -1885,7 +1998,7 @@ export function WorkspaceView({
               variant="secondary"
               size="icon"
               aria-label="筛选"
-              className={'view-filter-btn' + (showFilters || tag ? ' is-filter-active' : '')}
+              className={'view-filter-btn' + (showFilters || tag || query.trim() ? ' is-filter-active' : '')}
               aria-expanded={showFilters}
               onClick={() => setShowFilters(!showFilters)}
             >
@@ -2164,17 +2277,7 @@ export function WorkspaceView({
         </div>
         </ScrollArea>
         <footer className="status-bar">
-          <span
-            className={'sync-state' + (offline ? ' is-offline' : data?.conflict ? ' is-error' : '')}
-            role="status"
-            title={data?.initialized && !data.queue.length && !data.preferenceQueue?.length && !offline && !error ? '已同步' : '同步状态'}
-          >
-            {offline ? <CloudOff /> : <Cloud />}
-            {offline ? '离线 · 本机保存' : data?.conflict ? '同步冲突'
-              : data?.queue.length || data?.preferenceQueue?.length
-                ? ((data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)) + ' 项待同步'
-                : error ? '等待同步' : data?.initialized ? '已同步' : '正在连接'}
-          </span>
+          {syncState}
         </footer>
       </main>
       {dragPreview && createPortal(
@@ -2195,10 +2298,11 @@ export function WorkspaceView({
             <CommandGroup heading="操作">
               {([
                 ['快速添加', () => {
-                  if (view === 'done') pick('inbox', () => openInlineDraft(null, null, inbox?.id))
+                  if (onHome) quickAddFromHome()
+                  else if (view === 'done') pick('inbox', () => openInlineDraft(null, null, inbox?.id))
                   else openDefaultDraft()
                 }],
-                ['搜索当前视图', focusSearch], ['快捷键', () => setHelp(true)],
+                ...(!onHome ? [['搜索当前视图', focusSearch] as const] : []), ['快捷键', () => setHelp(true)],
                 [focusMode ? '退出专注模式' : '专注模式', () => setFocusMode(value => !value)],
                 ['设置', () => setSettingsTab('通用')],
               ] as const).map(([label, action]) => <CommandItem key={label} onSelect={() => { setPalette(false); action() }}>{label}</CommandItem>)}
@@ -2291,7 +2395,7 @@ export function WorkspaceView({
         <div className="detail-unsaved-actions">
           <Button size="small" variant="danger" onClick={() => {
             updatePreferences({ smartList: { id: removingSmart.id, remove: true } })
-            if (view === removingSmart.id) pick('inbox')
+            if (view === removingSmart.id) leaveRemovedList()
             setRemovingSmart(null)
           }}>确认移除</Button>
           <Button size="small" variant="ghost" onClick={() => setRemovingSmart(null)}>取消</Button>
@@ -2316,7 +2420,8 @@ export function WorkspaceView({
           notice={feedback}
           offline={offline}
           closing={detailClosing}
-          close={closeDetail}
+          close={navigation.page.kind === 'detail' ? () => navigation.back('list') : closeDetail}
+          back={isMobileViewport ? () => navigation.back() : undefined}
           open={(next) => openTarget(next)}
           onToggleTask={(t, completed) => void handleToggleTask(t, completed)}
           onBeforeReorder={captureForFlip}
@@ -2346,6 +2451,7 @@ export function WorkspaceView({
           save={dispatch}
           listId={selected?.id || inbox?.id || ''}
           pick={pick}
+          leaveRemovedList={leaveRemovedList}
           shift={shift}
         />
       )}
@@ -2358,6 +2464,7 @@ function CollectionDialog({
   save,
   listId,
   pick,
+  leaveRemovedList,
   shift,
 }: {
   value: Collection
@@ -2365,6 +2472,7 @@ function CollectionDialog({
   save: (c: Input) => Promise<boolean>
   listId: string
   pick: (v: string) => void
+  leaveRemovedList: () => void
   shift: (r: Entity, d: number) => Promise<void>
 }) {
   const { row, kind, intent } = value,
@@ -2434,7 +2542,7 @@ function CollectionDialog({
               variant="danger"
               onClick={async () => {
                 if (await save({ action: 'remove', id: row.id, kind })) {
-                  if (kind === 'list' && row.id === listId) pick('inbox')
+                  if (kind === 'list' && row.id === listId) leaveRemovedList()
                   close()
                 } else setError('删除失败，请重试。')
               }}

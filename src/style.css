@@ -1405,10 +1405,6 @@
 .workspace.with-details .main {
   padding-right: 4px;
 }
-.main-dim {
-  display: none;
-}
-
 .view-toolbar {
   container-type: inline-size;
   flex: none;
@@ -3092,8 +3088,7 @@
 }
 
 /* Responsive Breakpoints */
-.mobile-only,
-.scrim {
+.mobile-only {
   display: none;
 }
 
@@ -3188,69 +3183,144 @@
     --task-indent-step: 10px;
     --task-row-gap: 4px;
   }
-  .main {
-    height: 100dvh;
-    padding: 0 6px;
-  }
-  .workspace.with-details .main {
-    transform: translateX(-18%);
-  }
-  .workspace.with-details .main-dim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 10;
-    background: #000;
-    opacity: 0.14;
-    pointer-events: none;
-  }
   .mobile-only {
     display: inline-flex;
   }
-  .sidebar-column, .sidebar-clip { display: contents; }
-  .sidebar {
-    position: fixed;
-    z-index: 16;
-    inset: 0 auto 0 0;
-    width: min(84vw, 300px);
-    padding-top: env(safe-area-inset-top);
-    transform: translateX(-100%);
-    visibility: hidden;
-    box-shadow: var(--overlay-shadow);
-    transition:
-      transform var(--d-panel) var(--ease-out),
-      visibility 0s linear var(--d-panel);
-  }
-  .sidebar.visible {
-    transform: translateX(0);
-    visibility: visible;
-    transition:
-      transform var(--d-panel) var(--ease-out),
-      visibility 0s linear 0s;
-  }
-  .scrim {
-    display: block;
-    position: fixed;
-    z-index: 15;
+
+  .workspace .sidebar-column,
+  .workspace .main,
+  .workspace .details-column {
+    position: absolute;
     inset: 0;
-    background: rgb(0 0 0 / 0.48);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--d-panel) var(--ease-out);
+    width: 100%;
+    visibility: hidden;
+    transition: transform var(--d-panel) var(--ease-out), visibility 0s linear var(--d-panel);
   }
-  .scrim.visible {
-    opacity: 1;
-    pointer-events: auto;
+  .workspace[data-page='home'] .sidebar-column,
+  .workspace:not([data-page='home']) .main,
+  .workspace[data-page='detail'] .details-column {
+    visibility: visible;
+    transition-delay: 0s;
+  }
+  .workspace .sidebar-column { transform: translateX(-18%); }
+  .workspace[data-page='home'] .sidebar-column { transform: translateX(0); }
+  .workspace .main { z-index: 1; }
+  .workspace[data-page='home'] .main { transform: translateX(100%); }
+  .workspace[data-page='detail'] .main { transform: translateX(-18%); }
+
+  .sidebar {
+    width: 100%;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .sidebar .brand-row {
+    height: 64px;
+    padding-inline: 16px;
+  }
+  .sidebar-search-trigger {
+    height: 44px;
+    margin: 0 16px 16px;
+  }
+  .sidebar-search-trigger > span { display: flex; }
+  .nav-scroll {
+    padding: 0 16px 16px;
+    gap: 20px;
+    overscroll-behavior: contain;
+  }
+  .nav-group { gap: 0; }
+  .nav-group.nav-block {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0;
+    background: transparent;
+  }
+  .nav-block > .nav-item {
+    min-height: 54px;
+    border-radius: 12px;
+    background: var(--surface-raised);
+  }
+  .nav-block > .nav-item > svg { color: var(--accent-text); }
+  .nav-group header {
+    min-height: 44px;
+    padding: 0 0 0 2px;
+  }
+  .nav-group h2 { font-size: 13px; }
+  .nav-group header button {
+    width: 44px;
+    height: 44px;
+  }
+  .nav-item {
+    min-height: 50px;
+    gap: 8px;
+    padding-inline: 12px;
+    font-size: 14px;
+  }
+  .nav-item > svg { flex: none; }
+  .list-nav {
+    border-radius: 0;
+    background: var(--surface-raised);
+  }
+  .list-nav:first-of-type { border-radius: 12px 12px 0 0; }
+  .list-nav:last-child { border-radius: 0 0 12px 12px; }
+  .list-nav:first-of-type:last-child { border-radius: 12px; }
+  .list-nav .nav-item { border-radius: inherit; }
+  .side-bottom {
+    height: 60px;
+    margin-inline: 16px;
+    padding-inline: 0;
+  }
+  .home-status { height: 24px; padding-inline: 18px; }
+  .profile { min-height: 44px; }
+
+  .sidebar .button.icon,
+  .view-toolbar .button.mobile-only,
+  .details .panel-title .button {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .workspace .main,
+  .workspace.with-details .main {
+    padding: env(safe-area-inset-top) calc(6px + env(safe-area-inset-right))
+      env(safe-area-inset-bottom) calc(6px + env(safe-area-inset-left));
   }
   .view-toolbar {
-    height: 52px;
+    height: auto;
+    min-height: 56px;
     padding: 0 4px;
   }
-  .view-search {
-    display: none;
+  .workspace .heading {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: 4px;
+    row-gap: 0;
+    padding-block: 6px;
   }
-  .toolbar-add-btn {
-    width: 34px;
+  .view-heading-start { gap: 4px; }
+  .heading-copy { display: block; }
+  .heading-copy .date-line { font-size: 11px; }
+  .view-heading-search { display: contents; }
+  .view-heading-search .view-search { display: none; }
+  .main[data-filters] .view-search {
+    display: flex;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    height: 44px;
+    margin-top: 6px;
+  }
+  .view-heading-search .view-filter-btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .view-heading-actions {
+    grid-column: 3;
+    grid-row: 1;
+    gap: 4px;
+  }
+  .view-heading-search .view-filter-btn,
+  .view-heading-actions .toolbar-add-btn {
+    min-width: 44px;
+    min-height: 44px;
     padding: 0;
   }
   .canvas-scroll-area {
@@ -3262,7 +3332,16 @@
   .task-section {
     padding: 8px;
   }
-  .details-column, .details { width: 100%; }
+  .workspace .details-column { box-shadow: none; }
+  .details {
+    width: 100%;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .details .panel-title {
+    justify-content: flex-start;
+    padding-inline: 10px;
+    gap: 6px;
+  }
   .progress-ring,
   .disclosure {
     min-width: 40px;
@@ -3410,15 +3489,11 @@
     transition-duration: 80ms;
   }
   .workspace,
-  .sidebar,
-  .details-column,
-  .scrim {
+  .workspace .sidebar-column,
+  .workspace .details-column {
     transition: none;
   }
   .collapsible-inner {
-    transform: none;
-  }
-  .workspace.with-details .main {
     transform: none;
   }
   .modal[data-state='open'],
@@ -3429,6 +3504,14 @@
   .modal[data-state='closed'] {
     animation-name: fade-out;
     animation-duration: 80ms;
+  }
+}
+
+@media (max-width: 680px) and (prefers-reduced-motion: reduce) {
+  .workspace .sidebar-column,
+  .workspace .main,
+  .workspace .details-column {
+    transition: none;
   }
 }
 

@@ -156,7 +156,7 @@ try {
   )
   // Persistence across a second browser session, including the current half-complete group.
   const mobile = await browser.newContext({
-    viewport: { width: 390, height: 844 },
+    viewport: { width: 375, height: 812 },
     locale: 'zh-CN',
     isMobile: true,
     hasTouch: true,
@@ -164,14 +164,38 @@ try {
     reducedMotion: 'reduce',
   })
   const phone = await mobile.newPage()
+  phone.on('pageerror', (e) => errors.push(e.message))
   const mobileOrigin = 'http://localhost:' + port
   await phone.goto(mobileOrigin)
   await phone.getByLabel('用户名').fill('Tester')
   await phone.getByLabel('密码', { exact: true }).fill('Test-Only-Password')
   await phone.getByRole('button', { name: '登录', exact: true }).click()
+  const phoneHome = phone.getByRole('navigation', { name: '工作区导航' })
+  const phoneInbox = phoneHome.getByRole('button', { name: '收件箱', exact: true })
+  const phoneDraft = phone.getByRole('textbox', { name: '行内新建事项' })
+  const phoneBack = phone.getByRole('button', { name: '返回主屏' })
+  const detailBack = phone.getByRole('button', { name: '返回上一级' })
+  await expect(phoneHome).toBeVisible()
+  await expect(phone.getByRole('heading', { name: '收件箱' })).toBeHidden()
+  await phoneHome.getByRole('button', { name: '快速添加事项' }).tap()
+  await expect(phoneDraft).toBeFocused()
+  await expect(phone.getByRole('heading', { name: '收件箱' })).toBeVisible()
+  await phoneDraft.press('Escape')
+  await phoneBack.tap()
+  await expect(phoneHome.getByRole('button', { name: '快速添加事项' })).toBeFocused()
+  await phoneInbox.tap()
   await expect(phone.getByText('1/2', { exact: true })).toBeVisible()
-  await phone.getByRole('button', { name: '打开导航' }).click()
-  await phone.getByRole('button', { name: '新建列表' }).click()
+  await phone.evaluate(() => history.back())
+  await expect(phoneInbox).toBeFocused()
+  await phone.evaluate(() => history.forward())
+  await expect(phone.getByRole('heading', { name: '收件箱' })).toBeVisible()
+  await phone.reload()
+  await expect(phoneHome).toBeVisible()
+  if (process.env.PREVIEW_DIR) {
+    await expect(phoneHome.getByRole('button', { name: '快速添加事项' })).toBeEnabled()
+    await phone.screenshot({ path: join(process.env.PREVIEW_DIR, 'mobile-home.png') })
+  }
+  await phoneHome.getByRole('button', { name: '新建列表' }).click()
   await phone.getByLabel('列表名称').fill('周末')
   await phone.getByRole('button', { name: '保存列表' }).click()
   await expect(
@@ -186,12 +210,10 @@ try {
       path: join(process.env.PREVIEW_DIR, 'mobile.png'),
     })
   }
-  await phone.getByRole('button', { name: '视图选项' }).click()
-  await phone.getByRole('menuitem', { name: '添加分区' }).click()
+  await phone.getByRole('button', { name: '新建分区' }).click()
   await phone.getByLabel('分区名称').fill('出发前')
   await phone.getByRole('button', { name: '保存分区' }).click()
   await phone.locator('.section-blank-add').tap()
-  const phoneDraft = phone.getByRole('textbox', { name: '行内新建事项' })
   await phoneDraft.fill('查看车次')
   await phoneDraft.press('Enter')
   await phoneDraft.press('Escape')
@@ -201,7 +223,7 @@ try {
   await phone.getByLabel('提醒时间').fill('2030-04-09T08:15')
   await phone.getByText('更多属性', { exact: true }).click()
   await phone.getByLabel('地点', { exact: true }).fill('成都')
-  await phone.getByLabel('标签', { exact: true }).fill('出行，周末')
+  await phone.getByLabel('标签', { exact: true }).fill('#出行 #周末')
   await phone.getByLabel('标签', { exact: true }).blur()
   await expect
     .poll(async () => (await invoke(ro, 'search_tasks', { tag: '出行' })).total)
@@ -214,25 +236,37 @@ try {
   await expect(phone.getByLabel('标题', { exact: true })).toHaveValue(
     '查看车次',
   )
-  await phone.getByRole('button', { name: '关闭详情' }).tap()
-  await phone.getByRole('button', { name: '添加事项', exact: true }).tap()
-  await phoneDraft.fill('候车')
-  await phoneDraft.press('Enter')
-  await phoneDraft.press('Escape')
-  const parent = phone.locator('[data-task-row]').filter({ hasText: '候车' })
-  const child = phone.locator('[data-task-row="' + trip.id + '"]')
-  const fromTouch = await child.locator('.task-name').boundingBox()
-  const toTouch = await parent.boundingBox()
+  await phone.getByLabel('标题', { exact: true }).fill('')
+  await phone.evaluate(() => history.back())
+  await expect(phone.getByText('标题不能为空', { exact: true })).toBeVisible()
+  await phone.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(phone.getByLabel('标题', { exact: true })).toHaveValue('')
+  await detailBack.tap()
+  await phone.getByRole('button', { name: '放弃修改' }).click()
+  await expect(phone.getByRole('heading', { name: '周末' })).toBeVisible()
+  await phoneBack.tap()
+  await expect(phoneHome).toBeVisible()
+  await phoneInbox.tap()
+  await phone.getByRole('button', { name: '本机旅行计划', exact: true }).tap()
+  const detail = phone.getByRole('complementary', { name: '事项详情' })
+  await detail.getByRole('button', { name: '收拾行李', exact: true }).tap()
+  await expect(detail.getByLabel('标题', { exact: true })).toHaveValue('收拾行李')
+  await phone.setViewportSize({ width: 800, height: 812 })
+  await expect(detail.getByLabel('标题', { exact: true })).toHaveValue('收拾行李')
+  await phone.setViewportSize({ width: 375, height: 812 })
+  await detailBack.tap()
+  await expect(detail.getByLabel('标题', { exact: true })).toHaveValue('本机旅行计划')
+  await detailBack.tap()
+  await expect(phone.getByRole('heading', { name: '收件箱' })).toBeVisible()
+
   const cdp = await mobile.newCDPSession(phone)
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
   })
-  await touch('touchStart', fromTouch.x + 8, fromTouch.y + fromTouch.height / 2)
-  await expect(phone.locator('.drag-preview')).toHaveText('查看车次')
-  await touch('touchMove', toTouch.x + 80, toTouch.y + toTouch.height / 2)
-  await expect(parent).toHaveAttribute('data-drop-inside', '')
+  await touch('touchStart', 4, 400)
+  await touch('touchMove', 100, 401)
   await touch('touchEnd')
-  await expect(child).toHaveAttribute('data-parent-id', await parent.getAttribute('data-task-row'))
+  await expect(phoneHome).toBeVisible()
   await cdp.detach()
   // Motion-enabled smoke test: expand subtree, complete with toast, undo, detail breadcrumbs & autosave.
   const motionContext = await browser.newContext({

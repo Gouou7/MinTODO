@@ -505,7 +505,7 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">启动时打开</span>
                         <span className="settings-help">
-                          打开 MinTODO 后默认进入的视图
+                          设置宽屏启动时打开的视图。窄屏启动时显示主屏。
                         </span>
                       </div>
                       <div className="settings-item-control">
