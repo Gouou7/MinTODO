@@ -1748,18 +1748,25 @@ export function WorkspaceView({
   const lastViewedTask = lastViewedTaskId ? w[lastViewedTaskId] : undefined
   const narrowPage = detailOpen ? 'detail' : onHome ? 'home' : 'list'
   const mainInert = isMobileViewport && narrowPage !== 'list'
+  const pendingCount = (data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)
+  const isSynced = Boolean(data?.initialized && !pendingCount && !offline && !error && !data?.conflict)
+  const syncLabel = offline ? '离线 · 本机保存' : data?.conflict ? '同步冲突'
+    : pendingCount ? pendingCount + ' 项待同步'
+      : error ? '等待同步' : data?.initialized ? '已同步' : '正在连接'
   const syncState = (
-    <span
-      className={'sync-state' + (offline ? ' is-offline' : data?.conflict ? ' is-error' : '')}
-      role="status"
-      title={data?.initialized && !data.queue.length && !data.preferenceQueue?.length && !offline && !error ? '已同步' : '同步状态'}
-    >
-      {offline ? <CloudOff /> : <Cloud />}
-      {offline ? '离线 · 本机保存' : data?.conflict ? '同步冲突'
-        : data?.queue.length || data?.preferenceQueue?.length
-          ? ((data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)) + ' 项待同步'
-          : error ? '等待同步' : data?.initialized ? '已同步' : '正在连接'}
-    </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className={'sync-state' + (isSynced ? ' is-synced' : '') + (offline ? ' is-offline' : data?.conflict ? ' is-error' : '')}
+          role="status"
+          aria-label={syncLabel}
+        >
+          {offline ? <CloudOff aria-hidden="true" /> : <Cloud aria-hidden="true" />}
+          {!isSynced && <span>{offline ? '离线' : syncLabel}</span>}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{syncLabel}</TooltipContent>
+    </Tooltip>
   )
   const allTags = [...new Set(tasks.flatMap((t) => t.tags))].sort()
   const showEmptyDropGroups = dragPreview?.source.kind === 'task'
@@ -1811,16 +1818,18 @@ export function WorkspaceView({
           <Brand />
           <Button size="icon" variant="ghost" className="desktop-only" aria-label="收起侧栏"
             onClick={() => setDisplay('sidebar', 'closed')}><PanelLeftClose /></Button>
-          <Button
-            type="button"
-            size="icon"
-            className="mobile-only"
-            disabled={!inbox}
-            onClick={e => { homeOrigin.current = e.currentTarget; quickAddFromHome() }}
-            aria-label="快速添加事项"
-          >
-            <Plus />
-          </Button>
+          <div className="brand-row-actions mobile-only">
+            {syncState}
+            <Button
+              type="button"
+              size="icon"
+              disabled={!inbox}
+              onClick={e => { homeOrigin.current = e.currentTarget; quickAddFromHome() }}
+              aria-label="快速添加事项"
+            >
+              <Plus />
+            </Button>
+          </div>
         </div>
         <button
           type="button"
@@ -1839,7 +1848,7 @@ export function WorkspaceView({
         <div className="nav-group nav-block">
           <h2 className="sr-only">工作区</h2>
           {smart.map(({ id, name, Icon }) => {
-            const count = id !== 'done' || isMobileViewport ? tasks.filter((t) => matches(t, id, true)).length : 0
+            const count = tasks.filter((t) => matches(t, id, true)).length
             return (
               <button
                 className={'nav-item ' + (!isMobileViewport && view === id ? 'active' : '')}
@@ -1848,7 +1857,7 @@ export function WorkspaceView({
               >
                 <Icon />
                 <span>{name}</span>
-                {(id !== 'done' || isMobileViewport) && <small>{count}</small>}
+                <small>{count}</small>
               </button>
             )
           })}
@@ -1918,9 +1927,6 @@ export function WorkspaceView({
           ))}
         </div>
         </ScrollArea>
-        {onHome && (offline || data?.conflict || data?.queue.length || data?.preferenceQueue?.length || error) ? (
-          <div className="status-bar home-status">{syncState}</div>
-        ) : null}
         <div className="side-bottom">
           <button className="profile" onClick={() => setSettingsTab('通用')}>
             <UserAvatar user={user} className="avatar" />
@@ -2006,6 +2012,7 @@ export function WorkspaceView({
             </Button>
             </div>
             <div className="view-heading-actions">
+            {syncState}
             {selected && (
               <Button variant="secondary" size="small" className="toolbar-add-btn"
                 aria-label="新建分区" title="新建分区" onClick={() => setManage({ kind: 'section' })}>
@@ -2276,9 +2283,6 @@ export function WorkspaceView({
           )}
         </div>
         </ScrollArea>
-        <footer className="status-bar">
-          {syncState}
-        </footer>
       </main>
       {dragPreview && createPortal(
         <div className="drag-overlay" aria-hidden="true">

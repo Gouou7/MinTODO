@@ -13,12 +13,12 @@
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 :root {
-  --scroll-idle: light-dark(#26322d66, #e3f4e875);
-  --scroll-active: light-dark(#26322da3, #e3f4e8a8);
-  --scroll-pressed: light-dark(#22332bd6, #effdf1e0);
-  --scroll-track: light-dark(#243d2918, #d6f4df20);
-  --scroll-bubble: light-dark(#20392d, #dbf6e6);
-  --scroll-bubble-text: light-dark(#f3fcf7, #142b1d);
+  --scroll-idle: light-dark(#26262666, #e8e8e875);
+  --scroll-active: light-dark(#262626a3, #e8e8e8a8);
+  --scroll-pressed: light-dark(#242424d6, #f2f2f2e0);
+  --scroll-track: light-dark(#26262618, #e8e8e820);
+  --scroll-bubble: light-dark(#262626, #ebebeb);
+  --scroll-bubble-text: light-dark(#f5f5f5, #1a1a1a);
 }
 
 @media (forced-colors: none) and (not (prefers-contrast: more)) {
@@ -204,20 +204,21 @@
   color-scheme: light dark;
   --radius: 0.625rem;
 
-  /* Color-block 4-tier surface palette (Light L0–L3) */
+  /* Color-block 4-tier neutral gray surface palette (Light L0–L3) */
   --surface: #ffffff;
-  --chrome: #eff1f2;
-  --sidebar: #eff1f2;
-  --surface-block: #e5e8ea;
-  --surface-section: #f4f6f7;
-  --surface-pill: #dce0e3;
-  --surface-row-active: #e6eaed;
+  --chrome: #f0f0f0;
+  --sidebar: #f0f0f0;
+  --surface-block: #e6e6e6;
+  --surface-section: #f7f7f7;
+  --surface-pill: #dcdcdc;
+  --surface-row-active: #e6e6e6;
   --surface-raised: #ffffff;
-  --surface-input: #e3e6e8;
-  --surface-input-inset: #f2f4f6;
-  --control-bg: #e6e9ec;
-  --control-hover: #d8dde1;
-  --chip-bg: #e5e8ea;
+  --surface-input: #e6e6e6;
+  --surface-input-inset: #f0f0f0;
+  --control-bg: #e6e6e6;
+  --control-hover: #d8d8d8;
+  --chip-bg: #e6e6e6;
+  --list-divider: #d4d4d4;
 
   --text-strong: #161819;
   --text: #2e3234;
@@ -236,13 +237,13 @@
   --warning-bg: #fff3d1;
   --warning-text: #8a5d00;
 
-  /* Settings shell tokens (Light) */
-  --settings-outer: #eaecef;
-  --settings-well: #f4f5f6;
+  /* Settings shell tokens (Light, pure neutral gray) */
+  --settings-outer: #f0f0f0;
+  --settings-well: #fafafa;
   --settings-card: #ffffff;
-  --settings-sub: #f0f2f4;
-  --settings-nav-active: #ffffff;
-  --settings-control: #e6e9ec;
+  --settings-sub: #f0f0f0;
+  --settings-nav-active: #dcdcdc;
+  --settings-control: #e6e6e6;
 
   /* Toast & Shadows (Light) */
   --toast-info-bg: #ffffff;
@@ -301,16 +302,17 @@
     --surface: #161616;
     --chrome: #1e1e1e;
     --sidebar: #1e1e1e;
-    --surface-block: #242424;
+    --surface-block: #262626;
     --surface-section: #1e1e1e;
     --surface-pill: #2f2f2f;
     --surface-row-active: #2a2a2a;
-    --surface-raised: #222222;
+    --surface-raised: #262626;
     --surface-input: #282828;
     --surface-input-inset: #161616;
-    --control-bg: #313131;
-    --control-hover: #3b3b3b;
+    --control-bg: #333333;
+    --control-hover: #3d3d3d;
     --chip-bg: #2b2b2b;
+    --list-divider: #393939;
 
     --text-strong: #f3f4f4;
     --text: #d8dada;
@@ -329,12 +331,12 @@
     --warning-bg: #362e18;
     --warning-text: #f4dc8a;
 
-    --settings-outer: #191919;
-    --settings-well: #1f1f1f;
-    --settings-card: #272727;
-    --settings-sub: #1d1d1d;
-    --settings-nav-active: #2a2a2a;
-    --settings-control: #323232;
+    --settings-outer: #1e1e1e;
+    --settings-well: #202020;
+    --settings-card: #282828;
+    --settings-sub: #1e1e1e;
+    --settings-nav-active: #2f2f2f;
+    --settings-control: #333333;
 
     --toast-info-bg: #272727;
     --toast-info-icon-bg: #1d3329;
@@ -353,16 +355,17 @@
   --surface: #161616;
   --chrome: #1e1e1e;
   --sidebar: #1e1e1e;
-  --surface-block: #242424;
+  --surface-block: #262626;
   --surface-section: #1e1e1e;
   --surface-pill: #2f2f2f;
   --surface-row-active: #2a2a2a;
-  --surface-raised: #222222;
+  --surface-raised: #262626;
   --surface-input: #282828;
   --surface-input-inset: #161616;
-  --control-bg: #313131;
-  --control-hover: #3b3b3b;
+  --control-bg: #333333;
+  --control-hover: #3d3d3d;
   --chip-bg: #2b2b2b;
+  --list-divider: #393939;
 
   --text-strong: #f3f4f4;
   --text: #d8dada;
@@ -381,12 +384,12 @@
   --warning-bg: #362e18;
   --warning-text: #f4dc8a;
 
-  --settings-outer: #191919;
-  --settings-well: #1f1f1f;
-  --settings-card: #272727;
-  --settings-sub: #1d1d1d;
-  --settings-nav-active: #2a2a2a;
-  --settings-control: #323232;
+  --settings-outer: #1e1e1e;
+  --settings-well: #202020;
+  --settings-card: #282828;
+  --settings-sub: #1e1e1e;
+  --settings-nav-active: #2f2f2f;
+  --settings-control: #333333;
 
   --toast-info-bg: #272727;
   --toast-info-icon-bg: #1d3329;
@@ -1237,9 +1240,28 @@
   gap: 3px;
 }
 .nav-group.nav-block {
-  padding: 6px;
-  border-radius: 12px;
-  background: var(--surface-block);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.nav-block > .nav-item {
+  min-height: 42px;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: var(--surface-raised);
+}
+.nav-block > .nav-item > svg {
+  color: var(--accent-text);
+  flex: none;
+}
+.nav-block > .nav-item.active {
+  background: var(--surface-pill);
+  color: var(--text-strong);
+  font-weight: 600;
 }
 .nav-group h2 {
   color: var(--muted);
@@ -1396,7 +1418,7 @@
   min-width: 0;
   min-height: 0;
   height: 100dvh;
-  padding: 0 8px 0 4px;
+  padding: 0 8px 12px 4px;
   background: var(--chrome);
   position: relative;
   overflow: hidden;
@@ -1525,31 +1547,52 @@
 }
 .canvas.is-empty { padding-block: 16px; }
 
-.status-bar {
-  flex: none;
-  height: 34px;
-  padding: 0 12px;
-  display: flex;
+.sync-state {
+  display: inline-flex;
   align-items: center;
-  font-size: 11px;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: var(--surface-raised);
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--muted);
+  white-space: nowrap;
+  flex: none;
 }
-.status-bar .sync-state {
-  gap: 6px;
-  font-size: 11px;
+.sync-state.is-synced {
+  padding: 0;
+  width: 32px;
 }
-.status-bar .sync-state svg {
-  width: 13px;
-  height: 13px;
+.sync-state svg {
+  width: 15px;
+  height: 15px;
   color: var(--accent);
+  flex: none;
 }
-.status-bar .sync-state.is-offline svg,
-.status-bar .sync-state.is-offline {
+.sync-state.is-offline {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  padding: 0 9px;
+}
+.sync-state.is-offline svg {
   color: var(--warning-text);
 }
-.status-bar .sync-state.is-error svg,
-.status-bar .sync-state.is-error {
+.sync-state.is-error {
+  background: var(--danger-soft);
   color: var(--danger);
+  padding: 0 9px;
+}
+.sync-state.is-error svg {
+  color: var(--danger);
+}
+.brand-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .filters {
   gap: 10px;
@@ -2605,7 +2648,7 @@
   font-weight: 600;
 }
 .settings-tabs button[data-active] svg {
-  color: var(--accent);
+  color: var(--muted);
 }
 @media (hover: hover) {
   .settings-tabs button:not([data-active]):hover {
@@ -2623,6 +2666,15 @@
   width: 100%;
   justify-content: flex-start;
   padding-inline: 12px;
+}
+.settings-logout-section .button.danger {
+  background: transparent;
+  color: var(--danger);
+}
+@media (hover: hover) {
+  .settings-logout-section .button.danger:hover {
+    background: var(--danger-soft);
+  }
 }
 .settings-main {
   grid-area: main;
@@ -2878,20 +2930,30 @@
   gap: 8px;
 }
 .settings-list {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 .settings-list-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 13px 15px;
-  border-radius: 11px;
-  background: var(--settings-sub);
+  padding: 13px 0;
+  border-radius: 0;
+  background: transparent;
+}
+.settings-list-row + .settings-list-row {
+  border-top: 1px solid var(--list-divider);
+}
+.settings-list-row:first-child {
+  padding-top: 4px;
+}
+.settings-list-row:last-child {
+  padding-bottom: 2px;
 }
 .settings-list-row.is-highlighted {
-  background: var(--surface-pill);
+  background: transparent;
 }
 .settings-list-icon {
   width: 24px;
@@ -2902,7 +2964,7 @@
   flex: none;
 }
 .settings-list-row.is-highlighted .settings-list-icon {
-  color: var(--accent-text);
+  color: var(--muted);
 }
 .settings-list-details {
   flex: 1 1 180px;
@@ -2930,6 +2992,15 @@
   gap: 6px;
   margin-left: auto;
   flex: none;
+}
+.settings-list-actions .button.danger {
+  background: var(--settings-control);
+  color: var(--danger);
+}
+@media (hover: hover) {
+  .settings-list-actions .button.danger:hover {
+    background: var(--control-hover);
+  }
 }
 .settings-pill {
   padding: 2px 7px;

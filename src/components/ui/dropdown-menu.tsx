@@ -74,7 +74,7 @@ function DropdownMenuItem({
       data-variant={variant}
       className={cn(
         menuRow,
-        "data-[inset]:pl-8 data-[variant=destructive]:mt-1 data-[variant=destructive]:bg-[var(--danger-soft)] data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-[var(--danger-soft-hover)] data-[variant=destructive]:focus:text-destructive [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!",
+        "data-[inset]:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-[var(--danger-soft)] data-[variant=destructive]:focus:text-destructive [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!",
         className
       )}
       {...props}
