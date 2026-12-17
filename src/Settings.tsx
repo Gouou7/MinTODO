@@ -4,6 +4,7 @@ import {
   Bell,
   BellOff,
   Check,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -83,6 +84,14 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from './components/ui/alert-dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './components/ui/dropdown-menu'
 import { resolveCompletedVisibility, summarizeDeviceLabel, type CompletedVisibility, type PreferenceChange, type Preferences, type TrashRetention } from '../shared/preferences'
 import { useLanguage, type LanguagePreference } from './lib/i18n'
 import { ScrollArea } from './components/ScrollArea'
@@ -191,6 +200,7 @@ export function Settings({
     localPending: number
     localConflict: boolean
   } | null>(null)
+  const [archiveDays, setArchiveDays] = useState<number | null>(null)
   const { preference: language, setPreference: setLanguage, t } = useLanguage()
 
   const call = useCallback(
@@ -439,11 +449,11 @@ export function Settings({
     setPendingImport(null)
     setNotice(
       current.mode === 'replace'
-        ? t('已从备份完整恢复 {{lists}} 个列表、{{tasks}} 项事项。', {
+        ? t('已从备份完整恢复 {lists} 个列表、{tasks} 项事项。', {
             lists: res.stats.lists,
             tasks: res.stats.tasks,
           })
-        : t('已合并导入 {{lists}} 个列表、{{tasks}} 项事项。', {
+        : t('已合并导入 {lists} 个列表、{tasks} 项事项。', {
             lists: res.stats.lists,
             tasks: res.stats.tasks,
           }),
@@ -939,52 +949,101 @@ export function Settings({
                     </div>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">{t('清理久远已完成事项')}</span>
+                        <span className="settings-item-title">{t('清理历史已完成事项')}</span>
                         <span className="settings-help">
-                          {t('将 90 天前已完成的整组任务移入回收站（30 天内可恢复）')}
+                          {preferences.trashRetention === 'off'
+                            ? t('移除指定时间前已完成的整组任务')
+                            : t('将指定时间前已完成的整组任务移入回收站')}
                         </span>
                       </div>
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
                           <Button size="small" variant="secondary" disabled={busy}>
-                            {t('清理 90 天前已完成')}
+                            <Trash2 size={14} />
+                            {t('清理历史事项')}
+                            <ChevronDown size={14} />
                           </Button>
-                        </AlertDialogTrigger>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="min-w-[11.5rem]">
+                          <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+                            {t('选择清理时间范围')}
+                          </DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          {([30, 60, 90, 180, 365] as const).map((days) => (
+                            <DropdownMenuItem
+                              key={days}
+                              onSelect={() => setArchiveDays(days)}
+                            >
+                              {t('清理 {days} 天前已完成', { days })}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      <AlertDialog
+                        open={archiveDays !== null}
+                        onOpenChange={(open) => {
+                          if (!open && !busy) setArchiveDays(null)
+                        }}
+                      >
                         <AlertDialogContent className="confirm-dialog-modal">
-                          <DangerConfirmContent
-                            titleNode={<AlertDialogTitle className="confirm-dialog-title">{t('清理 90 天前已完成事项？')}</AlertDialogTitle>}
-                            descriptionNode={
-                              <AlertDialogDescription className="confirm-dialog-desc">
-                                {t('仅清理整组均已完成且完成时间早于 90 天前的任务。清理后可在回收站保留 30 天。')}
-                              </AlertDialogDescription>
-                            }
-                            banner={t('清理后的事项将在回收站保留 30 天，期间可随时恢复')}
-                            footer={
-                              <>
-                                <AlertDialogCancel className="confirm-dialog-cancel">{t('取消')}</AlertDialogCancel>
-                                <AlertDialogAction
-                                  className="confirm-dialog-submit"
-                                  onClick={() =>
-                                    void run(async () => {
-                                      const res = await call<{ archived: number }>(
-                                        '/account/archive-completed',
-                                        'POST',
-                                        { olderThanDays: 90 },
-                                      )
-                                      await sync(user.id)
-                                      setNotice(
-                                        res.archived
-                                          ? `已将 ${res.archived} 组久远已完成事项移入回收站。`
-                                          : '没有早于 90 天的已完成事项需要清理。',
-                                      )
-                                    })
-                                  }
-                                >
-                                  {t('确认清理')}
-                                </AlertDialogAction>
-                              </>
-                            }
-                          />
+                          {archiveDays !== null && (
+                            <DangerConfirmContent
+                              titleNode={
+                                <AlertDialogTitle className="confirm-dialog-title">
+                                  {t('清理 {days} 天前已完成事项？', { days: archiveDays })}
+                                </AlertDialogTitle>
+                              }
+                              descriptionNode={
+                                <AlertDialogDescription className="confirm-dialog-desc">
+                                  {t('仅清理整组均已完成且完成时间早于 {days} 天前的任务。', {
+                                    days: archiveDays,
+                                  })}
+                                </AlertDialogDescription>
+                              }
+                              banner={
+                                preferences.trashRetention === 'off'
+                                  ? t('当前已关闭回收站，清理后将永久删除且不可恢复')
+                                  : t('清理后的事项将移入回收站，保留时长以回收站设置为准')
+                              }
+                              footer={
+                                <>
+                                  <AlertDialogCancel className="confirm-dialog-cancel">
+                                    {t('取消')}
+                                  </AlertDialogCancel>
+                                  <AlertDialogAction
+                                    className="confirm-dialog-submit"
+                                    onClick={() => {
+                                      const days = archiveDays
+                                      setArchiveDays(null)
+                                      void run(async () => {
+                                        const res = await call<{ archived: number }>(
+                                          '/account/archive-completed',
+                                          'POST',
+                                          { olderThanDays: days },
+                                        )
+                                        await sync(user.id)
+                                        setNotice(
+                                          res.archived
+                                            ? preferences.trashRetention === 'off'
+                                              ? t('已清理 {count} 组历史已完成事项。', {
+                                                  count: res.archived,
+                                                })
+                                              : t('已将 {count} 组历史已完成事项移入回收站。', {
+                                                  count: res.archived,
+                                                })
+                                            : t('没有早于 {days} 天的已完成事项需要清理。', {
+                                                days,
+                                              }),
+                                        )
+                                      })
+                                    }}
+                                  >
+                                    {t('确认清理')}
+                                  </AlertDialogAction>
+                                </>
+                              }
+                            />
+                          )}
                         </AlertDialogContent>
                       </AlertDialog>
                     </div>
@@ -1946,7 +2005,7 @@ export function Settings({
               <strong className="import-preview-filename">{pendingImport.fileName}</strong>
               {pendingImport.summary.exportedAt && (
                 <span className="settings-help">
-                  {t('导出时间：{{time}}', {
+                  {t('导出时间：{time}', {
                     time: new Date(pendingImport.summary.exportedAt).toLocaleString(),
                   })}
                 </span>
@@ -1964,7 +2023,7 @@ export function Settings({
               <div className="import-stat-chip">
                 <strong>{pendingImport.summary.tasks}</strong>
                 <span>
-                  {t('事项（已完成 {{done}}）', {
+                  {t('事项（已完成 {done}）', {
                     done: pendingImport.summary.completedTasks,
                   })}
                 </span>

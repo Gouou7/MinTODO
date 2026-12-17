@@ -109,10 +109,10 @@ const EN: Record<string, string> = {
   '备份文件过大（上限 16 MB）': 'Backup file is too large (max 16 MB)',
   '文件不是有效的 JSON 格式': 'File is not valid JSON',
   '当前处于离线状态，请联网后再导入备份': 'You are offline. Reconnect before importing a backup.',
-  '导出时间：{{time}}': 'Exported: {{time}}',
+  '导出时间：{time}': 'Exported: {time}',
   '自建列表': 'Custom lists',
   '分区': 'Sections',
-  '事项（已完成 {{done}}）': 'Tasks ({{done}} done)',
+  '事项（已完成 {done}）': 'Tasks ({done} done)',
   '智能列表与模板': 'Smart lists & templates',
   '导入方式': 'Import mode',
   '合并到当前账号（推荐）': 'Merge into current account (Recommended)',
@@ -133,19 +133,32 @@ const EN: Record<string, string> = {
     'Download a JSON backup of the current account before replacing',
   '确认覆盖恢复': 'Replace & Restore',
   '确认合并导入': 'Merge & Import',
-  '已从备份完整恢复 {{lists}} 个列表、{{tasks}} 项事项。':
-    'Restored {{lists}} lists and {{tasks}} tasks from backup.',
-  '已合并导入 {{lists}} 个列表、{{tasks}} 项事项。':
-    'Merged {{lists}} lists and {{tasks}} tasks from backup.',
+  '已从备份完整恢复 {lists} 个列表、{tasks} 项事项。':
+    'Restored {lists} lists and {tasks} tasks from backup.',
+  '已合并导入 {lists} 个列表、{tasks} 项事项。':
+    'Merged {lists} lists and {tasks} tasks from backup.',
   '清理久远已完成事项': 'Archive old completed tasks',
-  '将 90 天前已完成的整组任务移入回收站（30 天内可恢复）':
-    'Move task groups completed over 90 days ago to Trash (recoverable for 30 days)',
-  '清理 90 天前已完成': 'Archive 90+ days old',
-  '清理 90 天前已完成事项？': 'Archive tasks completed over 90 days ago?',
-  '仅清理整组均已完成且完成时间早于 90 天前的任务。清理后可在回收站保留 30 天。':
-    'Only fully completed task groups older than 90 days will be moved to Trash for 30 days.',
-  '确认清理': 'Archive',
-  '没有早于 90 天的已完成事项需要清理。': 'No completed tasks older than 90 days to archive.',
+  '清理历史已完成事项': 'Clean up completed history',
+  '移除指定时间前已完成的整组任务':
+    'Remove task groups completed before the selected period',
+  '将指定时间前已完成的整组任务移入回收站':
+    'Move task groups completed before the selected period to Trash',
+  '清理历史事项': 'Clean up history',
+  '选择清理时间范围': 'Select time range',
+  '清理 {days} 天前已完成': 'Older than {days} days',
+  '清理 {days} 天前已完成事项？': 'Clean up tasks completed over {days} days ago?',
+  '仅清理整组均已完成且完成时间早于 {days} 天前的任务。':
+    'Only fully completed task groups older than {days} days will be cleaned up.',
+  '当前已关闭回收站，清理后将永久删除且不可恢复':
+    'Trash is currently disabled; cleaned items will be permanently deleted.',
+  '清理后的事项将移入回收站，保留时长以回收站设置为准':
+    'Cleaned items will be moved to Trash according to your Trash retention setting.',
+  '已清理 {count} 组历史已完成事项。': 'Cleaned up {count} completed task group(s).',
+  '已将 {count} 组历史已完成事项移入回收站。':
+    'Moved {count} completed task group(s) to Trash.',
+  '没有早于 {days} 天的已完成事项需要清理。':
+    'No completed tasks older than {days} days to clean up.',
+  '确认清理': 'Clean up',
 
   // Settings - Devices & Notifications
   '提醒推送': 'Push Reminders',
