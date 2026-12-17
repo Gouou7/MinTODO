@@ -85,18 +85,18 @@ export type ListIcon = (typeof LIST_ICONS)[number]
 export const listIconSchema = z.enum(LIST_ICONS)
 
 const common = { id, title: name, order: z.number().finite() }
-const listSchema = z.object({
+export const listSchema = z.object({
   ...common,
   kind: z.literal('list'),
   inbox: z.boolean(),
   icon: listIconSchema.optional(),
 })
-const sectionSchema = z.object({
+export const sectionSchema = z.object({
   ...common,
   kind: z.literal('section'),
   listId: id,
 })
-const taskSchema = z.object({
+export const taskSchema = z.object({
   ...common,
   kind: z.literal('task'),
   listId: id,

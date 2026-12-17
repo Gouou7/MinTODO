@@ -11,6 +11,7 @@ import {
 } from '../shared/model.ts'
 import { completionDelta, type CompletionDelta, type CompletionTimes } from '../shared/completions.ts'
 import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences } from '../shared/preferences.ts'
+import { buildBackupPayload, type BackupPayload, type ImportMode } from '../shared/backup.ts'
 import type {
   Delta,
   Input,
@@ -193,6 +194,58 @@ export function undoLast(row: Local) {
     })
 }
 export const forgetCache = (uid: string) => db.accounts.delete(uid)
+export async function localBackupState(uid: string): Promise<{
+  pending: number
+  conflict: boolean
+  taskCount: number
+  customListCount: number
+  snapshot: BackupPayload | null
+}> {
+  const row = await db.accounts.get(uid)
+  if (!row || !row.initialized) {
+    return {
+      pending: (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0),
+      conflict: Boolean(row?.conflict),
+      taskCount: 0,
+      customListCount: 0,
+      snapshot: null,
+    }
+  }
+  let taskCount = 0
+  let customListCount = 0
+  for (const entity of Object.values(row.view)) {
+    if (entity.kind === 'task') taskCount++
+    else if (entity.kind === 'list' && !entity.inbox) customListCount++
+  }
+  return {
+    pending: row.queue.length + (row.preferenceQueue?.length ?? 0),
+    conflict: Boolean(row.conflict),
+    taskCount,
+    customListCount,
+    snapshot: buildBackupPayload(
+      row.view,
+      effectivePreferences(row),
+      row.completionTimes ?? {},
+    ),
+  }
+}
+export async function syncAll(uid: string) {
+  await sync(uid)
+  await syncPreferences(uid)
+}
+export async function refreshAfterImport(uid: string, mode: ImportMode) {
+  if (mode === 'replace') {
+    await write(uid, (row) => {
+      row.queue = []
+      row.preferenceQueue = []
+      row.undo = undefined
+      row.undoHistory = []
+      delete row.conflict
+      row.initialized = false
+    })
+  }
+  await syncAll(uid)
+}
 export async function pendingCount(uid: string) {
   const row = await db.accounts.get(uid)
   return (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0)

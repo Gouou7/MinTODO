@@ -91,6 +91,7 @@ const EN: Record<string, string> = {
 
   // Settings - Export & Cleanup
   '数据导出与清理': 'Export & Cleanup',
+  '数据备份、迁移与清理': 'Backup, Migration & Cleanup',
   '导出个人待办': 'Export tasks',
   '导出当前账号的完整 JSON 备份或可读 Markdown 清单':
     'Download a full JSON backup or readable Markdown checklist',
@@ -98,7 +99,44 @@ const EN: Record<string, string> = {
   '导出 Markdown': 'Export Markdown',
   '导出失败': 'Export failed',
   '已导出 JSON 备份文件。': 'JSON backup exported.',
+  '已从本机最新缓存导出 JSON 备份文件（包含尚未同步的更改）。':
+    'JSON backup exported from latest local cache (includes unsynced changes).',
   '已导出 Markdown 清单。': 'Markdown checklist exported.',
+  '导入 JSON 备份': 'Import JSON backup',
+  '从 MinTODO 导出的 JSON 备份恢复或合并列表、事项与偏好设置':
+    'Restore or merge lists, tasks, and preferences from a MinTODO JSON backup',
+  '导入 JSON': 'Import JSON',
+  '备份文件过大（上限 16 MB）': 'Backup file is too large (max 16 MB)',
+  '文件不是有效的 JSON 格式': 'File is not valid JSON',
+  '当前处于离线状态，请联网后再导入备份': 'You are offline. Reconnect before importing a backup.',
+  '导出时间：{{time}}': 'Exported: {{time}}',
+  '自建列表': 'Custom lists',
+  '分区': 'Sections',
+  '事项（已完成 {{done}}）': 'Tasks ({{done}} done)',
+  '智能列表与模板': 'Smart lists & templates',
+  '导入方式': 'Import mode',
+  '合并到当前账号（推荐）': 'Merge into current account (Recommended)',
+  '保留现有全部待办与全局设置；收件箱事项并入当前收件箱，其余列表、智能列表与模板追加导入。':
+    'Keep all existing tasks and global settings; inbox tasks merge into your Inbox, and other lists, smart lists, and templates are appended.',
+  '覆盖当前账号（完整恢复）': 'Replace current account (Full restore)',
+  '清空当前账号全部列表、事项与回收站，完整还原备份中的工作区、完成时间与偏好设置。':
+    'Clear all existing lists, tasks, and Trash, and fully restore the backup workspace, completion history, and preferences.',
+  '当前本机存在尚未解决的同步冲突，请先在主界面解决冲突后再执行合并导入。':
+    'Unresolved local sync conflict detected. Resolve it in the main view before merging.',
+  '当前本机存在尚未解决的同步冲突，请先在主界面解决冲突后再执行合并导入':
+    'Unresolved local sync conflict detected. Resolve it in the main view before merging',
+  '覆盖后将清空当前账号现有的全部待办、回收站及本机未同步的更改，此操作不可撤销。':
+    'Replacing will clear all current tasks, Trash, and unsynced local changes. This cannot be undone.',
+  '覆盖后将清空当前账号现有的全部待办与回收站记录，此操作不可撤销。':
+    'Replacing will clear all current tasks and Trash records. This cannot be undone.',
+  '覆盖前先自动下载一份当前账号的 JSON 备份':
+    'Download a JSON backup of the current account before replacing',
+  '确认覆盖恢复': 'Replace & Restore',
+  '确认合并导入': 'Merge & Import',
+  '已从备份完整恢复 {{lists}} 个列表、{{tasks}} 项事项。':
+    'Restored {{lists}} lists and {{tasks}} tasks from backup.',
+  '已合并导入 {{lists}} 个列表、{{tasks}} 项事项。':
+    'Merged {{lists}} lists and {{tasks}} tasks from backup.',
   '清理久远已完成事项': 'Archive old completed tasks',
   '将 90 天前已完成的整组任务移入回收站（30 天内可恢复）':
     'Move task groups completed over 90 days ago to Trash (recoverable for 30 days)',

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   Bell,
   BellOff,
   Check,
@@ -24,6 +25,7 @@ import {
   Smartphone,
   Trash2,
   Unlock,
+  Upload,
   UserRound,
   UserRoundCheck,
   UserRoundX,
@@ -34,11 +36,23 @@ import {
   derivedSecret,
   ensurePersistentStorage,
   getStoragePersistence,
+  localBackupState,
   pendingCount,
+  refreshAfterImport,
   sync,
+  syncAll,
   type StoragePersistence,
   type User,
 } from './cache'
+import {
+  MAX_BACKUP_BYTES,
+  parseAndNormalizeBackup,
+  summarizeBackup,
+  type BackupPayload,
+  type BackupSummary,
+  type ImportMode,
+  type ImportStats,
+} from '../shared/backup'
 import {
   Brand,
   DangerConfirmContent,
@@ -166,6 +180,17 @@ export function Settings({
   const [theme, setTheme] = useState<Theme>(() => getTheme())
   const [storageStatus, setStorageStatus] = useState<StoragePersistence>('unsupported')
   const [pushStatus, setPushStatus] = useState<PushStatus>('checking')
+  const importInputRef = useRef<HTMLInputElement>(null)
+  const [pendingImport, setPendingImport] = useState<{
+    fileName: string
+    payload: BackupPayload
+    summary: BackupSummary
+    mode: ImportMode
+    backupBeforeReplace: boolean
+    hasExistingData: boolean
+    localPending: number
+    localConflict: boolean
+  } | null>(null)
   const { preference: language, setPreference: setLanguage, t } = useLanguage()
 
   const call = useCallback(
@@ -311,22 +336,118 @@ export function Settings({
     }
   }
 
-  async function downloadExport(format: 'json' | 'markdown') {
+  function triggerBlobDownload(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  }
+
+  async function downloadExport(format: 'json' | 'markdown', silent = false) {
+    const day = new Date().toISOString().slice(0, 10)
+    if (navigator.onLine) {
+      await syncAll(user.id).catch(() => {})
+    }
+    if (format === 'json') {
+      const local = await localBackupState(user.id)
+      if ((!navigator.onLine || local.pending > 0 || local.conflict) && local.snapshot) {
+        const blob = new Blob([JSON.stringify(local.snapshot, null, 2)], {
+          type: 'application/json; charset=utf-8',
+        })
+        triggerBlobDownload(blob, `mintodo-${day}.json`)
+        if (!silent) {
+          setNotice('已从本机最新缓存导出 JSON 备份文件（包含尚未同步的更改）。')
+        }
+        return
+      }
+    }
     const res = await fetch('/api/account/export?format=' + format, {
       cache: 'no-store',
       headers: { 'x-mintodo-account': user.id },
     })
     if (!res.ok) throw new Error('导出失败')
     const blob = await res.blob()
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `mintodo-${new Date().toISOString().slice(0, 10)}.${format === 'json' ? 'json' : 'md'}`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-    setNotice(format === 'json' ? '已导出 JSON 备份文件。' : '已导出 Markdown 清单。')
+    triggerBlobDownload(blob, `mintodo-${day}.${format === 'json' ? 'json' : 'md'}`)
+    if (!silent) {
+      setNotice(format === 'json' ? '已导出 JSON 备份文件。' : '已导出 Markdown 清单。')
+    }
+  }
+
+  async function handleSelectImportFile(file: File | null) {
+    if (!file) return
+    setError('')
+    setNotice('')
+    try {
+      if (file.size > MAX_BACKUP_BYTES) {
+        throw new Error('备份文件过大（上限 16 MB）')
+      }
+      const text = await file.text()
+      let raw: unknown
+      try {
+        raw = JSON.parse(text)
+      } catch {
+        throw new Error('文件不是有效的 JSON 格式')
+      }
+      const payload = parseAndNormalizeBackup(raw)
+      const summary = summarizeBackup(payload)
+      const local = await localBackupState(user.id)
+      const hasExistingData = local.taskCount > 0 || local.customListCount > 0
+      setPendingImport({
+        fileName: file.name,
+        payload,
+        summary,
+        mode: 'merge',
+        backupBeforeReplace: hasExistingData,
+        hasExistingData,
+        localPending: local.pending,
+        localConflict: local.conflict,
+      })
+    } catch (e) {
+      setError(message(e))
+    }
+  }
+
+  async function confirmImport() {
+    if (!pendingImport) return
+    if (!navigator.onLine) {
+      throw new Error('当前处于离线状态，请联网后再导入备份')
+    }
+    const current = pendingImport
+    if (current.mode === 'merge') {
+      await syncAll(user.id)
+      const latestLocal = await localBackupState(user.id)
+      if (latestLocal.conflict) {
+        throw new Error('当前本机存在尚未解决的同步冲突，请先在主界面解决冲突后再执行合并导入')
+      }
+    } else if (current.backupBeforeReplace && current.hasExistingData) {
+      await downloadExport('json', true)
+    }
+    const res = await call<{ ok: true; cursor: number; stats: ImportStats }>(
+      '/account/import',
+      'POST',
+      {
+        opId: crypto.randomUUID(),
+        mode: current.mode,
+        data: current.payload,
+      },
+    )
+    await refreshAfterImport(user.id, current.mode)
+    setPendingImport(null)
+    setNotice(
+      current.mode === 'replace'
+        ? t('已从备份完整恢复 {{lists}} 个列表、{{tasks}} 项事项。', {
+            lists: res.stats.lists,
+            tasks: res.stats.tasks,
+          })
+        : t('已合并导入 {{lists}} 个列表、{{tasks}} 项事项。', {
+            lists: res.stats.lists,
+            tasks: res.stats.tasks,
+          }),
+    )
   }
 
   const navItems: { id: SettingsTab; Icon: typeof SlidersHorizontal }[] = [
@@ -757,7 +878,7 @@ export function Settings({
                   </section>
 
                   <section className="settings-card">
-                    <h3>{t('数据导出与清理')}</h3>
+                    <h3>{t('数据备份、迁移与清理')}</h3>
                     <div className="settings-item">
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('导出个人待办')}</span>
@@ -783,6 +904,36 @@ export function Settings({
                         >
                           <Download size={14} />
                           {t('导出 Markdown')}
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">{t('导入 JSON 备份')}</span>
+                        <span className="settings-help">
+                          {t('从 MinTODO 导出的 JSON 备份恢复或合并列表、事项与偏好设置')}
+                        </span>
+                      </div>
+                      <div className="settings-inline-actions">
+                        <input
+                          ref={importInputRef}
+                          type="file"
+                          accept=".json,application/json"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0] ?? null
+                            e.target.value = ''
+                            void handleSelectImportFile(file)
+                          }}
+                        />
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => importInputRef.current?.click()}
+                        >
+                          <Upload size={14} />
+                          {t('导入 JSON')}
                         </Button>
                       </div>
                     </div>
@@ -1783,6 +1934,173 @@ export function Settings({
             setNotice('已保存用户信息。')
           }}
         />
+      )}
+      {pendingImport && (
+        <Modal
+          title={t('导入 JSON 备份')}
+          close={() => !busy && setPendingImport(null)}
+          className="import-preview-modal"
+        >
+          <div className="import-preview">
+            <div className="import-preview-meta">
+              <strong className="import-preview-filename">{pendingImport.fileName}</strong>
+              {pendingImport.summary.exportedAt && (
+                <span className="settings-help">
+                  {t('导出时间：{{time}}', {
+                    time: new Date(pendingImport.summary.exportedAt).toLocaleString(),
+                  })}
+                </span>
+              )}
+            </div>
+            <div className="import-preview-stats">
+              <div className="import-stat-chip">
+                <strong>{pendingImport.summary.customLists}</strong>
+                <span>{t('自建列表')}</span>
+              </div>
+              <div className="import-stat-chip">
+                <strong>{pendingImport.summary.sections}</strong>
+                <span>{t('分区')}</span>
+              </div>
+              <div className="import-stat-chip">
+                <strong>{pendingImport.summary.tasks}</strong>
+                <span>
+                  {t('事项（已完成 {{done}}）', {
+                    done: pendingImport.summary.completedTasks,
+                  })}
+                </span>
+              </div>
+              {(pendingImport.summary.smartLists > 0 ||
+                pendingImport.summary.templates > 0) && (
+                <div className="import-stat-chip">
+                  <strong>
+                    {pendingImport.summary.smartLists + pendingImport.summary.templates}
+                  </strong>
+                  <span>{t('智能列表与模板')}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="import-mode-group" role="radiogroup" aria-label={t('导入方式')}>
+              <label
+                className={
+                  'import-mode-option' +
+                  (pendingImport.mode === 'merge' ? ' is-selected' : '')
+                }
+              >
+                <input
+                  type="radio"
+                  name="import-mode"
+                  checked={pendingImport.mode === 'merge'}
+                  onChange={() =>
+                    setPendingImport((prev) => (prev ? { ...prev, mode: 'merge' } : null))
+                  }
+                />
+                <div className="import-mode-copy">
+                  <strong>{t('合并到当前账号（推荐）')}</strong>
+                  <span>
+                    {t(
+                      '保留现有全部待办与全局设置；收件箱事项并入当前收件箱，其余列表、智能列表与模板追加导入。',
+                    )}
+                  </span>
+                </div>
+              </label>
+
+              <label
+                className={
+                  'import-mode-option is-danger' +
+                  (pendingImport.mode === 'replace' ? ' is-selected' : '')
+                }
+              >
+                <input
+                  type="radio"
+                  name="import-mode"
+                  checked={pendingImport.mode === 'replace'}
+                  onChange={() =>
+                    setPendingImport((prev) =>
+                      prev ? { ...prev, mode: 'replace' } : null,
+                    )
+                  }
+                />
+                <div className="import-mode-copy">
+                  <strong>{t('覆盖当前账号（完整恢复）')}</strong>
+                  <span>
+                    {t(
+                      '清空当前账号全部列表、事项与回收站，完整还原备份中的工作区、完成时间与偏好设置。',
+                    )}
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            {pendingImport.mode === 'merge' && pendingImport.localConflict && (
+              <div className="confirm-dialog-banner" role="alert">
+                <AlertTriangle size={15} />
+                <span>
+                  {t(
+                    '当前本机存在尚未解决的同步冲突，请先在主界面解决冲突后再执行合并导入。',
+                  )}
+                </span>
+              </div>
+            )}
+
+            {pendingImport.mode === 'replace' && (
+              <>
+                <div className="confirm-dialog-banner" role="alert">
+                  <AlertTriangle size={15} />
+                  <span>
+                    {pendingImport.localPending > 0 || pendingImport.localConflict
+                      ? t(
+                          '覆盖后将清空当前账号现有的全部待办、回收站及本机未同步的更改，此操作不可撤销。',
+                        )
+                      : t(
+                          '覆盖后将清空当前账号现有的全部待办与回收站记录，此操作不可撤销。',
+                        )}
+                  </span>
+                </div>
+                {pendingImport.hasExistingData && (
+                  <label className="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={pendingImport.backupBeforeReplace}
+                      onChange={(e) =>
+                        setPendingImport((prev) =>
+                          prev
+                            ? { ...prev, backupBeforeReplace: e.target.checked }
+                            : null,
+                        )
+                      }
+                    />
+                    <span>{t('覆盖前先自动下载一份当前账号的 JSON 备份')}</span>
+                  </label>
+                )}
+              </>
+            )}
+
+            <div className="confirm-dialog-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setPendingImport(null)}
+              >
+                {t('取消')}
+              </Button>
+              <Button
+                type="button"
+                variant={pendingImport.mode === 'replace' ? 'dangerSolid' : 'default'}
+                disabled={
+                  busy ||
+                  (pendingImport.mode === 'merge' && pendingImport.localConflict)
+                }
+                onClick={() => void run(confirmImport)}
+              >
+                {pendingImport.mode === 'replace'
+                  ? t('确认覆盖恢复')
+                  : t('确认合并导入')}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </Modal>
   )

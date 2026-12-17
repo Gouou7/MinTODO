@@ -13,6 +13,7 @@ import {
   changesSince,
   completionTimes,
   head,
+  importBackup,
   mutateAndNotify,
   openStore,
   preferences,
@@ -23,6 +24,7 @@ import {
   workspace,
 } from './store.ts'
 import { workspaceToIcs, workspaceToMarkdown } from './export.ts'
+import { buildBackupPayload, importModeSchema, MAX_BACKUP_BYTES } from '../shared/backup.ts'
 import { preferenceChange } from '../shared/preferences.ts'
 import { mcpRoutes } from './mcp.ts'
 import webpush from 'web-push'
@@ -196,17 +198,44 @@ export async function createApp(
         )
         .send(
           JSON.stringify(
-            {
-              version: 1,
-              exportedAt: new Date().toISOString(),
-              workspace: w,
-              preferences: preferences(db, u.id),
-              completionTimes: completionTimes(db, u.id),
-            },
+            buildBackupPayload(
+              w,
+              preferences(db, u.id),
+              completionTimes(db, u.id),
+            ),
             null,
             2,
           ),
         )
+    },
+  )
+  app.post(
+    '/api/account/import',
+    {
+      bodyLimit: MAX_BACKUP_BYTES + 1024 * 1024,
+      config: { rateLimit: { max: 10, timeWindow: '5 minutes' } },
+    },
+    async (r) => {
+      requireSyncProtocol(r)
+      const u = requireUser(db, r)
+      const body = z
+        .object({
+          opId: z.string().uuid(),
+          mode: importModeSchema,
+          data: z.unknown(),
+        })
+        .strict()
+        .parse(r.body)
+      const result = importBackup(db, u.id, {
+        opId: body.opId,
+        mode: body.mode,
+        data: body.data,
+      })
+      r.log.info(
+        { module: 'import', uid: u.id, mode: body.mode, cursor: result.cursor, stats: result.stats },
+        'account backup imported',
+      )
+      return result
     },
   )
   app.post(

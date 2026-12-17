@@ -4107,6 +4107,97 @@
   width: auto;
   margin: 0;
 }
+.modal.import-preview-modal {
+  width: min(500px, calc(100% - 28px));
+}
+.import-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.import-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.import-preview-filename {
+  font-size: 13px;
+  color: var(--text-strong);
+  word-break: break-all;
+}
+.import-preview-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+.import-stat-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-section);
+  border: 1px solid var(--list-divider);
+}
+.import-stat-chip strong {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+.import-stat-chip span {
+  font-size: 12px;
+  color: var(--muted-text);
+}
+.import-mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.import-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--list-divider);
+  background: var(--surface-section);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.import-mode-option input {
+  width: auto;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+.import-mode-option.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.import-mode-option.is-danger.is-selected {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.import-mode-option.is-danger input {
+  accent-color: var(--danger);
+}
+.import-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.import-mode-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.import-mode-copy span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-text);
+}
 
 @keyframes popover-in {
   from {

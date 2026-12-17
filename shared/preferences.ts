@@ -17,7 +17,7 @@ export function resolveCompletedVisibility(
   return value ?? '7d'
 }
 const taskId = z.string().uuid()
-const smartList = z.object({
+export const smartListSchema = z.object({
   id: taskId,
   title: z.string().trim().min(1).max(100),
   tag: z.string().max(100),
@@ -26,7 +26,7 @@ const smartList = z.object({
   status: z.enum(['any', 'open', 'done']),
   priority: z.enum(['any', 'high', 'medium', 'low', 'none']).optional(),
 }).strict()
-const template = z.object({
+export const templateSchema = z.object({
   id: taskId,
   title: z.string().trim().min(1).max(500),
   items: z.array(z.object({
@@ -40,8 +40,18 @@ const template = z.object({
   }).strict()).min(1).max(500),
 }).strict().refine(t => t.items.every((item, i) =>
   (item.parent === null || item.parent < i) && (item.time === null || item.offset !== null)))
-export type SmartList = z.infer<typeof smartList>
-export type TaskTemplate = z.infer<typeof template>
+export type SmartList = z.infer<typeof smartListSchema>
+export type TaskTemplate = z.infer<typeof templateSchema>
+export const preferencesSchema = z.object({
+  showCompleted: showCompletedSetting.default('7d'),
+  startView: startView.default('inbox'),
+  timeZone: zoneSchema.optional(),
+  collapsedTaskIds: z.array(taskId).max(50000).default([]),
+  pinnedTaskIds: z.array(taskId).max(50000).optional(),
+  smartLists: z.array(smartListSchema).max(500).optional(),
+  templates: z.array(templateSchema).max(500).optional(),
+  trashRetention: trashRetention.optional(),
+}).strict()
 export const preferenceChange = z.object({
   opId: z.string().uuid(),
   showCompleted: showCompletedSetting.optional(),
@@ -49,8 +59,8 @@ export const preferenceChange = z.object({
   timeZone: zoneSchema.optional(),
   collapsed: z.array(z.tuple([taskId, z.boolean()])).max(10000).optional(),
   pinned: z.tuple([taskId, z.boolean()]).optional(),
-  smartList: z.union([smartList, z.object({ id: taskId, remove: z.literal(true) }).strict()]).optional(),
-  template: z.union([template, z.object({ id: taskId, remove: z.literal(true) }).strict()]).optional(),
+  smartList: z.union([smartListSchema, z.object({ id: taskId, remove: z.literal(true) }).strict()]).optional(),
+  template: z.union([templateSchema, z.object({ id: taskId, remove: z.literal(true) }).strict()]).optional(),
   trashRetention: trashRetention.optional(),
 }).strict()
 

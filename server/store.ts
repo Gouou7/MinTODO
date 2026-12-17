@@ -16,6 +16,13 @@ import {
 import type { Delta, Entity, List, Mutation, Section, Task, Workspace } from '../shared/model.ts'
 import { completionDelta, type CompletionTimes } from '../shared/completions.ts'
 import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences, type TrashRetention } from '../shared/preferences.ts'
+import {
+  mergeBackupIntoWorkspace,
+  parseAndNormalizeBackup,
+  summarizeBackup,
+  type ImportMode,
+  type ImportStats,
+} from '../shared/backup.ts'
 
 export function openStore(
   file: string,
@@ -495,6 +502,157 @@ export function mutate(db: DB, uid: string, m: Mutation) {
 
 export function mutateAndNotify(db: DB, uid: string, m: Mutation) {
   const result = mutate(db, uid, m)
+  notifyWorkspace(db, uid, result.cursor)
+  return result
+}
+
+export function importBackup(
+  db: DB,
+  uid: string,
+  input: { opId: string; mode: ImportMode; data: unknown },
+): { ok: true; cursor: number; stats: ImportStats } {
+  const backup = parseAndNormalizeBackup(input.data)
+  const signature = createHash('sha256')
+    .update(JSON.stringify({ mode: input.mode, backup }))
+    .digest('hex')
+  const summary = summarizeBackup(backup)
+
+  const result = atomic(db, () => {
+    const saved = receipt(db, uid, input.opId)
+    if (saved) {
+      if (saved.request !== signature) {
+        throw new DomainError('操作标识已被使用', 409)
+      }
+      return {
+        ok: true as const,
+        cursor: Number(saved.seq),
+        stats: {
+          lists: input.mode === 'merge' ? summary.customLists : summary.lists,
+          sections: summary.sections,
+          tasks: summary.tasks,
+          completedTasks: summary.completedTasks,
+          smartLists: summary.smartLists,
+          templates: summary.templates,
+        },
+      }
+    }
+
+    const rev = head(db, uid)
+    const nextCursor = rev + 1
+    const now = new Date().toISOString()
+
+    const insertObject = db.prepare('INSERT OR REPLACE INTO objects VALUES(?,?,?)')
+    const insertCompletion = db.prepare('INSERT OR REPLACE INTO task_completion VALUES(?,?,?,?)')
+    const insertAlarm = db.prepare('INSERT OR REPLACE INTO alarms VALUES(?,?,?)')
+    const markPastDelivered = db.prepare(
+      `INSERT OR IGNORE INTO deliveries(uid, task, due, endpoint, retry, sent, attempts)
+       SELECT ?, ?, ?, s.endpoint, 0, 1, 0
+       FROM subscriptions s JOIN devices d ON d.id = s.device
+       WHERE d.uid = ?`,
+    )
+
+    let nextWorkspace: Workspace
+    let nextPrefs: Preferences
+    let stats: ImportStats
+
+    if (input.mode === 'replace') {
+      nextWorkspace = backup.workspace
+      nextPrefs = backup.preferences
+
+      db.prepare('DELETE FROM objects WHERE uid=?').run(uid)
+      for (const [id, entity] of Object.entries(nextWorkspace)) {
+        insertObject.run(uid, id, JSON.stringify(entity))
+      }
+
+      db.prepare('DELETE FROM task_completion WHERE uid=?').run(uid)
+      for (const [id, at] of Object.entries(backup.completionTimes)) {
+        insertCompletion.run(uid, id, at, nextCursor)
+      }
+
+      db.prepare('DELETE FROM alarms WHERE uid=?').run(uid)
+      db.prepare('DELETE FROM deliveries WHERE uid=?').run(uid)
+      for (const entity of Object.values(nextWorkspace)) {
+        if (entity.kind !== 'task' || !entity.remindAt) continue
+        if (progress(nextWorkspace, entity).complete) continue
+        insertAlarm.run(uid, entity.id, entity.remindAt)
+        if (entity.remindAt <= now) {
+          markPastDelivered.run(uid, entity.id, entity.remindAt, uid)
+        }
+      }
+
+      db.prepare('DELETE FROM trash WHERE uid=?').run(uid)
+      db.prepare('DELETE FROM revisions WHERE uid=?').run(uid)
+      db.prepare('DELETE FROM preference_operations WHERE uid=?').run(uid)
+      db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?)').run(
+        uid,
+        JSON.stringify(nextPrefs),
+      )
+
+      stats = {
+        lists: summary.lists,
+        sections: summary.sections,
+        tasks: summary.tasks,
+        completedTasks: summary.completedTasks,
+        smartLists: summary.smartLists,
+        templates: summary.templates,
+      }
+    } else {
+      const currentW = workspace(db, uid)
+      const currentP = preferences(db, uid)
+      const merged = mergeBackupIntoWorkspace(currentW, currentP, backup, input.opId)
+      nextWorkspace = merged.workspace
+      nextPrefs = merged.preferences
+      stats = merged.stats
+
+      for (const [id, entity] of Object.entries(nextWorkspace)) {
+        if (currentW[id]) continue
+        insertObject.run(uid, id, JSON.stringify(entity))
+      }
+
+      for (const [id, at] of Object.entries(merged.addedCompletionTimes)) {
+        insertCompletion.run(uid, id, at, nextCursor)
+      }
+
+      for (const [id, entity] of Object.entries(nextWorkspace)) {
+        if (currentW[id]) continue
+        if (entity.kind !== 'task' || !entity.remindAt) continue
+        if (progress(nextWorkspace, entity).complete) continue
+        insertAlarm.run(uid, entity.id, entity.remindAt)
+        if (entity.remindAt <= now) {
+          markPastDelivered.run(uid, entity.id, entity.remindAt, uid)
+        }
+      }
+
+      db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?)').run(
+        uid,
+        JSON.stringify(nextPrefs),
+      )
+    }
+
+    db.prepare('UPDATE users SET head=?, pruned_through=? WHERE id=?').run(
+      nextCursor,
+      nextCursor,
+      uid,
+    )
+    db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?,?)').run(
+      uid,
+      nextCursor,
+      input.opId,
+      signature,
+      '[]',
+      '{}',
+    )
+
+    let byUser = workspaceCache.get(db)
+    if (!byUser) {
+      byUser = new Map()
+      workspaceCache.set(db, byUser)
+    }
+    byUser.set(uid, { head: nextCursor, data: nextWorkspace })
+
+    return { ok: true as const, cursor: nextCursor, stats }
+  })
+
   notifyWorkspace(db, uid, result.cursor)
   return result
 }
