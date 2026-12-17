@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { FastifyInstance } from 'fastify'
@@ -8,11 +7,9 @@ import { DomainError } from '../shared/model.ts'
 import { registerReadTools } from './mcp/read.ts'
 import { registerWriteTools } from './mcp/write.ts'
 import { registerResourcesAndPrompts } from './mcp/content.ts'
+import { resolveAppVersion } from './version.ts'
 
-const pkg = JSON.parse(
-  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-) as { version?: string }
-const SERVER_VERSION = pkg.version ?? '0.1.0'
+const SERVER_VERSION = resolveAppVersion()
 
 export function mcpRoutes(app: FastifyInstance, db: DB) {
   app.addHook('onRequest', async (r) => {

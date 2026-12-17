@@ -27,7 +27,6 @@ import {
   UserRoundX,
   X,
 } from 'lucide-react'
-import { version as appVersion } from '../package.json'
 import {
   api,
   derivedSecret,
@@ -1626,7 +1625,7 @@ export function Settings({
                   <p className="settings-help">支持离线编辑和多设备同步的自托管待办应用。</p>
                   <div className="settings-item">
                     <span className="settings-item-title">应用版本</span>
-                    <span className="settings-help">{appVersion}</span>
+                    <span className="settings-help">{__APP_VERSION__}</span>
                   </div>
                   <div className="settings-item">
                     <span className="settings-item-title">项目仓库</span>
