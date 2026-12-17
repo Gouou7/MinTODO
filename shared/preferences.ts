@@ -4,6 +4,18 @@ import { prioritySchema, zoneSchema } from './model.ts'
 export const startView = z.enum(['inbox', 'today', 'last'])
 export const trashRetention = z.enum(['7d', '30d', '365d', 'forever', 'off'])
 export type TrashRetention = z.infer<typeof trashRetention>
+export const completedVisibility = z.enum(['7d', '30d', 'all', 'off'])
+export type CompletedVisibility = z.infer<typeof completedVisibility>
+export const showCompletedSetting = z.union([z.boolean(), completedVisibility])
+export type ShowCompletedSetting = z.infer<typeof showCompletedSetting>
+
+export function resolveCompletedVisibility(
+  value: ShowCompletedSetting | undefined,
+): CompletedVisibility {
+  if (value === true) return 'all'
+  if (value === false) return 'off'
+  return value ?? '7d'
+}
 const taskId = z.string().uuid()
 const smartList = z.object({
   id: taskId,
@@ -32,7 +44,7 @@ export type SmartList = z.infer<typeof smartList>
 export type TaskTemplate = z.infer<typeof template>
 export const preferenceChange = z.object({
   opId: z.string().uuid(),
-  showCompleted: z.boolean().optional(),
+  showCompleted: showCompletedSetting.optional(),
   startView: startView.optional(),
   timeZone: zoneSchema.optional(),
   collapsed: z.array(z.tuple([taskId, z.boolean()])).max(10000).optional(),
@@ -44,7 +56,7 @@ export const preferenceChange = z.object({
 
 export type PreferenceChange = z.infer<typeof preferenceChange>
 export type Preferences = {
-  showCompleted: boolean
+  showCompleted: ShowCompletedSetting
   startView: z.infer<typeof startView>
   timeZone?: string
   collapsedTaskIds: string[]
@@ -54,7 +66,7 @@ export type Preferences = {
   trashRetention?: TrashRetention
 }
 export const defaultPreferences: Preferences = {
-  showCompleted: false,
+  showCompleted: '7d',
   startView: 'inbox',
   collapsedTaskIds: [],
 }

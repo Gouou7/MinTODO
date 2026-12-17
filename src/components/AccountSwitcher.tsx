@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { UserRoundPlus, Users } from 'lucide-react'
 import type { User } from '../cache'
 import { UserAvatar } from './UserAvatar'
@@ -12,15 +12,20 @@ export function SidebarAccountSwitcher({
   onSwitch,
   onLoginOther,
   busy = false,
+  dismissOn = false,
 }: {
   current: User
   accounts: User[]
   onSwitch: (account: User) => Promise<void>
   onLoginOther: () => Promise<void>
   busy?: boolean
+  dismissOn?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
+  useEffect(() => {
+    if (dismissOn) setOpen(false)
+  }, [dismissOn])
   const merged: User[] = [
     current,
     ...accounts.filter((a) => a.id !== current.id),

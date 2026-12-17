@@ -44,6 +44,23 @@ export function getTheme(): Theme {
     return 'system'
   }
 }
+function syncThemeColorMeta(theme: Theme) {
+  if (typeof document === 'undefined') return
+  const dark =
+    theme === 'dark' ||
+    (theme === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const color = dark ? '#1e1e1e' : '#f0f0f0'
+  document
+    .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+    .forEach((meta) => {
+      meta.content = color
+    })
+}
+
+let themeMediaCleanup: (() => void) | null = null
+
 export function applyTheme(theme: Theme) {
   try {
     if (theme === 'system') localStorage.removeItem(themeKey)
@@ -53,6 +70,15 @@ export function applyTheme(theme: Theme) {
   }
   if (theme === 'system') delete document.documentElement.dataset.theme
   else document.documentElement.dataset.theme = theme
+  syncThemeColorMeta(theme)
+  themeMediaCleanup?.()
+  themeMediaCleanup = null
+  if (theme === 'system' && typeof window !== 'undefined') {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => syncThemeColorMeta('system')
+    mq.addEventListener('change', onChange)
+    themeMediaCleanup = () => mq.removeEventListener('change', onChange)
+  }
 }
 export function Ring({
   percent,

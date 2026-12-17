@@ -26,13 +26,17 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Circle,
   CircleCheck,
   Cloud,
   CloudOff,
+  Eye,
+  EyeOff,
   FileText,
   FolderClosed,
   Hash,
   Inbox,
+  Keyboard,
   Layers2,
   ListFilter,
   ListPlus,
@@ -116,7 +120,7 @@ import { ListMenuItems, SectionMenuItems, SmartListMenuItems, TaskMenuItems, Wor
 import { SidebarAccountSwitcher } from './components/AccountSwitcher'
 import { UserAvatar } from './components/UserAvatar'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
-import type { SmartList, TaskTemplate } from '../shared/preferences'
+import { resolveCompletedVisibility, type SmartList, type TaskTemplate } from '../shared/preferences'
 import Details, { type Target } from './Details'
 import type { SettingsTab } from './Settings'
 const LazySettings = lazy(() =>
@@ -343,7 +347,15 @@ export function WorkspaceView({
 
   const filtering = !!query.trim() || !!tag
   const flat = (!selected && view !== 'all') || filtering
-  const showCompleted = preferences.showCompleted
+  const completedMode = resolveCompletedVisibility(preferences.showCompleted)
+  const isCompletedVisible = (taskId: string) => {
+    if (completedMode === 'off') return false
+    if (completedMode === 'all') return true
+    const at = data?.completionTimes?.[taskId]
+    if (!at) return false
+    const days = completedMode === '7d' ? 7 : 30
+    return Date.now() - Date.parse(at) <= days * 86400000
+  }
   const collapsed = new Set(preferences.collapsedTaskIds)
   const previousView = observedView.current
   let currentRetained = previousView?.id === view ? previousView.retained : EMPTY_RETAINED
@@ -1074,7 +1086,7 @@ export function WorkspaceView({
         })
       }
     },
-    [all, w, flat, currentRetained, view, showCompleted, captureForFlip],
+    [all, w, flat, currentRetained, view, completedMode, captureForFlip],
   )
 
   function handleDraftKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
@@ -1131,13 +1143,13 @@ export function WorkspaceView({
     const keep = !countsOnly && v === view && currentRetained.has(t.id)
     if (v === 'today' || v === 'scheduled') {
       if (keep) return true
-      if (completed && (countsOnly || !showCompleted)) return false
+      if (completed && (countsOnly || !isCompletedVisible(t.id))) return false
       return completed && v === 'today'
         ? completionDay(data?.completionTimes?.[t.id], localZone) === now
         : matchesDate(v, t, localZone, now)
     }
     if (v !== 'all' && t.listId !== (v === 'inbox' ? inbox?.id : v)) return false
-    if (!completed || keep || (!countsOnly && showCompleted)) return true
+    if (!completed || keep || (!countsOnly && isCompletedVisible(t.id))) return true
     if (countsOnly || !t.parentId) return false
     const root = ancestors(displayW, t)[0]
     return !!root && (!stats.get(root.id)?.complete || currentRetained.has(root.id))
@@ -1865,6 +1877,10 @@ export function WorkspaceView({
     }
   }
 
+  useEffect(() => {
+    if (settingsTab) setSyncOpen(false)
+  }, [settingsTab])
+
   const syncControl = (
     <Popover open={syncOpen} onOpenChange={setSyncOpen}>
       <Tooltip>
@@ -2097,6 +2113,7 @@ export function WorkspaceView({
               accounts={accounts}
               onSwitch={onSwitchAccount}
               onLoginOther={onLoginOther}
+              dismissOn={Boolean(settingsTab)}
             />
             <Tooltip>
               <TooltipTrigger asChild>
@@ -2481,27 +2498,60 @@ export function WorkspaceView({
           <CommandList><CommandEmpty>没有匹配的结果</CommandEmpty>
             <CommandGroup heading="操作">
               {([
-                ['快速添加', () => {
+                ['快速添加', Plus, () => {
                   if (onHome) quickAddFromHome()
                   else if (view === 'done') pick('inbox', () => openInlineDraft(null, null, inbox?.id))
                   else openDefaultDraft()
                 }],
-                ...(!onHome ? [['搜索当前视图', focusSearch] as const] : []), ['快捷键', () => setHelp(true)],
-                [focusMode ? '退出专注模式' : '专注模式', () => setFocusMode(value => !value)],
-                ['设置', () => setSettingsTab('通用')],
-              ] as const).map(([label, action]) => <CommandItem key={label} onSelect={() => { setPalette(false); action() }}>{label}</CommandItem>)}
+                ...(!onHome ? [['搜索当前视图', Search, focusSearch] as const] : []),
+                ['快捷键', Keyboard, () => setHelp(true)],
+                [focusMode ? '退出专注模式' : '专注模式', focusMode ? EyeOff : Eye, () => setFocusMode(value => !value)],
+                ['设置', SettingsIcon, () => setSettingsTab('通用')],
+              ] as const).map(([label, Icon, action]) => (
+                <CommandItem key={label} onSelect={() => { setPalette(false); action() }}>
+                  <span className="command-item-main"><Icon size={15} /><span>{label}</span></span>
+                </CommandItem>
+              ))}
             </CommandGroup>
             <CommandGroup heading="列表">
-              {[...smart.map(v => ({ id: v.id, title: v.name })), ...lists, ...(preferences.smartLists ?? [])].map(item =>
-                <CommandItem key={item.id} value={'list:' + item.id} keywords={[item.title]}
-                  onSelect={() => { setPalette(false); pick(item.id) }}>{item.title}</CommandItem>)}
+              {[
+                ...smart.map(v => ({
+                  id: v.id,
+                  title: v.name,
+                  Icon: v.id === 'today' ? CalendarDays : v.id === 'scheduled' ? CalendarRange : v.id === 'all' ? Layers2 : CheckCheck,
+                })),
+                ...lists.map(l => ({
+                  id: l.id,
+                  title: l.title,
+                  Icon: l.inbox ? Inbox : FolderClosed,
+                })),
+                ...(preferences.smartLists ?? []).map(s => ({
+                  id: s.id,
+                  title: s.title,
+                  Icon: ListFilter,
+                })),
+              ].map(({ id, title, Icon }) => (
+                <CommandItem key={id} value={'list:' + id} keywords={[title]}
+                  onSelect={() => { setPalette(false); pick(id) }}>
+                  <span className="command-item-main"><Icon size={15} /><span>{title}</span></span>
+                </CommandItem>
+              ))}
             </CommandGroup>
             <CommandGroup heading="任务">
-              {tasks.map(t => <CommandItem key={t.id} value={'task:' + t.id}
-                keywords={[t.title, w[t.listId]?.title ?? '', ...t.tags]}
-                onSelect={() => { setPalette(false); showTask(t) }}>
-                <span>{t.title}</span><small>{w[t.listId]?.title}</small>
-              </CommandItem>)}
+              {tasks.map(t => {
+                const done = progress(w, t).complete
+                return (
+                  <CommandItem key={t.id} value={'task:' + t.id}
+                    keywords={[t.title, w[t.listId]?.title ?? '', ...t.tags]}
+                    onSelect={() => { setPalette(false); showTask(t) }}>
+                    <span className="command-item-main">
+                      {done ? <CircleCheck size={15} /> : <Circle size={15} />}
+                      <span>{t.title}</span>
+                    </span>
+                    <small>{w[t.listId]?.title}</small>
+                  </CommandItem>
+                )
+              })}
             </CommandGroup>
           </CommandList>
         </Command>

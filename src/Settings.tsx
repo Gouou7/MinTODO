@@ -50,7 +50,6 @@ import {
 } from './components/Common'
 import { Button } from './components/ui/button'
 import { Input as FormInput } from './components/ui/input'
-import { Switch } from './components/ui/switch'
 import {
   Select,
   SelectContent,
@@ -70,7 +69,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from './components/ui/alert-dialog'
-import { summarizeDeviceLabel, type PreferenceChange, type Preferences, type TrashRetention } from '../shared/preferences'
+import { resolveCompletedVisibility, summarizeDeviceLabel, type CompletedVisibility, type PreferenceChange, type Preferences, type TrashRetention } from '../shared/preferences'
 import { useLanguage, type LanguagePreference } from './lib/i18n'
 import { ScrollArea } from './components/ScrollArea'
 import { EditProfileDialog } from './components/EditProfileDialog'
@@ -528,13 +527,21 @@ export function Settings({
                           {t('在列表与「今天」视图中保留历史已完成事项')}
                         </span>
                       </div>
-                      <Switch
-                        aria-label={t('显示已完成任务')}
-                        checked={preferences.showCompleted}
-                        onCheckedChange={(showCompleted) =>
-                          updatePreferences({ showCompleted })
-                        }
-                      />
+                      <div className="settings-item-control">
+                        <PreferenceSelect
+                          label={t('显示已完成任务')}
+                          value={resolveCompletedVisibility(preferences.showCompleted)}
+                          options={{
+                            '7d': t('最近 7 天（默认）'),
+                            '30d': t('最近 30 天'),
+                            all: t('全部'),
+                            off: t('关闭'),
+                          }}
+                          onChange={(showCompleted: CompletedVisibility) =>
+                            updatePreferences({ showCompleted })
+                          }
+                        />
+                      </div>
                     </div>
                     <div className="settings-item">
                       <div className="settings-item-copy">
@@ -1093,12 +1100,14 @@ export function Settings({
                     <div className="settings-endpoint-bar">
                       <code>{mcpUrl}</code>
                       <Button
-                        size="small"
+                        size="icon"
                         variant="secondary"
+                        className="mcp-copy-btn"
+                        aria-label={copiedKey === 'mcp' ? '已复制' : '复制地址'}
+                        title={copiedKey === 'mcp' ? '已复制' : '复制地址'}
                         onClick={() => void copyText('mcp', mcpUrl)}
                       >
-                        {copiedKey === 'mcp' ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedKey === 'mcp' ? '已复制' : '复制地址'}
+                        {copiedKey === 'mcp' ? <Check size={14} /> : <Copy size={14} />}
                       </Button>
                     </div>
 
@@ -1598,7 +1607,7 @@ export function Settings({
                         }}
                         disabled={busy}
                       >
-                        <SelectTrigger aria-label="回收站保存时间">
+                        <SelectTrigger aria-label="回收站保存时间" className="settings-select-trigger">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

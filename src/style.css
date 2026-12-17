@@ -3991,7 +3991,21 @@
   gap: 8px;
   flex-shrink: 0;
 }
-.settings-trash-retention select {
-  width: auto;
-  min-width: 132px;
+.button.mcp-copy-btn {
+  border-radius: 0;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  flex-shrink: 0;
+}
+.command-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.command-item-main > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

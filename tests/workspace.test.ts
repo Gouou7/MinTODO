@@ -99,7 +99,7 @@ test('completion timestamps, batch undo, preference patches and trash stay scope
     changePreferences(db, uid, { opId: randomUUID(), collapsed: [[root, false]] })
     changePreferences(db, uid, collapse)
     assert.deepEqual(preferences(db, uid), { collapsedTaskIds: [], showCompleted: true, startView: 'inbox' })
-    assert.equal(preferences(db, other).showCompleted, false)
+    assert.equal(preferences(db, other).showCompleted, '7d')
     const at = '2025-01-01T00:00:00.000Z'
     run({ action: 'toggle', id: a, completed: true }, at)
     assert.equal(changesSince(db, uid, undefined).completionTimes[a], at)
