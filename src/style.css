@@ -1371,22 +1371,19 @@
   flex: 1;
   min-width: 0;
   padding: 5px 6px;
-  border-radius: 9px;
   gap: 9px;
   text-align: left;
   color: var(--text-strong);
   font-weight: 550;
   font-size: 13px;
+  cursor: default;
+  user-select: none;
 }
-.profile:hover {
-  background: var(--surface-pill);
-}
-.profile small {
-  display: block;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 400;
-  margin-top: 1px;
+.profile-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .avatar {
   width: 28px;

@@ -1929,13 +1929,12 @@ export function WorkspaceView({
         </div>
         </ScrollArea>
         <div className="side-bottom">
-          <button className="profile" onClick={() => setSettingsTab('通用')}>
+          <div className="profile">
             <UserAvatar user={user} className="avatar" />
-            <span>
+            <span className="profile-name">
               {user.displayName || user.username}
-              <small>{user.role === 'admin' ? '管理员' : '个人账号'}</small>
             </span>
-          </button>
+          </div>
           <div className="side-footer-actions">
             <SidebarAccountSwitcher
               current={user}
