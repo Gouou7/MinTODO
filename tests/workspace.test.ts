@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { changePreferences, changesSince, head, initialize, mutate, openStore, preferences, purgeTrash, trash, workspace } from '../server/store.ts'
-import { prepare, progress, type Input, type Task, type Workspace } from '../shared/model.ts'
+import { defaultSectionId, prepare, progress, type Input, type Section, type Task, type Workspace } from '../shared/model.ts'
 import { extractTrailingTags, formatTags, parseTagField, parseTaskInput, reschedule } from '../src/lib/taskInput.ts'
 import { dropBatchCommand, dropCommand } from '../src/lib/workspaceDrop.ts'
 
@@ -154,4 +157,57 @@ test('Chinese quick entry leaves the task title, parses trailing #tags, and keep
   assert.equal(formatTags(['测试', '工作']), '#测试 #工作')
   assert.deepEqual(parseTagField('#测试 #工作 #'), ['测试', '工作'])
   assert.deepEqual(extractTrailingTags('买牛奶 #生活 #紧急'), { title: '买牛奶', tags: ['生活', '紧急'] })
+})
+
+test('migrating v9 unsectioned list creates entity section and forces full snapshot for synced clients', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mintodo-v9-migrate-'))
+  const file = join(dir, 'mintodo.sqlite')
+  try {
+    const uid = randomUUID()
+    const listId = randomUUID()
+    const oldTaskId = randomUUID()
+    const rev1Op = randomUUID()
+    const seed = openStore(file)
+    try {
+      seed.prepare('INSERT INTO users(id,username,role,password,recovery,head,pruned_through) VALUES(?,?,?,?,?,?,?)')
+        .run(uid, 'legacy', 'admin', 'p', 'r', 1, 0)
+      seed.prepare('INSERT INTO objects VALUES(?,?,?)')
+        .run(uid, listId, JSON.stringify({ id: listId, kind: 'list', title: '旧列表', inbox: true, order: 0 }))
+      seed.prepare('INSERT INTO objects VALUES(?,?,?)')
+        .run(uid, oldTaskId, JSON.stringify({
+          id: oldTaskId, kind: 'task', title: '旧任务', listId, sectionId: null, parentId: null,
+          order: 1, notes: '', due: null, time: null, zone: 'UTC', remindAt: null,
+          location: '', tags: [], priority: 'none', repeat: null, done: false, anchor: null, previousId: null,
+        }))
+      seed.prepare('INSERT INTO revisions(uid,seq,op,request,changes,completion_before) VALUES(?,?,?,?,?,?)')
+        .run(uid, 1, rev1Op, '{}', '[]', '{}')
+      seed.exec('PRAGMA user_version=9')
+    } finally { seed.close() }
+
+    const db = openStore(file)
+    try {
+      // Client previously synced at seq=1 must receive a full snapshot after migration
+      const syncRes = changesSince(db, uid, 1, rev1Op)
+      assert.ok('workspace' in syncRes && syncRes.workspace, 'expected full snapshot after migration')
+      const migratedW = syncRes.workspace!
+      const expectedSecId = defaultSectionId(listId)
+      const sec = migratedW[expectedSecId] as Section | undefined
+      assert.equal(sec?.kind, 'section')
+      assert.equal(sec?.title, '事项')
+      assert.equal((migratedW[oldTaskId] as Task).sectionId, expectedSecId)
+
+      // Creating a new task using the synced workspace succeeds with no 409 conflict
+      const newTaskId = randomUUID()
+      const { mutation } = prepare(migratedW, {
+        action: 'create',
+        id: newTaskId,
+        values: { title: '新任务', listId, sectionId: expectedSecId },
+      }, syncRes.cursor)
+      const result = mutate(db, uid, mutation)
+      assert.equal(result.cursor, syncRes.cursor + 1)
+      assert.equal((workspace(db, uid)[newTaskId] as Task).sectionId, expectedSecId)
+    } finally { db.close() }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

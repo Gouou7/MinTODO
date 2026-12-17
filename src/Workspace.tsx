@@ -62,6 +62,7 @@ import {
   calendarDue,
   dueLabel,
   children,
+  defaultSectionId,
   entries,
   isOverdue,
   nextOrder,
@@ -953,7 +954,15 @@ export function WorkspaceView({
       if (!await dispatchBatch(commands)) return false
       markEntering(commands[0].id)
       setDraft(current => current?.key !== draft.key ? current : keepOpen
-        ? { ...current, title: '', ignoredTokens: new Set(), afterId: draft.afterId ? commands[0].id : undefined }
+        ? {
+            ...current,
+            sectionId: !current.parentId && current.sectionId === null
+              ? (sections[0]?.id ?? defaultSectionId(current.listId))
+              : current.sectionId,
+            title: '',
+            ignoredTokens: new Set(),
+            afterId: draft.afterId ? commands[0].id : undefined,
+          }
         : null)
       if (keepOpen && draftKey.current === draft.key) {
         requestAnimationFrame(focusDraft)
