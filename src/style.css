@@ -1906,24 +1906,27 @@
   border-radius: 50%;
   transition: transform 80ms var(--ease-out);
 }
+.progress-ring svg {
+  overflow: visible;
+}
 .progress-ring:active {
   transform: scale(0.92);
 }
-.progress-ring.is-popping {
-  animation: ring-pop 180ms var(--ease-pop);
+.ring-outer,
+.ring-dot {
+  transform-origin: 12px 12px;
 }
-.progress-ring.is-popping .ring-check {
-  animation: ring-draw 180ms var(--ease-out);
+.progress-ring.is-popping .ring-outer {
+  animation: ring-outer-pop 420ms var(--ease-pop) both;
 }
-@keyframes ring-draw {
-  from {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 0;
-  }
+.progress-ring.is-popping .ring-dot {
+  animation: ring-dot-pop 420ms var(--ease-pop) both;
+}
+.ring-ray {
+  transform-origin: 12.2px 0;
+}
+.progress-ring.is-popping .ring-ray {
+  animation: ring-ray-burst 400ms var(--ease-out) 40ms both;
 }
 .ring-pie-wrap {
   transform-origin: 12px 12px;
@@ -3600,10 +3603,23 @@
   from { opacity: 0.5; }
   to { opacity: 0; }
 }
-@keyframes ring-pop {
+@keyframes ring-outer-pop {
   0% { transform: scale(1); }
-  50% { transform: scale(1.12); }
+  22% { transform: scale(0.86); }
+  62% { transform: scale(1.08); }
   100% { transform: scale(1); }
+}
+@keyframes ring-dot-pop {
+  0% { opacity: 0; transform: scale(0.1); }
+  20% { opacity: 0; transform: scale(0.1); }
+  62% { opacity: 1; transform: scale(1.16); }
+  82% { opacity: 1; transform: scale(0.96); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes ring-ray-burst {
+  0% { opacity: 0; transform: translateX(-2px) scaleX(0.35); }
+  30% { opacity: 1; transform: translateX(1px) scaleX(1.05); }
+  100% { opacity: 0; transform: translateX(5px) scaleX(0.45); }
 }
 @keyframes ring-pie-pop {
   from { transform: scale(0.6); }
@@ -3623,11 +3639,16 @@
   .progress-ring:active {
     transform: none;
   }
-  .progress-ring.is-popping,
+  .progress-ring.is-popping .ring-outer,
+  .progress-ring.is-popping .ring-dot,
+  .progress-ring.is-popping .ring-ray,
   .progress-ring.is-popping .ring-pie-wrap,
   .task-node.is-entering > .task-node-inner > .task-row,
   .task-node.is-entering > .task-node-inner > .task-row::after {
     animation: none;
+  }
+  .progress-ring .ring-rays {
+    display: none;
   }
   .collapsible,
   .collapsible-inner,

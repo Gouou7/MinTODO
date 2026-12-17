@@ -4,8 +4,9 @@ import { X } from 'lucide-react'
 import { Button } from './ui/button'
 import { MOTION, motionDuration } from '../lib/motion'
 
-const PIE_RADIUS = 3.5
+const PIE_RADIUS = 3.6
 const PIE_CIRCUMFERENCE = 2 * Math.PI * PIE_RADIUS
+const BURST_ANGLES = [-35, 0, 35, 145, 180, 215] as const
 export function Brand() {
   return (
     <div className="brand">
@@ -57,21 +58,16 @@ export function Ring({
   const [phase, setPhase] = useState<'idle' | 'pop' | 'reopen'>('idle')
 
   useEffect(() => {
-    if (!hasSubtasks) {
-      prevComplete.current = complete
-      setPhase('idle')
-      return
-    }
     if (prevComplete.current === complete) return
     const nextPhase = !prevComplete.current && complete ? 'pop' : 'reopen'
     prevComplete.current = complete
     setPhase(nextPhase)
     const timer = window.setTimeout(
       () => setPhase('idle'),
-      motionDuration(nextPhase === 'pop' ? 220 : 180, 90),
+      motionDuration(nextPhase === 'pop' ? 480 : 180, 90),
     )
     return () => window.clearTimeout(timer)
-  }, [complete, hasSubtasks])
+  }, [complete])
 
   return (
     <button
@@ -79,8 +75,8 @@ export function Ring({
       className={
         'progress-ring' +
         (large ? ' large-ring' : '') +
-        (hasSubtasks && phase === 'pop' ? ' is-popping' : '') +
-        (hasSubtasks && phase === 'reopen' ? ' is-reopening' : '')
+        (phase === 'pop' ? ' is-popping' : '') +
+        (phase === 'reopen' ? ' is-reopening' : '')
       }
       aria-label={label}
       title={label}
@@ -94,16 +90,33 @@ export function Ring({
         aria-hidden="true"
       >
         <circle
+          className="ring-outer"
           cx="12"
           cy="12"
           r="10"
           fill="none"
           stroke="var(--green)"
-          strokeWidth={large ? 1.8 : 2}
+          strokeWidth={large ? 1.6 : 1.7}
         />
-        {complete && <circle cx="12" cy="12" r="10" fill="var(--green)" />}
-        {complete && <path className="ring-check" d="m7.5 12 3 3 6-6" pathLength="1" fill="none"
-          stroke="var(--accent-on)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />}
+        {complete && <circle className="ring-dot" cx="12" cy="12" r="7.2" fill="var(--green)" />}
+        {phase === 'pop' && (
+          <g className="ring-rays">
+            {BURST_ANGLES.map((deg) => (
+              <g key={deg} transform={`translate(12 12) rotate(${deg})`}>
+                <line
+                  className="ring-ray"
+                  x1="12.2"
+                  y1="0"
+                  x2="15.4"
+                  y2="0"
+                  stroke="var(--green)"
+                  strokeWidth={large ? 1.5 : 1.7}
+                  strokeLinecap="round"
+                />
+              </g>
+            ))}
+          </g>
+        )}
         {hasSubtasks && <g className="ring-pie-wrap" opacity={complete ? 0 : 1}>
           <circle
             className="ring-pie"
@@ -112,7 +125,7 @@ export function Ring({
             r={PIE_RADIUS}
             fill="none"
             stroke="var(--green)"
-            strokeWidth={7}
+            strokeWidth={7.2}
             strokeDasharray={PIE_CIRCUMFERENCE}
             strokeDashoffset={offset}
             opacity={fill > 0 ? 1 : 0}
