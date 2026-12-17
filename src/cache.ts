@@ -7,6 +7,7 @@ import {
   validateWorkspace,
   DomainError,
   equal,
+  SYNC_PROTOCOL,
 } from '../shared/model.ts'
 import { completionDelta, type CompletionDelta, type CompletionTimes } from '../shared/completions.ts'
 import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences } from '../shared/preferences.ts'
@@ -41,13 +42,19 @@ export async function api<T = any>(
     method,
     cache: 'no-store',
     headers: {
+      'x-mintodo-protocol': String(SYNC_PROTOCOL),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...(uid ? { 'x-mintodo-account': uid } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const json = await r.json()
-  if (!r.ok) throw new ApiError(r.status, json.error || '请求失败')
+  if (!r.ok) {
+    if (r.status === 426) {
+      void navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {})
+    }
+    throw new ApiError(r.status, json.error || '请求失败')
+  }
   return json as T
 }
 type Pending = {

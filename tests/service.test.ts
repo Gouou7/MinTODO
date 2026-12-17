@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { createApp } from '../server/app.ts'
 import { workspace, mutate, head, openStore } from '../server/store.ts'
-import { prepare } from '../shared/model.ts'
+import { prepare, SYNC_PROTOCOL } from '../shared/model.ts'
 import type { Input } from '../shared/model.ts'
 
 test('registration needs no configured origin and uses Secure cookies behind HTTPS proxies', async () => {
@@ -114,7 +114,7 @@ test('accounts, devices, conflict detection, durable alarms, backup and restorat
       app.inject({
         method,
         url,
-        headers: { host, origin, cookie, 'x-mintodo-account': uid },
+        headers: { host, origin, cookie, 'x-mintodo-account': uid, 'x-mintodo-protocol': String(SYNC_PROTOCOL) },
         ...(payload ? { payload } : {}),
       })
     const secret = 'a'.repeat(64),
@@ -251,6 +251,32 @@ test('accounts, devices, conflict detection, durable alarms, backup and restorat
     assert.equal(
       (await call('/api/sync', 'GET', undefined, cookies, uid)).statusCode,
       401,
+    )
+    assert.equal(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/sync',
+          headers: { host, origin, cookie: cookies, 'x-mintodo-account': uid },
+        })
+      ).statusCode,
+      426,
+    )
+    assert.equal(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/sync',
+          headers: {
+            host,
+            origin,
+            cookie: cookies,
+            'x-mintodo-account': uid,
+            'x-mintodo-protocol': String(SYNC_PROTOCOL - 1),
+          },
+        })
+      ).statusCode,
+      426,
     )
     assert.equal(
       (
@@ -430,7 +456,7 @@ test('ALLOW_REGISTRATION env toggle and admin user management lifecycle', async 
       app.inject({
         method,
         url,
-        headers: { host, origin, cookie, 'x-mintodo-account': uid },
+        headers: { host, origin, cookie, 'x-mintodo-account': uid, 'x-mintodo-protocol': String(SYNC_PROTOCOL) },
         ...(payload ? { payload } : {}),
       })
     const secret = 'b'.repeat(64)
@@ -549,7 +575,13 @@ test('MCP supports write_safe scope, annotations, batch/skip/trash/template/agen
     })
     const uid = reg.json().user.id
     const cookies = reg.cookies.map((c) => c.name + '=' + c.value).join('; ')
-    const authHeaders = { host, origin, cookie: cookies, 'x-mintodo-account': uid }
+    const authHeaders = {
+      host,
+      origin,
+      cookie: cookies,
+      'x-mintodo-account': uid,
+      'x-mintodo-protocol': String(SYNC_PROTOCOL),
+    }
     const inbox = Object.values(workspace(db, uid)).find(e => e.kind === 'list')!.id
 
     // Save preference timeZone and a template

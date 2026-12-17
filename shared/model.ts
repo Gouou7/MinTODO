@@ -2,6 +2,9 @@ import { z } from 'zod'
 import { Temporal } from '@js-temporal/polyfill'
 import { v5 } from 'uuid'
 
+export const SYNC_PROTOCOL = 2
+export const MIN_SYNC_PROTOCOL = 2
+
 const id = z.string().uuid()
 const name = z.string().trim().min(1, '请输入名称').max(500)
 export const zoneSchema = z

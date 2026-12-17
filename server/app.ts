@@ -5,7 +5,7 @@ import serve from '@fastify/static'
 import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import { z } from 'zod'
-import { commandSchema, DomainError } from '../shared/model.ts'
+import { commandSchema, DomainError, MIN_SYNC_PROTOCOL } from '../shared/model.ts'
 import { authRoutes, calendarIdentity, isHttps, requireUser, session } from './auth.ts'
 import {
   archiveCompletedTasks,
@@ -126,18 +126,34 @@ export async function createApp(
     },
   })
   app.get('/api/health', async () => ({ ok: true }))
-  app.get('/api/account/preferences', async r => preferences(db, requireUser(db, r).id))
-  app.patch('/api/account/preferences', async r =>
-    changePreferences(db, requireUser(db, r).id, preferenceChange.parse(r.body)),
-  )
-  app.get('/api/account/trash', async r => trash(db, requireUser(db, r).id))
+  const requireSyncProtocol = (r: { headers: Record<string, string | string[] | undefined> }) => {
+    const raw = r.headers['x-mintodo-protocol']
+    const version = Number(Array.isArray(raw) ? raw[0] : raw)
+    if (!Number.isInteger(version) || version < MIN_SYNC_PROTOCOL) {
+      throw new DomainError('客户端版本过低，请刷新页面以继续同步', 426)
+    }
+  }
+  app.get('/api/account/preferences', async r => {
+    requireSyncProtocol(r)
+    return preferences(db, requireUser(db, r).id)
+  })
+  app.patch('/api/account/preferences', async r => {
+    requireSyncProtocol(r)
+    return changePreferences(db, requireUser(db, r).id, preferenceChange.parse(r.body))
+  })
+  app.get('/api/account/trash', async r => {
+    requireSyncProtocol(r)
+    return trash(db, requireUser(db, r).id)
+  })
   app.delete('/api/account/trash/:op', async r => {
+    requireSyncProtocol(r)
     const uid = requireUser(db, r).id
     const { op } = z.object({ op: z.string().uuid() }).parse(r.params)
     purgeTrash(db, uid, op)
     return { ok: true }
   })
   app.post('/api/account/trash/:op/restore', async r => {
+    requireSyncProtocol(r)
     const uid = requireUser(db, r).id
     const { op } = z.object({ op: z.string().uuid() }).parse(r.params)
     if (!trashEntry(db, uid, op)) throw new DomainError('找不到可恢复的删除记录', 404)
@@ -252,6 +268,7 @@ export async function createApp(
     r.raw.once('close', cleanup)
   })
   app.get('/api/sync', async (r) => {
+    requireSyncProtocol(r)
     const u = requireUser(db, r),
       q = z
         .object({
@@ -264,7 +281,10 @@ export async function createApp(
   app.post(
     '/api/operations',
     { config: { rateLimit: { max: 180, timeWindow: '1 minute' } } },
-    async (r) => mutateAndNotify(db, requireUser(db, r).id, mutation.parse(r.body)),
+    async (r) => {
+      requireSyncProtocol(r)
+      return mutateAndNotify(db, requireUser(db, r).id, mutation.parse(r.body))
+    },
   )
   mcpRoutes(app, db)
   const tick = pushService(app, db, send)
