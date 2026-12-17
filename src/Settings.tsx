@@ -39,6 +39,7 @@ import {
 } from './cache'
 import {
   Brand,
+  DangerConfirmContent,
   Modal,
   applyTheme,
   getTheme,
@@ -778,35 +779,41 @@ export function Settings({
                             {t('清理 90 天前已完成')}
                           </Button>
                         </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>{t('清理 90 天前已完成事项？')}</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              {t('仅清理整组均已完成且完成时间早于 90 天前的任务。清理后可在回收站保留 30 天。')}
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
-                            <AlertDialogAction
-                              onClick={() =>
-                                void run(async () => {
-                                  const res = await call<{ archived: number }>(
-                                    '/account/archive-completed',
-                                    'POST',
-                                    { olderThanDays: 90 },
-                                  )
-                                  await sync(user.id)
-                                  setNotice(
-                                    res.archived
-                                      ? `已将 ${res.archived} 组久远已完成事项移入回收站。`
-                                      : '没有早于 90 天的已完成事项需要清理。',
-                                  )
-                                })
-                              }
-                            >
-                              {t('确认清理')}
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
+                        <AlertDialogContent className="confirm-dialog-modal">
+                          <DangerConfirmContent
+                            titleNode={<AlertDialogTitle className="confirm-dialog-title">{t('清理 90 天前已完成事项？')}</AlertDialogTitle>}
+                            descriptionNode={
+                              <AlertDialogDescription className="confirm-dialog-desc">
+                                {t('仅清理整组均已完成且完成时间早于 90 天前的任务。清理后可在回收站保留 30 天。')}
+                              </AlertDialogDescription>
+                            }
+                            banner={t('清理后的事项将在回收站保留 30 天，期间可随时恢复')}
+                            footer={
+                              <>
+                                <AlertDialogCancel className="confirm-dialog-cancel">{t('取消')}</AlertDialogCancel>
+                                <AlertDialogAction
+                                  className="confirm-dialog-submit"
+                                  onClick={() =>
+                                    void run(async () => {
+                                      const res = await call<{ archived: number }>(
+                                        '/account/archive-completed',
+                                        'POST',
+                                        { olderThanDays: 90 },
+                                      )
+                                      await sync(user.id)
+                                      setNotice(
+                                        res.archived
+                                          ? `已将 ${res.archived} 组久远已完成事项移入回收站。`
+                                          : '没有早于 90 天的已完成事项需要清理。',
+                                      )
+                                    })
+                                  }
+                                >
+                                  {t('确认清理')}
+                                </AlertDialogAction>
+                              </>
+                            }
+                          />
                         </AlertDialogContent>
                       </AlertDialog>
                     </div>
@@ -1584,32 +1591,36 @@ export function Settings({
                                   永久删除
                                 </Button>
                               </AlertDialogTrigger>
-                              <AlertDialogContent>
-                                <AlertDialogHeader>
-                                  <AlertDialogTitle>
-                                    永久删除「{item.title}」？
-                                  </AlertDialogTitle>
-                                  <AlertDialogDescription>
-                                    删除后无法从回收站恢复。
-                                  </AlertDialogDescription>
-                                </AlertDialogHeader>
-                                <AlertDialogFooter>
-                                  <AlertDialogCancel>取消</AlertDialogCancel>
-                                  <AlertDialogAction
-                                    variant="dangerSolid"
-                                    onClick={() =>
-                                      void run(async () => {
-                                        await call(
-                                          '/account/trash/' + item.op,
-                                          'DELETE',
-                                        )
-                                        await loadTrash()
-                                      })
-                                    }
-                                  >
-                                    永久删除
-                                  </AlertDialogAction>
-                                </AlertDialogFooter>
+                              <AlertDialogContent className="confirm-dialog-modal">
+                                <DangerConfirmContent
+                                  titleNode={<AlertDialogTitle className="confirm-dialog-title">永久删除「{item.title}」？</AlertDialogTitle>}
+                                  descriptionNode={
+                                    <AlertDialogDescription className="confirm-dialog-desc">
+                                      将从回收站彻底移除该记录及其关联数据，无法再次恢复。
+                                    </AlertDialogDescription>
+                                  }
+                                  banner="此操作不可撤销 · 删除后无法恢复"
+                                  footer={
+                                    <>
+                                      <AlertDialogCancel className="confirm-dialog-cancel">取消</AlertDialogCancel>
+                                      <AlertDialogAction
+                                        className="confirm-dialog-submit"
+                                        variant="dangerSolid"
+                                        onClick={() =>
+                                          void run(async () => {
+                                            await call(
+                                              '/account/trash/' + item.op,
+                                              'DELETE',
+                                            )
+                                            await loadTrash()
+                                          })
+                                        }
+                                      >
+                                        永久删除
+                                      </AlertDialogAction>
+                                    </>
+                                  }
+                                />
                               </AlertDialogContent>
                             </AlertDialog>
                           </div>
@@ -1642,21 +1653,43 @@ export function Settings({
         </div>
 
         <div className="settings-logout-section">
-          <Button
-            variant="danger"
-            size="small"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                if (await pendingCount(user.id))
-                  throw Error(t('请先同步或处理冲突，待同步内容仍保存在本机。'))
-                await leave(true)
-              })
-            }
-          >
-            <LogOut size={14} />
-            {t('退出此设备')}
-          </Button>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="danger" size="small" disabled={busy}>
+                <LogOut size={14} />
+                {t('退出此设备')}
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent className="confirm-dialog-modal">
+              <DangerConfirmContent
+                icon={<LogOut size={18} />}
+                titleNode={<AlertDialogTitle className="confirm-dialog-title">{t('退出此设备？')}</AlertDialogTitle>}
+                descriptionNode={
+                  <AlertDialogDescription className="confirm-dialog-desc">
+                    {t('退出后将清除本机登录凭据，重新登录后可恢复全部云端数据。')}
+                  </AlertDialogDescription>
+                }
+                banner={t('若有未同步的本地更改，需先完成同步才可退出')}
+                footer={
+                  <>
+                    <AlertDialogCancel className="confirm-dialog-cancel">{t('取消')}</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="confirm-dialog-submit"
+                      onClick={() =>
+                        void run(async () => {
+                          if (await pendingCount(user.id))
+                            throw Error(t('请先同步或处理冲突，待同步内容仍保存在本机。'))
+                          await leave(true)
+                        })
+                      }
+                    >
+                      {t('确认退出')}
+                    </AlertDialogAction>
+                  </>
+                }
+              />
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
       </div>
       {editingProfile && (

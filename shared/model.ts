@@ -473,16 +473,22 @@ export function execute(
         }
       if (row.kind === 'section')
         for (const e of Object.values(w)) {
-          if (e.kind === 'task' && e.sectionId === row.id)
-            w[e.id] = { ...e, sectionId: null }
+          if (e.kind === 'task' && e.sectionId === row.id) delete w[e.id]
         }
       delete w[row.id]
     } else if (cmd.action === 'edit') {
       if (row.kind === 'list')
         w[row.id] = listSchema.strict().parse({ ...row, ...v })
       if (row.kind === 'section') {
-        if ('listId' in v) throw new DomainError('分区只能在本列表内移动')
-        w[row.id] = sectionSchema.strict().parse({ ...row, ...v })
+        const next = sectionSchema.strict().parse({ ...row, ...v })
+        w[row.id] = next
+        if (next.listId !== row.listId) {
+          for (const e of Object.values(w)) {
+            if (e.kind === 'task' && e.sectionId === row.id) {
+              w[e.id] = { ...e, listId: next.listId }
+            }
+          }
+        }
       }
       if (row.kind === 'task') {
         const p = typeof v.parentId === 'string' ? w[v.parentId] : undefined

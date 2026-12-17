@@ -1,6 +1,6 @@
 import { Dialog, DialogTitle, DialogContent, DialogClose } from './ui/dialog'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { AlertTriangle, Trash2, X } from 'lucide-react'
 import { Button } from './ui/button'
 import { MOTION, motionDuration } from '../lib/motion'
 
@@ -10,7 +10,26 @@ const BURST_ANGLES = [-35, 0, 35, 145, 180, 215] as const
 export function Brand() {
   return (
     <div className="brand">
-      <img src="/icon_freeform.svg" alt="" width="32" height="32" draggable={false} />
+      <svg
+        className="brand-mark"
+        viewBox="0 0 1024 1024"
+        width="32"
+        height="32"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="brand-check-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#64D787" />
+            <stop offset="100%" stopColor="#00C387" />
+          </linearGradient>
+        </defs>
+        <g transform="translate(145, 227)">
+          <path
+            d="M110.51 264.59L256.68 407.95C265.25 416.35 273.49 416.05 281.42 407.04L620.2 22.06C643.92 -4.89 684.99 -7.52 711.94 16.2C738.89 39.92 741.52 80.99 717.8 107.94L321.8 557.94C310.01 571.34 293.23 579.3 275.39 579.96C257.55 580.61 240.23 573.91 227.49 561.41L19.49 357.41C-6.14 332.28 -6.54 291.12 18.59 265.49C43.72 239.86 84.88 239.46 110.51 264.59Z"
+            fill="url(#brand-check-grad)"
+          />
+        </g>
+      </svg>
       <span>MinTODO</span>
     </div>
   )
@@ -257,6 +276,119 @@ export function Modal({
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+export function DangerConfirmContent({
+  title,
+  description,
+  banner,
+  error,
+  icon,
+  cancelLabel = '取消',
+  confirmLabel = '确认删除',
+  busy = false,
+  onCancel,
+  onConfirm,
+  titleNode,
+  descriptionNode,
+  footer,
+}: {
+  title?: string
+  description?: string
+  banner?: string
+  error?: string | null
+  icon?: ReactNode
+  cancelLabel?: string
+  confirmLabel?: string
+  busy?: boolean
+  onCancel?: () => void
+  onConfirm?: () => void
+  titleNode?: ReactNode
+  descriptionNode?: ReactNode
+  footer?: ReactNode
+}) {
+  return (
+    <div className="confirm-dialog">
+      <div className="confirm-dialog-head">
+        <div className="confirm-dialog-icon" aria-hidden="true">
+          {icon ?? <Trash2 size={18} />}
+        </div>
+        <div className="confirm-dialog-copy">
+          {titleNode ?? <h3 className="confirm-dialog-title">{title}</h3>}
+          {descriptionNode ?? <p className="confirm-dialog-desc">{description}</p>}
+        </div>
+      </div>
+      {banner && (
+        <div className="confirm-dialog-banner">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>{banner}</span>
+        </div>
+      )}
+      {error && <p className="confirm-dialog-error" role="alert">{error}</p>}
+      <div className="confirm-dialog-actions">
+        {footer ?? (
+          <>
+            <Button
+              type="button"
+              className="confirm-dialog-cancel"
+              variant="ghost"
+              disabled={busy}
+              onClick={onCancel}
+            >
+              {cancelLabel}
+            </Button>
+            <Button
+              type="button"
+              className="confirm-dialog-submit"
+              variant="dangerSolid"
+              disabled={busy}
+              onClick={onConfirm}
+            >
+              {confirmLabel}
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function DangerConfirmModal({
+  title,
+  description,
+  banner,
+  error,
+  cancelLabel = '取消',
+  confirmLabel = '确认删除',
+  busy = false,
+  close,
+  onConfirm,
+}: {
+  title: string
+  description: string
+  banner?: string
+  error?: string | null
+  cancelLabel?: string
+  confirmLabel?: string
+  busy?: boolean
+  close: () => void
+  onConfirm: () => void
+}) {
+  return (
+    <Modal title={title} close={close} bare className="confirm-dialog-modal">
+      <DangerConfirmContent
+        title={title}
+        description={description}
+        banner={banner}
+        error={error}
+        cancelLabel={cancelLabel}
+        confirmLabel={confirmLabel}
+        busy={busy}
+        onCancel={close}
+        onConfirm={onConfirm}
+      />
+    </Modal>
   )
 }
 export const localZone =

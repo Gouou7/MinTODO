@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import { entries, subtree, type Task, type Workspace } from '../../shared/model'
 import { type SmartList } from '../../shared/preferences'
-import { Modal } from './Common'
+import { DangerConfirmModal, Modal } from './Common'
 import { DatePicker, TimePicker, SearchableCombobox } from './Pickers'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -29,9 +29,11 @@ export function TaskActionDialog({ action, workspace, today, close, apply }: {
   })
   const day = Temporal.PlainDate.from(today)
   const requiresClear = action.kind === 'date' && !due && action.tasks.some(t => t.repeat)
-  const affectedCount = action.kind === 'remove'
-    ? new Set(action.tasks.flatMap(task => subtree(workspace, task).map(item => item.id))).size
-    : 0
+  const affectedTasks = action.kind === 'remove'
+    ? [...new Map(action.tasks.flatMap(task => subtree(workspace, task).map(item => [item.id, item] as const))).values()]
+    : []
+  const affectedCount = affectedTasks.length
+  const hasRepeat = affectedTasks.some(item => Boolean(item.repeat))
   const names = { date: '改期', move: '移动事项', tag: '添加标签', remove: '删除事项' }
   async function submit() {
     if (busy) return
@@ -41,6 +43,29 @@ export function TaskActionDialog({ action, workspace, today, close, apply }: {
       if (await apply({ due, time, destination, tag: tag.trim() })) close()
       else setFailed(true)
     } finally { setBusy(false) }
+  }
+  if (action.kind === 'remove') {
+    const single = action.tasks.length === 1 ? action.tasks[0] : null
+    const subCount = Math.max(0, affectedCount - action.tasks.length)
+    const title = single
+      ? (subCount > 0 ? `删除事项及 ${subCount} 个子任务？` : `删除「${single.title}」？`)
+      : `删除选中的 ${action.tasks.length} 项任务？`
+    const description = single
+      ? `将删除「${single.title}」${subCount > 0 ? '及其全部子事项' : ''}。删除记录将在回收站保留 30 天，随时可以恢复。`
+      : `将删除选中的 ${action.tasks.length} 项任务${subCount > 0 ? '及其全部子事项' : ''}。删除记录将在回收站保留 30 天，随时可以恢复。`
+    const banner = `共影响 ${affectedCount} 项任务${hasRepeat ? ' · 含重复规则' : ''}`
+    return (
+      <DangerConfirmModal
+        title={title}
+        description={description}
+        banner={banner}
+        error={failed ? '操作未能保存，请检查事项状态后重试。' : null}
+        confirmLabel="确认删除"
+        busy={busy}
+        close={close}
+        onConfirm={() => void submit()}
+      />
+    )
   }
   return <Modal title={names[action.kind]} close={close}>
     <form className="fields" onSubmit={e => { e.preventDefault(); void submit() }}>
@@ -65,10 +90,9 @@ export function TaskActionDialog({ action, workspace, today, close, apply }: {
       {action.kind === 'move' && <SearchableCombobox options={options} ariaLabel="移动目标"
         searchPlaceholder="搜索列表或分区…" value={destination} onChange={setDestination} />}
       {action.kind === 'tag' && <Input aria-label="标签" value={tag} maxLength={100} autoFocus onChange={e => setTag(e.target.value)} />}
-      {action.kind === 'remove' && <p>将删除 {affectedCount} 项，含 {affectedCount - action.tasks.length} 个子任务。可从回收站恢复。</p>}
       {failed && <p role="alert">操作未能保存，请检查事项状态后重试。</p>}
       <Button disabled={busy || (action.kind === 'move' && !destination) || (action.kind === 'tag' && !tag.trim())}
-        variant={action.kind === 'remove' ? 'dangerSolid' : 'default'}>{confirmClear ? '确认清除日期和重复' : '确认'}</Button>
+        variant="default">{confirmClear ? '确认清除日期和重复' : '确认'}</Button>
     </form>
   </Modal>
 }

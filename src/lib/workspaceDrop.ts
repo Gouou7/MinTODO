@@ -1,4 +1,4 @@
-import { ancestors, entries, subtree, type Entity, type Input, type Workspace } from '../../shared/model.ts'
+import { ancestors, entries, subtree, type Entity, type Input, type Task, type Workspace } from '../../shared/model.ts'
 
 export type DragSource = Pick<Entity, 'kind' | 'id' | 'title'>
 type Destination =
@@ -31,14 +31,18 @@ export function dropCommand(
     inContainer = row => row.kind === 'task' && row.parentId === parentId &&
       row.listId === listId && row.sectionId === sectionId
     placement = { listId, sectionId, parentId }
+  } else if (item.kind === 'list') {
+    if (destination.kind !== 'relative' || item.inbox || target.kind !== 'list' || target.inbox) return null
+    inContainer = row => row.kind === 'list' && !row.inbox
   } else {
-    if (destination.kind !== 'relative') return null
-    if (item.kind === 'list') {
-      if (item.inbox || target.kind !== 'list' || target.inbox) return null
-      inContainer = row => row.kind === 'list' && !row.inbox
+    if (destination.kind === 'inside') {
+      if (target.kind !== 'list' || target.id === item.listId) return null
+      inContainer = row => row.kind === 'section' && row.listId === target.id
+      placement = { listId: target.id }
     } else {
-      if (target.kind !== 'section' || target.listId !== item.listId) return null
-      inContainer = row => row.kind === 'section' && row.listId === item.listId
+      if (target.kind !== 'section') return null
+      inContainer = row => row.kind === 'section' && row.listId === target.listId
+      placement = target.listId !== item.listId ? { listId: target.listId } : {}
     }
   }
 
@@ -82,6 +86,96 @@ export function dropCommand(
   return { action: 'batch', id: item.id, kind: item.kind, commands: [...commands, move(index * 1000)] }
 }
 
+export function dropBatchCommand(
+  workspace: Workspace,
+  pinned: ReadonlySet<string>,
+  sources: DragSource[],
+  destination: Destination,
+): Input | null {
+  if (sources.length === 0) return null
+  if (sources.length === 1) return dropCommand(workspace, pinned, sources[0], destination)
+  const items = sources.map(s => workspace[s.id]).filter((r): r is Task => r?.kind === 'task')
+  if (items.length !== sources.length) return null
+  const target = workspace[destination.id]
+  if (!target) return null
+  if (destination.kind === 'relative' && target.kind !== 'task') return null
+
+  const listId = target.kind === 'list' ? target.id : target.listId
+  const sectionId = target.kind === 'task' ? target.sectionId : target.kind === 'section' ? target.id : null
+  const parentId = target.kind === 'task'
+    ? destination.kind === 'inside' ? target.id : target.parentId
+    : null
+  const itemIds = new Set(items.map(i => i.id))
+  const trees = items.flatMap(item => subtree(workspace, item))
+  if (trees.some(row => row.id === target.id)) return null
+  const parent = parentId ? workspace[parentId] : null
+  if (parent?.kind === 'task' && trees.some(row => row.repeat) &&
+      [parent, ...ancestors(workspace, parent)].some(row => row.repeat)) return null
+
+  const inContainer = (row: Entity) => row.kind === 'task' && row.parentId === parentId &&
+    row.listId === listId && row.sectionId === sectionId
+  const siblings = entries(workspace).filter(inContainer).sort((a, b) => a.order - b.order ||
+    (a.kind === 'task' && b.kind === 'task' ? Number(a.previousId === b.id) - Number(b.previousId === a.id) : 0))
+  const isPinned = (row: Entity) => row.kind === 'task' && pinned.has(row.id)
+  const primary = items[0]
+  const samePriority = (row: Entity) => isPinned(row) === isPinned(primary)
+  const peers = siblings.filter(row => samePriority(row) && !itemIds.has(row.id))
+
+  let index = peers.length
+  if (destination.kind === 'relative') {
+    if (!inContainer(target) || itemIds.has(target.id)) return null
+    const anchor = peers.findIndex(row => row.id === target.id)
+    if (anchor >= 0) {
+      index = anchor + Number(destination.side === 'after')
+    } else {
+      const opposite = siblings.filter(row => !itemIds.has(row.id) && !samePriority(row))
+      if (isPinned(primary) && destination.side === 'before' && opposite[0]?.id === target.id) index = peers.length
+      else if (!isPinned(primary) && destination.side === 'after' && opposite.at(-1)?.id === target.id) index = 0
+      else return null
+    }
+  }
+
+  const k = items.length
+  const prev = peers[index - 1]?.order, next = peers[index]?.order
+  const orders = prev === undefined
+    ? items.map((_, i) => (next ?? 1000) - (k - i) * 1000)
+    : next === undefined
+      ? items.map((_, i) => prev + (i + 1) * 1000)
+      : items.map((_, i) => prev + ((next - prev) * (i + 1)) / (k + 1))
+  const validOrders = orders.every((o, i) =>
+    Number.isFinite(o) &&
+    (i === 0 ? prev === undefined || prev < o : orders[i - 1] < o) &&
+    (i === k - 1 ? next === undefined || o < next : true))
+  if (validOrders) {
+    return {
+      action: 'batch',
+      id: primary.id,
+      kind: 'task',
+      commands: items.map((item, i) => ({
+        action: 'edit' as const,
+        id: item.id,
+        kind: 'task' as const,
+        values: { listId, sectionId, parentId, order: orders[i] },
+      })),
+    }
+  }
+
+  if (peers.length + k > 500) return null
+  const peerCommands = peers.map((row, i) => ({
+    action: 'edit' as const,
+    id: row.id,
+    kind: 'task' as const,
+    values: { order: (i >= index ? i + k : i) * 1000 },
+  }))
+  const moveCommands = items.map((item, i) => ({
+    action: 'edit' as const,
+    id: item.id,
+    kind: 'task' as const,
+    values: { listId, sectionId, parentId, order: (index + i) * 1000 },
+  }))
+  return { action: 'batch', id: primary.id, kind: 'task', commands: [...peerCommands, ...moveCommands] }
+}
+
 export type DropTarget = {
   destination: Destination
   line?: { x: number; y: number; width: number }
@@ -104,19 +198,61 @@ export function hitDropTarget(
   if (!hit || !root.contains(hit) || hit.closest('[inert]')) return null
   const row = hit.closest<HTMLElement>('[data-task-row]')
   const container = hit.closest<HTMLElement>('[data-drop-task]')
-  if (source.kind !== 'task') {
-    const collection = hit.closest<HTMLElement>(source.kind === 'list' ? '[data-sort-list]' : '[data-sort-section]')
-    const id = collection?.dataset[source.kind === 'list' ? 'sortList' : 'sortSection']
+  if (source.kind === 'list') {
+    const collection = hit.closest<HTMLElement>('[data-sort-list]')
+    const id = collection?.dataset.sortList
     if (!collection || !id) return null
     const rect = collection.getBoundingClientRect()
     const before = y < rect.top + rect.height / 2
     const destination = { kind: 'relative', id, side: before ? 'before' : 'after' } as const
     return allowed(destination) ? { destination, line: { x: rect.left + 8, y: before ? rect.top : rect.bottom, width: rect.width - 16 } } : null
   }
+  if (source.kind === 'section') {
+    const sectionEl = hit.closest<HTMLElement>('[data-sort-section]')
+    const sectionId = sectionEl?.dataset.sortSection
+    if (sectionEl && sectionId) {
+      const rect = sectionEl.getBoundingClientRect()
+      const before = y < rect.top + rect.height / 2
+      const destination = { kind: 'relative', id: sectionId, side: before ? 'before' : 'after' } as const
+      return allowed(destination) ? { destination, line: { x: rect.left + 8, y: before ? rect.top : rect.bottom, width: rect.width - 16 } } : null
+    }
+    if (container?.dataset.dropTask) {
+      const destination = { kind: 'inside', id: container.dataset.dropTask } as const
+      return allowed(destination) ? { destination } : null
+    }
+    return null
+  }
 
   if (!row && container?.dataset.dropTask) {
     const destination = { kind: 'inside', id: container.dataset.dropTask } as const
     return allowed(destination) ? { destination } : null
+  }
+
+  const visibleRowsIn = (scope: HTMLElement) =>
+    Array.from(scope.querySelectorAll<HTMLElement>('[data-task-row]'))
+      .filter(r => !r.closest('[inert]') && r.getBoundingClientRect().height > 0)
+
+  const gapY = (at: HTMLElement, side: 'before' | 'after') => {
+    const end = at.getBoundingClientRect()
+    const scope = at.closest<HTMLElement>('[data-task-group]') ?? root
+    const rows = visibleRowsIn(scope)
+    const idx = rows.indexOf(at)
+    if (side === 'before') {
+      const prev = idx > 0 ? rows[idx - 1] : undefined
+      if (prev) {
+        const prevRect = prev.getBoundingClientRect()
+        const delta = end.top - prevRect.bottom
+        if (delta >= 0 && delta <= 16) return (prevRect.bottom + end.top) / 2
+      }
+      return end.top
+    }
+    const next = idx >= 0 ? rows[idx + 1] : undefined
+    if (next) {
+      const nextRect = next.getBoundingClientRect()
+      const delta = nextRect.top - end.bottom
+      if (delta >= 0 && delta <= 16) return (end.bottom + nextRect.top) / 2
+    }
+    return end.bottom
   }
 
   const ringCenter = (row: HTMLElement) => {
@@ -126,7 +262,7 @@ export function hitDropTarget(
   const gap = (anchor: HTMLElement, at: HTMLElement, side: 'before' | 'after'): DropTarget => {
     const end = at.getBoundingClientRect(), x = ringCenter(anchor)
     return { destination: { kind: 'relative', id: anchor.dataset.taskRow!, side },
-      line: { x, y: side === 'before' ? end.top : end.bottom, width: Math.max(0, end.right - x - 8) } }
+      line: { x, y: gapY(at, side), width: Math.max(0, end.right - x - 8) } }
   }
 
   let end: HTMLElement | undefined
@@ -145,12 +281,25 @@ export function hitDropTarget(
     initialNode = row.closest<HTMLElement>('[data-task-node]')
     end = initialNode ? lastVisibleRow(initialNode) : row
   } else {
-    // Keep the insertion gap reachable just below the last row of a group.
+    // Keep the insertion gap reachable both between adjacent rows and just below the last row of a group.
     const group = hit.closest<HTMLElement>('[data-task-group]') ??
       (hit.closest('[data-task-end-gap]') ? root.querySelector<HTMLElement>('.canvas') : null)
-    end = group ? lastVisibleRow(group) : undefined
-    if (!end || Math.abs(y - end.getBoundingClientRect().bottom) > 16) return null
-    initialNode = end.closest<HTMLElement>('[data-task-node]')
+    const rows = group ? visibleRowsIn(group) : []
+    const between = rows.find((r, i) => {
+      const next = rows[i + 1]
+      if (!next) return false
+      const b = r.getBoundingClientRect().bottom
+      const t = next.getBoundingClientRect().top
+      return y >= b && y <= t
+    })
+    if (between) {
+      end = between
+      initialNode = between.closest<HTMLElement>('[data-task-node]')
+    } else {
+      end = rows.at(-1)
+      if (!end || Math.abs(y - end.getBoundingClientRect().bottom) > 16) return null
+      initialNode = end.closest<HTMLElement>('[data-task-node]')
+    }
   }
   if (!end) return null
 

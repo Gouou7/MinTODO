@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { changePreferences, changesSince, head, initialize, mutate, openStore, preferences, purgeTrash, trash, workspace } from '../server/store.ts'
 import { prepare, progress, type Input, type Task, type Workspace } from '../shared/model.ts'
 import { extractTrailingTags, formatTags, parseTagField, parseTaskInput, reschedule } from '../src/lib/taskInput.ts'
-import { dropCommand } from '../src/lib/workspaceDrop.ts'
+import { dropBatchCommand, dropCommand } from '../src/lib/workspaceDrop.ts'
 
 test('drop commands preserve task trees and validate the requested placement', () => {
   const inbox = randomUUID(), list = randomUUID(), section = randomUUID()
@@ -46,6 +46,31 @@ test('drop commands preserve task trees and validate the requested placement', (
   assert.ok(w[otherList].order < w[list].order)
   w = prepare(w, drop(otherSection, section, 'before')!, 0).result
   assert.ok(w[otherSection].order < w[section].order)
+  // Move section (and its tasks) into another list
+  const moveSectionCmd = dropCommand(w, new Set(), w[section], { kind: 'inside', id: otherList })
+  assert.ok(moveSectionCmd)
+  w = prepare(w, moveSectionCmd, 0).result
+  assert.equal(w[section].kind === 'section' && w[section].listId, otherList)
+  assert.equal((w[b] as Task).listId, otherList)
+  assert.equal((w[b] as Task).sectionId, section)
+  assert.equal((w[leaf] as Task).listId, otherList)
+  // Multi-select batch drag moves all selected tasks in order
+  const t1 = randomUUID(), t2 = randomUUID()
+  w = prepare(w, { action: 'create', id: t1, values: { title: 'T1', listId: inbox } }, 0).result
+  w = prepare(w, { action: 'create', id: t2, values: { title: 'T2', listId: inbox } }, 0).result
+  const batchMove = dropBatchCommand(w, new Set(), [w[t1], w[t2]], { kind: 'inside', id: otherSection })
+  assert.ok(batchMove)
+  w = prepare(w, batchMove, 0).result
+  assert.equal((w[t1] as Task).listId, list)
+  assert.equal((w[t1] as Task).sectionId, otherSection)
+  assert.equal((w[t2] as Task).listId, list)
+  assert.equal((w[t2] as Task).sectionId, otherSection)
+  assert.ok(w[t1].order < w[t2].order)
+  // Deleting a section also removes all tasks inside that section
+  w = prepare(w, { action: 'remove', id: otherSection, kind: 'section' }, 0).result
+  assert.equal(w[otherSection], undefined)
+  assert.equal(w[t1], undefined)
+  assert.equal(w[t2], undefined)
 })
 
 test('completion timestamps, batch undo, preference patches and trash stay scoped to the account', () => {

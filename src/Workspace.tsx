@@ -42,6 +42,7 @@ import {
   PanelLeftOpen,
   PanelRightOpen,
   Plus,
+  RefreshCw,
   Repeat,
   Search,
   Settings as SettingsIcon,
@@ -87,6 +88,7 @@ import {
 import {
   Brand,
   Collapsible,
+  DangerConfirmModal,
   localZone,
   message,
   Modal,
@@ -104,8 +106,8 @@ import {
 } from './components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip'
 import { Input as TextInput } from './components/ui/input'
-import { Popover, PopoverAnchor, PopoverContent } from './components/ui/popover'
-import { dropCommand, hitDropTarget } from './lib/workspaceDrop'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './components/ui/popover'
+import { dropBatchCommand, hitDropTarget, type DragSource } from './lib/workspaceDrop'
 import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
 import { useWorkspaceHistory } from './lib/useWorkspaceHistory'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
@@ -1168,8 +1170,9 @@ export function WorkspaceView({
     resolve(source, point, ringX) {
       const root = workspaceRef.current
       if (!root) return null
+      const sources = dragSourcesFor(source)
       return hitDropTarget(root, source, point.x, point.y, ringX, destination =>
-        displayW[destination.id] === w[destination.id] && !!dropCommand(w, pinned, source, destination))
+        displayW[destination.id] === w[destination.id] && !!dropBatchCommand(w, pinned, sources, destination))
     },
     onStart() {
       setObjectMenu(null)
@@ -1186,10 +1189,15 @@ export function WorkspaceView({
         setDragExpanded(previous => new Set([...previous, id]))
     },
     async commit(source, { destination }) {
-      const command = dropCommand(w, pinned, source, destination)
+      const sources = dragSourcesFor(source)
+      const command = dropBatchCommand(w, pinned, sources, destination)
       if (!command) return
       if (source.kind === 'task') captureForFlip()
       if (await dispatch(command) && source.kind === 'task') {
+        if (sources.length > 1) {
+          setMarked(new Set())
+          markedAnchor.current = null
+        }
         const target = w[destination.id]
         if (target?.kind === 'task')
           reveal([...ancestors(w, target).map(t => t.id), ...(destination.kind === 'inside' ? [target.id] : [])])
@@ -1206,10 +1214,10 @@ export function WorkspaceView({
     const closed = closedGroups.has(id)
     const group = w[id]
     const section = group?.kind === 'section' ? group : null
-    return <section className="task-section" data-task-group={group?.id} key={id}>
+    return <section className="task-section" data-task-group={group?.id}
+      data-drop-inside={insideTarget === id ? '' : undefined} key={id}>
       <header data-drop-task={group?.id} data-sort-section={section?.id}
         data-drag-origin={dragPreview?.source.id === section?.id && !!section ? '' : undefined}
-        data-drop-inside={insideTarget === id ? '' : undefined}
         {...(section ? objectMenuHandlers({ kind: 'section', id: section.id }) : {})}
         onPointerDown={section ? e => {
           startTouchLongPress({ kind: 'section', id: section.id }, e)
@@ -1229,6 +1237,10 @@ export function WorkspaceView({
   }
   const selectedTasks = visible.filter(t => marked.has(t.id) &&
     !ancestors(w, t).some(parent => marked.has(parent.id)))
+  const dragSourcesFor = (source: DragSource): DragSource[] =>
+    source.kind === 'task' && marked.has(source.id) && selectedTasks.length > 1
+      ? selectedTasks
+      : [source]
   function selectTask(id: string, range: boolean) {
     const ids = Array.from(canvasRef.current?.querySelectorAll<HTMLElement>('[data-task-row]') ?? [])
       .filter(row => !row.closest('[inert]')).map(row => row.dataset.taskRow!)
@@ -1585,7 +1597,12 @@ export function WorkspaceView({
       <div
         key={t.id}
         data-task-node={t.id}
-        data-drag-origin={dragPreview?.source.id === t.id ? '' : undefined}
+        data-drag-origin={
+          dragPreview && (dragPreview.source.id === t.id ||
+            (dragPreview.source.kind === 'task' && marked.has(dragPreview.source.id) && marked.has(t.id)))
+            ? ''
+            : undefined
+        }
         className={
           'task-node' +
           (isEntering ? ' is-entering' : '')
@@ -1806,24 +1823,85 @@ export function WorkspaceView({
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [hasUnsavedChanges])
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const isSynced = Boolean(data?.initialized && !pendingCount && !offline && !error && !data?.conflict)
   const syncLabel = offline ? t('离线 · 本机保存') : data?.conflict ? t('同步冲突')
     : pendingCount ? t(`${pendingCount} 项待同步`)
-      : error ? t('等待同步') : data?.initialized ? t('已同步') : t('正在连接')
-  const syncState = (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          className={'sync-state' + (isSynced ? ' is-synced' : '') + (offline ? ' is-offline' : data?.conflict ? ' is-error' : '')}
-          role="status"
-          aria-label={syncLabel}
+      : error ? t('同步异常') : data?.initialized ? t('已同步') : t('正在连接')
+  const syncTone = data?.conflict || error ? 'is-error' : offline || pendingCount > 0 ? 'is-warning' : 'is-normal'
+
+  async function triggerManualSync() {
+    if (offline || syncing) return
+    setSyncing(true)
+    try {
+      await sync(user.id)
+      toast.success(t('已同步最新数据'))
+    } catch {
+      toast.error(t('同步失败，请稍后重试'))
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const syncControl = (
+    <Popover open={syncOpen} onOpenChange={setSyncOpen}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className={'sync-trigger ' + syncTone + (syncing ? ' is-syncing' : '')}
+              aria-label={syncLabel}
+            >
+              {offline ? <CloudOff aria-hidden="true" /> : <Cloud aria-hidden="true" />}
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>{syncLabel}</TooltipContent>
+      </Tooltip>
+      <PopoverContent className="sync-popover" side="top" align="end" sideOffset={8}>
+        <div className="sync-popover-head">
+          <span className={'sync-popover-badge ' + syncTone} aria-hidden="true">
+            {offline ? <CloudOff size={15} /> : <Cloud size={15} />}
+          </span>
+          <div className="sync-popover-title-wrap">
+            <strong className="sync-popover-title">{syncLabel}</strong>
+            <span className="sync-popover-sub">
+              {offline ? t('当前处于离线状态') : data?.initialized ? t('云端数据已连接') : t('正在建立连接')}
+            </span>
+          </div>
+        </div>
+        <div className="sync-popover-meta">
+          <div>
+            <span>{t('网络状态')}</span>
+            <strong>{offline ? t('离线') : t('在线')}</strong>
+          </div>
+          <div>
+            <span>{t('待同步队列')}</span>
+            <strong>{pendingCount > 0 ? t(`${pendingCount} 项`) : t('无')}</strong>
+          </div>
+        </div>
+        {(error || data?.conflict) && (
+          <p className="sync-popover-error" role="alert">
+            {data?.conflict ? t('存在同步冲突，请在弹窗中处理。') : error}
+          </p>
+        )}
+        <Button
+          type="button"
+          size="small"
+          variant="default"
+          className="sync-popover-btn"
+          disabled={offline || syncing}
+          onClick={() => void triggerManualSync()}
         >
-          {offline ? <CloudOff aria-hidden="true" /> : <Cloud aria-hidden="true" />}
-          {!isSynced && <span>{offline ? t('离线') : syncLabel}</span>}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{syncLabel}</TooltipContent>
-    </Tooltip>
+          <RefreshCw size={14} className={syncing ? 'sync-spin' : undefined} />
+          {syncing ? t('正在同步…') : t('立即同步')}
+        </Button>
+      </PopoverContent>
+    </Popover>
   )
   const allTags = [...new Set(tasks.flatMap((t) => t.tags))].sort()
   const showEmptyDropGroups = dragPreview?.source.kind === 'task'
@@ -1876,7 +1954,6 @@ export function WorkspaceView({
           <Button size="icon" variant="ghost" className="desktop-only" aria-label="收起侧栏"
             onClick={() => setDisplay('sidebar', 'closed')}><PanelLeftClose /></Button>
           <div className="brand-row-actions mobile-only">
-            {syncState}
             <Button
               type="button"
               size="icon"
@@ -1993,6 +2070,7 @@ export function WorkspaceView({
             </span>
           </div>
           <div className="side-footer-actions">
+            {syncControl}
             <SidebarAccountSwitcher
               current={user}
               accounts={accounts}
@@ -2069,7 +2147,6 @@ export function WorkspaceView({
             </Button>
             </div>
             <div className="view-heading-actions">
-            {syncState}
             {selected && (
               <Button variant="secondary" size="small" className="toolbar-add-btn"
                 aria-label={t('新建分区')} title={t('新建分区')} onClick={() => setManage({ kind: 'section' })}>
@@ -2270,13 +2347,13 @@ export function WorkspaceView({
                 <section
                   className="task-section"
                   data-task-group={secId ?? ''}
+                  data-drop-inside={insideTarget && insideTarget === (section?.id ?? selected?.id) ? '' : undefined}
                   key={section?.id ?? 'unsectioned'}
                 >
                   {(section || roots.length > 0 || hasDraftHere) && (
                     <header data-drop-task={section?.id ?? selected?.id}
                       data-sort-section={section?.id}
                       data-drag-origin={section && dragPreview?.source.id === section.id ? '' : undefined}
-                      data-drop-inside={insideTarget && insideTarget === (section?.id ?? selected?.id) ? '' : undefined}
                       {...(section
                         ? objectMenuHandlers({ kind: 'section', id: section.id })
                         : selected
@@ -2366,7 +2443,9 @@ export function WorkspaceView({
             left: Math.max(8, Math.min(dragPreview.point.x + 12, window.innerWidth - 208)),
             top: Math.max(8, Math.min(dragPreview.point.y + 12, window.innerHeight - 48)),
           }}>
-            {dragPreview.source.title}
+            {dragPreview.source.kind === 'task' && marked.has(dragPreview.source.id) && selectedTasks.length > 1
+              ? `${dragPreview.source.title} 等 ${selectedTasks.length} 项`
+              : dragPreview.source.title}
           </div>
         </div>, document.body,
       )}
@@ -2471,17 +2550,19 @@ export function WorkspaceView({
           setSmartEditor(null)
           pick(record.id)
         }} />}
-      {removingSmart && <Modal title="移除智能列表" close={() => setRemovingSmart(null)}>
-        <p>移除「{removingSmart.title}」？其中的事项仍保留在原列表。</p>
-        <div className="detail-unsaved-actions">
-          <Button size="small" variant="danger" onClick={() => {
+      {removingSmart && (
+        <DangerConfirmModal
+          title={`移除智能列表「${removingSmart.title}」？`}
+          description="移除后，原列表中的事项仍会保留，不会删除任何任务。"
+          confirmLabel="确认移除"
+          close={() => setRemovingSmart(null)}
+          onConfirm={() => {
             updatePreferences({ smartList: { id: removingSmart.id, remove: true } })
             if (view === removingSmart.id) leaveRemovedList()
             setRemovingSmart(null)
-          }}>确认移除</Button>
-          <Button size="small" variant="ghost" onClick={() => setRemovingSmart(null)}>取消</Button>
-        </div>
-      </Modal>}
+          }}
+        />
+      )}
       {templateList && <Modal title="从模板新建" close={() => setTemplateListId(null)}>
         <p>创建到「{templateList.title}」</p>
         {!(preferences.templates?.length) && <p>在任务菜单中选择「保存为模板」。</p>}
@@ -2564,6 +2645,28 @@ function CollectionDialog({
     [remove, setRemove] = useState(intent === 'delete'),
     [error, setError] = useState('')
   const noun = kind === 'list' ? '列表' : '分区'
+  if (remove && row) {
+    return (
+      <DangerConfirmModal
+        title={kind === 'list' ? `删除列表「${row.title}」？` : `删除分区「${row.title}」？`}
+        description={
+          kind === 'list'
+            ? `将删除「${row.title}」及其中的全部事项。删除记录将在回收站保留 30 天，随时可以恢复。`
+            : `将删除「${row.title}」及其中的全部事项。删除记录将在回收站保留 30 天，随时可以恢复。`
+        }
+        banner={kind === 'list' ? '列表与其中全部事项将一并移入回收站' : '分区与其中全部事项将一并移入回收站'}
+        error={error || null}
+        confirmLabel="确认删除"
+        close={intent === 'delete' ? close : () => setRemove(false)}
+        onConfirm={async () => {
+          if (await save({ action: 'remove', id: row.id, kind })) {
+            if (kind === 'list' && row.id === listId) leaveRemovedList()
+            close()
+          } else setError('删除失败，请重试。')
+        }}
+      />
+    )
+  }
   return (
     <Modal title={(intent === 'delete' ? '删除' : intent === 'rename' ? '重命名' : row ? '管理' : '新建') + noun} close={close}>
       {intent !== 'delete' && <form
