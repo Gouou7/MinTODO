@@ -1902,7 +1902,7 @@ export function WorkspaceView({
           <span><span className="desktop-only">{t('搜索或命令…')}</span><span className="mobile-only">{t('搜索任务、列表或命令…')}</span></span>
           <kbd className="desktop-only">Ctrl K</kbd>
         </button>
-        <ScrollArea label="工作区导航" className="scroll-area-fill" viewportProps={{ className: 'nav-scroll', 'data-drag-scroll': true }} quickScroll>
+        <ScrollArea label="工作区导航" className="scroll-area-fill" viewportProps={{ className: 'nav-scroll', 'data-drag-scroll': true }}>
         <div className="nav-group nav-block">
           <h2 className="sr-only">工作区</h2>
           {smart.map(({ id, name, Icon }) => {
@@ -2110,7 +2110,6 @@ export function WorkspaceView({
             ref: mainRef,
             style: keyboardInset > 0 ? { paddingBottom: keyboardInset + 24 } : undefined,
           }}
-          quickScroll
         >
         <div className={emptyState ? 'canvas is-empty' : 'canvas'} ref={canvasRef}
           data-selection-mode={marked.size > 0 ? '' : undefined}

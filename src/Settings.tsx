@@ -394,7 +394,7 @@ export function Settings({
             </div>
           </header>
 
-          <ScrollArea label={t('设置内容')} className="scroll-area-fill settings-scroll-area" viewportProps={{ className: 'settings-content' }} quickScroll>
+          <ScrollArea label={t('设置内容')} className="scroll-area-fill settings-scroll-area" viewportProps={{ className: 'settings-content' }}>
             <div className="settings-page view-transition" key={tab}>
               {notice && (
                 <div className="settings-banner is-info" role="status">

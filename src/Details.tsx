@@ -439,7 +439,7 @@ function DetailsBody({
           <TooltipContent>关闭详情 (Esc)</TooltipContent>
         </Tooltip>}
       </div>
-      <ScrollArea label="事项详情" className="scroll-area-fill" viewportProps={{ className: 'detail-scroll' }} quickScroll>
+      <ScrollArea label="事项详情" className="scroll-area-fill" viewportProps={{ className: 'detail-scroll' }}>
       {(parentList || chain.length > 0) && (
         <nav className="detail-breadcrumbs" aria-label="事项层级">
           {parentList && <span>{parentList}</span>}
