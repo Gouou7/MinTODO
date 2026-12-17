@@ -84,7 +84,7 @@ test('completion timestamps, batch undo, preference patches and trash stay scope
       db.prepare("INSERT INTO users(id,username,role,password,recovery) VALUES(?,?,'user','','')").run(id, id)
       initialize(db, id)
     }
-    const listId = Object.keys(workspace(db, uid))[0]
+    const listId = Object.values(workspace(db, uid)).find(e => e.kind === 'list')!.id
     const root = randomUUID(), a = randomUUID(), b = randomUUID()
     const run = (input: Input, occurredAt?: string) => {
       const { mutation } = prepare(workspace(db, uid), input, head(db, uid))
