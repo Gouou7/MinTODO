@@ -1,63 +1,130 @@
 # MinTODO
 
-MinTODO 是自托管的多用户待办 PWA。可以用列表、分区和多级子事项整理任务，在已记住的设备上离线编辑，再通过 HTTP MCP 让 Agent 读取和更新同一份待办。
+<p align="center">
+  <img src="public/icon.svg" alt="MinTODO" width="128" height="128">
+</p>
 
-## Docker 部署
+<p align="center">
+  <strong>轻量级自托管多用户待办 PWA，支持离线同步与 Streamable HTTP MCP 接入</strong>
+</p>
 
-需要 Docker Compose、域名和 HTTPS 反向代理。`VAPID_SUBJECT` 填写负责推送服务的联系邮箱，保留 `mailto:` 前缀；`ALLOW_REGISTRATION` 控制是否开放公开注册，默认 `false`（关闭时由管理员在「设置 → 管理员设置」生成激活码添加新用户）。
+<p align="center">
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#agent-接入mcp">Agent 接入</a> ·
+  <a href="#备份恢复与升级">备份与升级</a> ·
+  <a href="#本地运行">本地运行</a> ·
+  <a href="https://github.com/gouou7/MinTODO/issues">反馈问题</a>
+</p>
+
+MinTODO 采用单进程 Node.js 服务与内置 SQLite 存储，无需额外数据库或外部依赖即可自托管部署。支持以列表、分区和多级子事项组织任务，在已记住的设备上离线编辑并自动同步，同时提供 Streamable HTTP MCP 端点，让 AI Agent 安全地读取与更新同一份待办。
+
+## 核心特性
+
+- **清晰的任务组织**：支持自建列表、分区与多级子事项，支持跨层级拖拽排序（触屏长按）与一键折叠同步；内置「今天」「计划」等智能列表及专注模式。
+- **自然语言与快捷操作**：输入如「明天下午3点 开组会 #科研」自动识别日期、时间与标签（可一键取消）；支持回车连续添加、多行粘贴、`Ctrl+K`（macOS 为 `⌘K`）命令面板、右键/长按上下文菜单以及 `Ctrl+Z`（`⌘Z`）撤销勾选。
+- **周期重复与进度追踪**：支持按日、周、月递推重复；父项自动按已完成叶子数计算进度圆，勾选可整组完成或重开，完成重复项时自动生成下一期子树。
+- **离线优先与 PWA 提醒**：离线编辑保存在当前账号的 IndexedDB 中，恢复网络后增量同步并支持字段级自动合并与冲突解决；支持安装为 PWA 并通过 Web Push 投递到期提醒。
+- **多用户与多账号切换**：支持管理员生成激活码邀请注册或按需开放公开注册，支持在侧栏底部或登录页快速切换多个已记住账号，提供 30 天回收站、任务模板与 JSON / Markdown 导出。
+- **受控 MCP 接入**：支持签发分权（只读、读写禁止删除、完整读写）且带有效期的 Bearer 应用令牌，供支持 Streamable HTTP 的 Agent 客户端接入并可随时单独撤销。
+
+## 快速开始
+
+生产部署建议使用 **Docker Engine + Docker Compose v2**，并在前置配置 **HTTPS 反向代理**（如 Nginx、Caddy）。
+
+### 1. 配置环境变量并启动
 
 ```bash
 cp .env.example .env
-# 编辑 .env 后启动
+# 按需编辑 .env 后启动
 docker compose up --build -d
 docker compose ps
 ```
 
-将该域名的全部请求反向代理至主机的 `127.0.0.1:8788`，保留请求的 `Host` 并将 `X-Forwarded-Proto` 设置为 `https`。首次访问创建管理员并保存恢复密钥。关闭公开注册时，在「设置 → 管理员设置」为其他用户指定用户名生成激活码，也可管理（禁用、启用或删除）已有用户。用户可在登录页点击「注册」或「忘记密码」，已记住的多个账号可在工作区侧栏底部或登录页快速切换。账号、设备和应用令牌独立于 MintNotes。任务、备份及浏览器缓存包含可读内容，请将数据卷与记住的设备交由可信用户管理。
+> [!NOTE]
+> - 仓库的 [`compose.yaml`](compose.yaml) 默认从当前源码构建；如需使用 Docker Hub 预构建的多平台镜像（`linux/amd64`、`linux/arm64`），可将 `build: .` 替换为 `image: gouou7/mintodo:latest` 后执行 `docker compose pull && docker compose up -d`。
+> - 容器默认仅监听宿主机 `127.0.0.1:8788`，可通过 `curl http://127.0.0.1:8788/api/health` 检查服务状态。
 
-## 使用
+常用环境变量（完整示例见 [`.env.example`](.env.example)）：
 
-- 点击顶部「新建事项」或列表中的空白处添加事项。在具体列表中，点击「新建分区」可创建分区。输入标题后按回车连续添加，也可粘贴多行文本。输入「明天下午3点 开组会 #科研」会显示可取消的日期、时间和标签识别结果。用顶部搜索栏查找当前视图的事项，或按 `Ctrl+K`（macOS 用 `⌘K`）打开命令面板。
-- 手动排序时，直接拖动任务行即可跨层级排序，触屏上先长按。松开到任务中央会将拖动的事项放为它的子项，插入线表示松开后的顺序和层级。自建列表和分区也可以直接拖动排序。
-- 工作区、设置和弹窗中的滚动条会随鼠标或触控切换。普通滚动时滑块的宽度和颜色保持不变。鼠标点击轨道会向点击方向平滑翻一页，开启「减少动态效果」时直接到达该位置。键盘可聚焦滑块后使用方向键和翻页键，触控长列表可拖动滑块快滚。「设置 → 通用 → 滚动条」可选择自适应、始终显示或系统原生。
-- 子事项默认展开，手动折叠后会同步到同账号的其他设备。任务完成后留在原位，切换视图或重新打开后隐藏。未完成的父项仍显示全部子项。「设置 → 通用 → 显示已完成任务」可显示历史任务。
-- 单个事项勾选后直接显示对号。父项的进度圆按已完成叶子数计算，勾选可完成整组，再点一次重开全部。可从操作提示撤销勾选，也可按 `Ctrl+Z`（macOS 用 `⌘Z`）。
-- 「今天」包括逾期事项。「计划」按截止日期分组。打开「显示已完成任务」后，「今天」额外列出当天完成的事项。全天日期保留原日历日期，有具体时间的事项按查看设备的时区归入对应日期。
-- 每日、每周和每月重复均按原计划递推一期。完成后保留本次记录，下一期子树重新开始。每条分支可设置一条重复规则。父项仍在进行时，下一期留在父项下，旧一期移到列表的已完成事项；父项已整组完成时，下一期从同一分区的顶层开始。
-- 在浏览器菜单中安装 PWA。iPhone 或 iPad 先添加到主屏幕，再打开「设置 → 设备与通知 → 开启通知」。服务器与设备需要联网才能投递，具体显示时间取决于系统推送服务。地点用于记录地址。
-- 离线编辑保存在当前账号的 IndexedDB，恢复网络后自动同步。不同字段的变更自动合并，冲突时可查看两个版本并选择。切换账号后，待同步操作保留在原账号内。
-- 右键（触屏上长按）列表标题、画布空白处、分区标题或侧栏列表项可排序、展开或折叠子事项、重命名/删除以及从模板新建。右键（触屏上长按）事项可编辑、改期、移动或保存为模板。键盘可用 `Shift+F10` 或菜单键。侧栏「智能列表」旁的「＋」用于新建，专注模式在命令面板中切换。到「设置 → 回收站」可恢复 30 天内删除的记录。
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `VAPID_SUBJECT` | `mailto:admin@example.com` | Web Push 推送服务的管理员联系邮箱，需保留 `mailto:` 前缀；使用推送提醒时请填写真实邮箱，避免被推送服务商拒收 |
+| `ALLOW_REGISTRATION` | `false` | 是否开放公开注册；关闭时由管理员在「设置 → 管理员设置」生成激活码添加新用户 |
+| `BACKUP_KEEP` | `14` | 启用 `backup` profile 时的最大备份保留份数 |
+| `BACKUP_INTERVAL_SECONDS` | `86400` | 启用 `backup` profile 时的定时备份间隔（秒） |
 
-## Agent 接入
+### 2. 配置 HTTPS 反向代理
 
-在「设置 → 应用连接」创建「只读」「读写（禁止删除）」或「完整读写」令牌，复制一次性显示的完整值。在支持 Streamable HTTP 的 MCP 客户端中配置下列参数。
+将独立域名（或子域名）的**根路径**全部反向代理至宿主机的 `127.0.0.1:8788`（包含 `/api` 与 `/mcp`），并确保代理转发以下请求头：
 
-| 参数   | 值                                 |
-| ------ | ---------------------------------- |
-| 地址   | `https://todo.example.com/mcp`     |
-| 传输   | Streamable HTTP                    |
+- 保留原始 `Host` 头（例如 Nginx 的 `proxy_set_header Host $host;`）
+- 将 `X-Forwarded-Proto` 设置为 `https`（例如 `proxy_set_header X-Forwarded-Proto $scheme;`）
+
+> [!NOTE]
+> 通过反代后的 HTTPS 域名访问应用时，「设置 → 应用连接」会自动显示对应的公网 MCP 地址（`https://<你的域名>/mcp`）。
+
+### 3. 初始化管理员账号
+
+通过 HTTPS 域名首次访问站点，创建第一个管理员账号并保存恢复密钥。
+
+> [!IMPORTANT]
+> - 关闭公开注册时，可在「设置 → 管理员设置」为其他用户指定用户名生成激活码，也可禁用、启用或删除已有用户。
+> - 账号、设备与应用令牌独立于 MintNotes。任务数据、备份文件及浏览器本地缓存包含可读内容，请将数据卷与已记住的设备交由可信用户管理。
+
+## 使用要点
+
+- **创建与整理**：点击顶部「新建事项」或列表空白处添加事项；在具体列表中点击「新建分区」创建分区；右键（触屏长按）列表、分区或事项可展开/折叠、编辑、改期、移动、排序或存为模板；键盘可用 `Shift+F10` 或菜单键打开菜单。
+- **拖拽排序**：直接拖动任务行可跨层级排序，松开到目标任务中央会放入其子项；自建列表与分区同样支持直接拖动排序。
+- **视图与重复**：「今天」包含逾期事项（开启「设置 → 通用 → 显示已完成任务」后会一并列出当天已完成项）；「计划」按截止日期分组。全天日期保留原日历日期，含具体时间的事项按当前设备时区归类。父项仍在进行时，重复任务的下一期留在父项下；父项已整组完成时，下一期从同一分区顶层开始。
+- **滚动条与交互**：滚动条随鼠标或触控自适应切换，支持键盘方向键/翻页键，并可在「设置 → 通用 → 滚动条」中切换自适应、始终显示或系统原生。
+- **PWA 安装与推送**：在浏览器菜单中安装 PWA；iPhone / iPad 请先「添加到主屏幕」，再进入「设置 → 设备与通知 → 开启通知」。推送投递需服务器与设备联网，实际送达时间取决于系统推送服务。
+- **回收站**：删除的记录可在「设置 → 回收站」中恢复（默认保留 30 天）。
+
+## Agent 接入（MCP）
+
+在「设置 → 应用连接」中创建应用令牌（令牌明文仅显示一次），在支持 Streamable HTTP 的 MCP 客户端中填写：
+
+| 参数 | 值 |
+| --- | --- |
+| 地址 | `https://todo.example.com/mcp` |
+| 传输 | Streamable HTTP |
 | 请求头 | `Authorization: Bearer <应用令牌>` |
 
-只读连接提供 `lists`、`search_tasks`、`get_subtree`、`agenda`、`changes_since`、`list_tags`、`list_templates`、`list_trash`，以及 `mintodo://today`、`mintodo://lists` 资源和规划/拆解提示词。读写（禁止删除）连接另外提供 `change_item`（不含删除）、`batch_items`、`create_from_template`、`save_template`、`restore_trash` 和非删除类的 `undo_operation`。完整读写连接额外开放删除、`delete_template` 与完整 `undo_operation`。写入重试请沿用同一个操作 ID（未指定 `id` 时服务端会按操作 ID 确定性派生，避免重复创建）。应用连接会记录最近使用时间，并可在设置中单独撤销。
+不同权限级别开放的能力如下：
+
+| 权限级别 | 开放的工具、资源与提示词 |
+| --- | --- |
+| **只读** | 工具：`lists`、`search_tasks`、`get_subtree`、`agenda`、`changes_since`、`list_tags`、`list_templates`、`list_trash`<br>资源：`mintodo://today`、`mintodo://lists`；以及规划/拆解提示词 |
+| **读写（禁止删除）** | 包含只读全部能力，另开放 `change_item`（不含删除）、`batch_items`、`create_from_template`、`save_template`、`restore_trash` 与非删除类 `undo_operation` |
+| **完整读写** | 包含上述全部能力，额外开放删除、`delete_template` 与完整 `undo_operation` |
+
+写入重试请沿用同一个操作 ID（未指定 `id` 时服务端会按操作 ID 确定性派生，避免重复创建）。应用连接会记录最近使用时间，并可随时在设置中单独撤销。
 
 ## 备份、恢复与升级
 
-数据库、会话、推送密钥及投递记录均持久化在 `mintodo-data` 卷中。在线备份通过 SQLite 备份 API 生成一致快照并检查完整性，目标文件需尚未存在。以下命令将备份复制到主机。
+数据库、会话、推送密钥与投递记录均持久化在 `mintodo-data` 卷中。服务端默认保留最近 500 条修订历史用于增量同步与去重（回收站内未过期记录额外保留）；早于已裁剪版本的客户端同步会自动回退为全量快照。
+
+### 手动在线备份
+
+在线备份通过 SQLite 备份 API 生成一致快照并校验完整性（目标文件需尚未存在）：
 
 ```bash
 docker compose exec mintodo node server/backup.ts /tmp/mintodo-backup.sqlite
 docker compose cp mintodo:/tmp/mintodo-backup.sqlite ./mintodo-backup.sqlite
 ```
 
-如需定时自动备份并轮换保留（默认每 24 小时一次、保留最近 14 份至 `mintodo-backups` 卷），可启用内置的 `backup` profile：
+### 定时自动备份
+
+启用内置 `backup` profile（默认每 24 小时备份一次，保留最近 14 份至 `mintodo-backups` 卷）：
 
 ```bash
 docker compose --profile backup up --build -d
 ```
 
-服务端默认保留最近 500 条修订历史用于增量同步与去重（回收站内未过期删除记录会额外保留）；早于已裁剪版本的增量同步会自动回退为全量快照。
+### 从备份恢复
 
-恢复前停止服务并保留原卷。使用空的新数据卷，通过同一 Compose 服务将备份放入该卷，之后再启动。这可以避免原数据库的 WAL 文件干扰恢复。以下示例使用另一个 Compose 项目名称创建独立卷。
+恢复前先停止服务并保留原卷，再通过空的新数据卷导入备份，避免原库 WAL 文件干扰。以下示例使用独立的 Compose 项目名创建新卷：
 
 ```bash
 docker compose stop mintodo
@@ -66,16 +133,27 @@ docker compose -p mintodo-restored run --rm --no-deps -T mintodo sh -c 'cat > /d
 docker compose -p mintodo-restored up --build -d
 ```
 
-升级前制作备份，再运行 `docker compose up --build -d`。程序启动时在事务中应用数据库迁移，较旧的程序会拒绝打开更新版本的数据库。
+### 版本升级
+
+升级前建议先制作备份，再重新拉取/构建并启动容器。程序启动时会在事务中自动执行数据库迁移，旧版本程序会拒绝打开已迁移的新版本数据库。
+
+```bash
+docker compose up --build -d
+```
 
 ## 本地运行
 
-使用 Node.js 24.10 或更新的 24.x 版本。
+需要 Node.js 24.10 或更新的 24.x 版本以及 pnpm。
 
 ```bash
-npm ci
-npm run build
-npm start
+pnpm install
+pnpm build
+pnpm start
 ```
 
-打开 [本地 MinTODO](http://localhost:8788)。默认数据库为 `data/mintodo.sqlite`。前端开发可用 `npm run dev`，在 [开发页面](http://localhost:5173) 调试。离线缓存、安装和推送使用生产构建验证。
+启动后访问 `http://localhost:8788`，默认数据库路径为 `data/mintodo.sqlite`。前端开发可运行 `pnpm dev` 在 `http://localhost:5173` 调试；离线缓存、PWA 安装与推送提醒请使用生产构建验证。
+
+## 技术栈
+
+- **客户端**：React 19、TypeScript、Vite 7、Tailwind CSS 4、Radix UI、Dexie（IndexedDB）、PWA
+- **服务端**：Fastify 5、Node.js 24 内置 SQLite（`node:sqlite`）、`web-push`、`@modelcontextprotocol/sdk`
