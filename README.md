@@ -158,3 +158,7 @@ pnpm start
 
 - **客户端**：React 19、TypeScript、Vite 7、Tailwind CSS 4、Radix UI、Dexie（IndexedDB）、PWA
 - **服务端**：Fastify 5、Node.js 24 内置 SQLite（`node:sqlite`）、`web-push`、`@modelcontextprotocol/sdk`
+
+## 许可证
+
+本项目采用 [GNU General Public License v3.0](LICENSE) 许可。
