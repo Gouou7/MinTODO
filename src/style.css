@@ -406,6 +406,7 @@
   html,
   body {
     overscroll-behavior: none;
+    overflow-x: clip;
   }
   body {
     margin: 0;
@@ -1154,6 +1155,7 @@
   transition: grid-template-columns var(--d-panel) var(--ease-out);
   height: 100dvh;
   overflow: hidden;
+  overflow: clip;
   position: relative;
   background: var(--chrome);
 }

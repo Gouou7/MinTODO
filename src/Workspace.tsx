@@ -309,8 +309,18 @@ export function WorkspaceView({
   }, [draft?.key, draft?.parentId])
 
   function focusDraft() {
-    draftInputRef.current?.focus({ preventScroll: true })
-    draftInputRef.current?.scrollIntoView({ block: 'nearest' })
+    const input = draftInputRef.current
+    if (!input) return
+    input.focus({ preventScroll: true })
+    const viewport = input.closest<HTMLElement>('.scroll-viewport')
+    if (viewport) {
+      const vRect = viewport.getBoundingClientRect()
+      const iRect = input.getBoundingClientRect()
+      if (iRect.top < vRect.top) viewport.scrollTop -= vRect.top - iRect.top + 8
+      else if (iRect.bottom > vRect.bottom) viewport.scrollTop += iRect.bottom - vRect.bottom + 8
+    } else {
+      input.scrollIntoView({ block: 'nearest' })
+    }
   }
 
   const filtering = !!query.trim() || !!tag
