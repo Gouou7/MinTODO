@@ -403,10 +403,46 @@
     box-sizing: border-box;
     border-color: var(--border);
   }
+  html,
+  body {
+    overscroll-behavior: none;
+  }
   body {
     margin: 0;
     background: var(--chrome);
     color: var(--text);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  img,
+  svg {
+    -webkit-user-drag: none;
+    user-drag: none;
+  }
+  button,
+  a,
+  [role='button'],
+  nav,
+  .settings-tabs {
+    -webkit-touch-callout: none;
+  }
+  input,
+  textarea,
+  [contenteditable],
+  [contenteditable='true'],
+  code,
+  pre,
+  [role='alert'],
+  .error,
+  .settings-banner,
+  .floating-message,
+  .conflict,
+  .notes-preview,
+  .select-text,
+  [data-selectable] {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
   }
   button,
   input,

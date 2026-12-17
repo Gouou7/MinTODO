@@ -178,7 +178,7 @@ export function Auth({
             {languagePicker}
           </div>
           <div className="auth-brand-header">
-            <img className="auth-brand-mark" src="/icon_freeform.svg" alt="" width={58} height={58} />
+            <img className="auth-brand-mark" src="/icon_freeform.svg" alt="" width={58} height={58} draggable={false} />
             <h1>{heading}</h1>
             <p className="auth-subcopy">{t('auth.chooser.subcopy')}</p>
           </div>
@@ -255,7 +255,7 @@ export function Auth({
         </div>
 
         <div className="auth-brand-header">
-          <img className="auth-brand-mark" src="/icon_freeform.svg" alt="" width={60} height={60} />
+          <img className="auth-brand-mark" src="/icon_freeform.svg" alt="" width={60} height={60} draggable={false} />
           <h1>{heading}</h1>
           {mode === 'register' && state.bootstrap && (
             <p className="auth-guidance">{t('auth.guidance.bootstrap')}</p>

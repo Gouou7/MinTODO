@@ -56,10 +56,11 @@ docker compose ps
 
 ### 2. 配置 HTTPS 反向代理
 
-将独立域名（或子域名）的**根路径**全部反向代理至宿主机的 `127.0.0.1:8788`（包含 `/api` 与 `/mcp`），并确保代理转发以下请求头：
+参考 [`deploy/nginx.conf.example`](deploy/nginx.conf.example) 将独立域名（或子域名）的**根路径**全部反向代理至宿主机的 `127.0.0.1:8788`（包含 `/api` 与 `/mcp`），并注意：
 
-- 保留原始 `Host` 头（例如 Nginx 的 `proxy_set_header Host $host;`）
+- 保留原始 `Host` 头（例如 Nginx 的 `proxy_set_header Host $http_host;`）并清空客户端伪造的 `X-Forwarded-Host`
 - 将 `X-Forwarded-Proto` 设置为 `https`（例如 `proxy_set_header X-Forwarded-Proto $scheme;`）
+- 为实时同步 SSE 端点 `/api/events` 关闭代理缓冲（`proxy_buffering off;`）并延长读超时
 
 > [!NOTE]
 > 通过反代后的 HTTPS 域名访问应用时，「设置 → 应用连接」会自动显示对应的公网 MCP 地址（`https://<你的域名>/mcp`）。

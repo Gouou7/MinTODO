@@ -14,10 +14,12 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Send,
   Settings as SettingsIcon,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Timer,
   Trash2,
   Unlock,
   UserRound,
@@ -96,6 +98,12 @@ type PendingInvite = {
   until: number
 }
 type TrashItem = { op: string; title: string; count: number; deletedAt: string }
+type PushStatus =
+  | 'checking'
+  | 'unsupported'
+  | 'denied'
+  | 'unsubscribed'
+  | 'subscribed'
 
 export type SettingsTab = '通用' | '设备与通知' | '回收站' | '应用连接' | '管理员设置' | '关于'
 
@@ -147,6 +155,7 @@ export function Settings({
   const [busy, setBusy] = useState(false)
   const [theme, setTheme] = useState<Theme>(() => getTheme())
   const [storageStatus, setStorageStatus] = useState<StoragePersistence>('unsupported')
+  const [pushStatus, setPushStatus] = useState<PushStatus>('checking')
   const { preference: language, setPreference: setLanguage } = useLanguage()
 
   const call = useCallback(
@@ -179,18 +188,48 @@ export function Settings({
     setTrashItems(rows)
   }, [call])
 
+  const refreshPushStatus = useCallback(async () => {
+    if (
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !('Notification' in window)
+    ) {
+      setPushStatus('unsupported')
+      return
+    }
+    if (Notification.permission === 'denied') {
+      setPushStatus('denied')
+      return
+    }
+    try {
+      const [reg, server] = await Promise.all([
+        navigator.serviceWorker.getRegistration(),
+        call<{ subscribed: boolean }>('/push/status'),
+      ])
+      const sub = await reg?.pushManager?.getSubscription()
+      setPushStatus(
+        Notification.permission === 'granted' && sub && server.subscribed
+          ? 'subscribed'
+          : 'unsubscribed',
+      )
+    } catch {
+      setPushStatus('unsubscribed')
+    }
+  }, [call])
+
   useEffect(() => {
     if (tab === '设备与通知' || tab === '应用连接') {
       loadDevicesAndTokens().catch((e) => setError(message(e)))
       if (tab === '设备与通知') {
         void getStoragePersistence().then(setStorageStatus)
+        void refreshPushStatus()
       }
     } else if (tab === '管理员设置' && user.role === 'admin') {
       loadAdmin().catch((e) => setError(message(e)))
     } else if (tab === '回收站') {
       loadTrash().catch((e) => setError(message(e)))
     }
-  }, [tab, user.role, loadDevicesAndTokens, loadAdmin, loadTrash])
+  }, [tab, user.role, loadDevicesAndTokens, loadAdmin, loadTrash, refreshPushStatus])
 
   async function run(fn: () => Promise<void>) {
     setError('')
@@ -240,7 +279,26 @@ export function Settings({
         applicationServerKey: bytes,
       }))
     await call('/push', 'POST', sub.toJSON())
+    await refreshPushStatus()
     setNotice('此设备已开启提醒。')
+  }
+
+  async function sendTestPush(delay: number) {
+    try {
+      await call<{ ok: boolean; scheduled?: boolean; delay?: number }>(
+        '/push/test',
+        'POST',
+        { delay },
+      )
+      setNotice(
+        delay > 0
+          ? `已预约测试通知，将在 ${delay} 秒后推送。现在可以切到后台或锁屏等待接收。`
+          : '测试通知已发送，请留意系统通知栏。若未收到，请检查系统勿扰模式或浏览器通知权限。',
+      )
+    } catch (e) {
+      await refreshPushStatus()
+      throw e
+    }
   }
 
   async function downloadExport(format: 'json' | 'markdown') {
@@ -810,7 +868,29 @@ export function Settings({
                   <section className="settings-card">
                     <div className="settings-card-head">
                       <div>
-                        <h3>时间提醒推送</h3>
+                        <div className="settings-inline-actions">
+                          <h3>时间提醒推送</h3>
+                          {pushStatus !== 'checking' && (
+                            <span
+                              className={
+                                'settings-pill ' +
+                                (pushStatus === 'subscribed'
+                                  ? 'is-accent'
+                                  : pushStatus === 'denied'
+                                    ? 'is-danger'
+                                    : 'is-warning')
+                              }
+                            >
+                              {pushStatus === 'subscribed'
+                                ? '已开启'
+                                : pushStatus === 'denied'
+                                  ? '权限被拒'
+                                  : pushStatus === 'unsupported'
+                                    ? '不支持'
+                                    : '未开启'}
+                            </span>
+                          )}
+                        </div>
                         <p className="settings-help">
                           在已安装的 PWA 中接收到期与定时提醒通知
                         </p>
@@ -836,11 +916,46 @@ export function Settings({
                               await (
                                 await registration?.pushManager?.getSubscription()
                               )?.unsubscribe()
+                              await refreshPushStatus()
                               setNotice('已关闭此设备的提醒。')
                             })
                           }
                         >
                           关闭通知
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">测试推送通知</span>
+                        <span className="settings-help">
+                          {pushStatus === 'subscribed'
+                            ? '通过完整 Web Push 链路向当前设备发送测试通知；延迟测试便于切到后台或锁屏验证'
+                            : pushStatus === 'denied'
+                              ? '浏览器通知权限已被拒绝，请在浏览器或系统设置中允许通知后重试'
+                              : pushStatus === 'unsupported'
+                                ? '当前浏览器环境不支持 Web Push 通知'
+                                : '请先点击上方“开启通知”并完成推送订阅后再测试'}
+                        </span>
+                      </div>
+                      <div className="settings-inline-actions">
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          disabled={busy || pushStatus !== 'subscribed'}
+                          onClick={() => run(() => sendTestPush(0))}
+                        >
+                          <Send size={14} />
+                          立即测试
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          disabled={busy || pushStatus !== 'subscribed'}
+                          onClick={() => run(() => sendTestPush(5))}
+                        >
+                          <Timer size={14} />
+                          5 秒后测试
                         </Button>
                       </div>
                     </div>

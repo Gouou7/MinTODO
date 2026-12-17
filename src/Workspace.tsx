@@ -12,6 +12,7 @@ import type { ClipboardEvent, CSSProperties, FocusEvent, KeyboardEvent as ReactK
 import { createPortal } from 'react-dom'
 import { PaneResizeHandle } from './components/PaneResizeHandle'
 import { ScrollArea } from './components/ScrollArea'
+import { PWA_SYNC_EVENT } from './lib/usePwaShell'
 import { Temporal } from '@js-temporal/polyfill'
 import { toast } from 'sonner'
 import {
@@ -1749,6 +1750,31 @@ export function WorkspaceView({
   const narrowPage = detailOpen ? 'detail' : onHome ? 'home' : 'list'
   const mainInert = isMobileViewport && narrowPage !== 'list'
   const pendingCount = (data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)
+  const hasUnsavedChanges = pendingCount > 0 || Boolean(draft?.title.trim())
+
+  useEffect(() => {
+    const onPwaSync = () => {
+      if (offline) {
+        toast.info('当前离线，更改已保存在本机')
+        return
+      }
+      void sync(user.id)
+        .then(() => toast.success('已同步最新数据'))
+        .catch(() => toast.error('同步失败，请稍后重试'))
+    }
+    window.addEventListener(PWA_SYNC_EVENT, onPwaSync)
+    return () => window.removeEventListener(PWA_SYNC_EVENT, onPwaSync)
+  }, [offline, user.id])
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [hasUnsavedChanges])
   const isSynced = Boolean(data?.initialized && !pendingCount && !offline && !error && !data?.conflict)
   const syncLabel = offline ? '离线 · 本机保存' : data?.conflict ? '同步冲突'
     : pendingCount ? pendingCount + ' 项待同步'

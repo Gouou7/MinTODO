@@ -2,6 +2,7 @@ import webpush from 'web-push'
 import { z } from 'zod'
 import type { FastifyInstance } from 'fastify'
 import type { DB } from './store.ts'
+import { DomainError } from '../shared/model.ts'
 import { cleanupExpired, requireUser, session, digest } from './auth.ts'
 
 function validEndpoint(s: string) {
@@ -33,6 +34,11 @@ const subscription = z.object({
     auth: z.string().regex(/^[\w-]{22}$/),
   }),
 })
+const testPushBody = z
+  .object({
+    delay: z.number().int().min(0).max(30).default(0),
+  })
+  .default({})
 export function pushService(
   app: FastifyInstance,
   db: DB,
@@ -75,6 +81,13 @@ export function pushService(
     requireUser(db, r)
     return { key: keys.publicKey }
   })
+  app.get('/api/push/status', async (r) => {
+    const u = requireUser(db, r)
+    const row = db
+      .prepare('SELECT 1 FROM subscriptions WHERE device=? LIMIT 1')
+      .get(u.device)
+    return { subscribed: !!row }
+  })
   app.post('/api/push', async (r) => {
     const u = requireUser(db, r),
       b = subscription.parse(r.body)
@@ -95,6 +108,89 @@ export function pushService(
     )
     return { ok: true }
   })
+  const testTimers = new Set<ReturnType<typeof setTimeout>>()
+  app.addHook('onClose', async () => {
+    for (const timer of testTimers) clearTimeout(timer)
+    testTimers.clear()
+  })
+  async function sendTestNotification(uid: string, device: string) {
+    const subs = db
+      .prepare('SELECT endpoint, data FROM subscriptions WHERE device=?')
+      .all(device)
+    if (subs.length === 0)
+      throw new DomainError('当前设备尚未开启通知，请先点击“开启通知”', 400)
+    const sentAt = new Date().toISOString()
+    let delivered = 0,
+      expired = 0,
+      lastStatus: number | undefined
+    for (const row of subs) {
+      try {
+        await send(
+          JSON.parse(String(row.data)),
+          JSON.stringify({
+            type: 'test',
+            user: uid,
+            title: 'MinTODO 测试通知',
+            body: '推送链路正常，此设备可以接收任务提醒。',
+            sentAt,
+          }),
+          {
+            TTL: 300,
+            timeout: 8000,
+            vapidDetails: {
+              subject: process.env.VAPID_SUBJECT || 'mailto:admin@example.com',
+              ...keys,
+            },
+          },
+        )
+        delivered++
+      } catch (e) {
+        const status = (e as { statusCode?: number }).statusCode
+        lastStatus = status
+        if (status === 404 || status === 410) {
+          db.prepare('DELETE FROM subscriptions WHERE endpoint=?').run(
+            row.endpoint,
+          )
+          expired++
+          continue
+        }
+        app.log.warn({ status, device }, 'test push notification failed')
+      }
+    }
+    if (delivered > 0) return { ok: true, delivered, sentAt }
+    if (expired > 0)
+      throw new DomainError('此设备的推送订阅已失效，请重新开启通知', 410)
+    throw new DomainError(
+      '推送发送失败，请检查网络或服务器 VAPID 配置' +
+        (lastStatus ? `（状态码 ${lastStatus}）` : ''),
+      424,
+    )
+  }
+  app.post(
+    '/api/push/test',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (r) => {
+      const u = requireUser(db, r),
+        { delay } = testPushBody.parse(r.body ?? {})
+      if (delay === 0) return sendTestNotification(u.id, u.device)
+      const exists = db
+        .prepare('SELECT 1 FROM subscriptions WHERE device=? LIMIT 1')
+        .get(u.device)
+      if (!exists)
+        throw new DomainError('当前设备尚未开启通知，请先点击“开启通知”', 400)
+      const timer = setTimeout(() => {
+        testTimers.delete(timer)
+        void sendTestNotification(u.id, u.device).catch((e) => {
+          app.log.warn(
+            { err: e instanceof Error ? e.message : String(e), device: u.device },
+            'delayed test push notification failed',
+          )
+        })
+      }, delay * 1000)
+      testTimers.add(timer)
+      return { ok: true, scheduled: true, delay }
+    },
+  )
   const MAX_ATTEMPTS = 5
   let busy = false,
     lastCleanup = 0

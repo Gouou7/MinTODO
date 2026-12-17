@@ -13,6 +13,7 @@ import { Textarea } from './components/ui/input'
 import { TooltipProvider } from './components/ui/tooltip'
 import { Toaster } from './components/ui/sonner'
 import { useScrollbarInput } from './components/ScrollArea'
+import { usePwaShell } from './lib/usePwaShell'
 import { WorkspaceView } from './Workspace'
 import './style.css'
 
@@ -74,6 +75,7 @@ function remembered(): User | null {
 
 function App() {
   useScrollbarInput()
+  usePwaShell()
   const [user, setUser] = useState<User | null>(null)
   const [state, setState] = useState<AuthState | null>(null)
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'chooser'>('login')

@@ -13,7 +13,7 @@ export function UserAvatar({
   return (
     <span className={`${className} user-avatar`} aria-hidden="true">
       {user.avatar && user.avatar !== failedSrc
-        ? <img src={user.avatar} alt="" onError={() => setFailedSrc(user.avatar ?? '')} />
+        ? <img src={user.avatar} alt="" draggable={false} onError={() => setFailedSrc(user.avatar ?? '')} />
         : initial}
     </span>
   )

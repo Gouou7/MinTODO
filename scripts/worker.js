@@ -52,6 +52,21 @@ self.addEventListener('push', (event) =>
     (async () => {
       if (!event.data) return
       const payload = event.data.json()
+      const isWindows = /windows/i.test(self.navigator?.userAgent || '')
+      const icon = isWindows ? '/icon_circle-192.png' : '/icon-192.png'
+      if (payload.type === 'test') {
+        await self.registration.showNotification(
+          payload.title || 'MinTODO 测试通知',
+          {
+            body: payload.body || '推送链路正常，此设备可以接收任务提醒。',
+            icon,
+            tag: 'mintodo-test-' + (payload.user || 'device'),
+            renotify: true,
+            data: { link: '/', type: 'test' },
+          },
+        )
+        return
+      }
       const link =
         '/?account=' +
         encodeURIComponent(payload.user) +
@@ -66,12 +81,11 @@ self.addEventListener('push', (event) =>
         { headers: { 'x-mintodo-account': payload.user } },
       ).catch(() => null)
       if (check && (!check.ok || !(await check.json()).active)) return
-      const isWindows = /windows/i.test(self.navigator?.userAgent || '')
       await self.registration.showNotification(
         check ? payload.title : 'MinTODO 提醒',
         {
           body: '点击查看事项',
-          icon: isWindows ? '/icon_circle-192.png' : '/icon-192.png',
+          icon,
           tag: payload.user + '/' + payload.task,
           data: { link },
         },
@@ -95,11 +109,13 @@ self.addEventListener('notificationclick', (event) => {
       )
       if (active) {
         await active.focus()
-        active.postMessage({
-          type: 'open-task',
-          account: params.get('account'),
-          task: params.get('task'),
-        })
+        if (params.get('task')) {
+          active.postMessage({
+            type: 'open-task',
+            account: params.get('account'),
+            task: params.get('task'),
+          })
+        }
         return
       }
       await self.clients.openWindow(url.href)

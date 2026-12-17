@@ -189,3 +189,133 @@ test('persistent reminder delivery, retries, reschedule, re-subscribe, cancellat
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('test notification endpoint: status, immediate, delayed, expired and failure handling', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mintodo-push-test-')),
+    file = join(dir, 'db'),
+    host = 'localhost:8789',
+    origin = 'http://localhost:8789'
+  const delivered: { type?: string; user?: string; title?: string; body?: string; sentAt?: string }[] = []
+  let nextError: (Error & { statusCode?: number }) | null = null
+  const send: typeof webpush.sendNotification = async (_sub, payload) => {
+    if (nextError) {
+      const err = nextError
+      nextError = null
+      throw err
+    }
+    delivered.push(JSON.parse(String(payload)))
+    return { statusCode: 201, headers: {}, body: '' }
+  }
+  const service = await createApp(file, false, send)
+  try {
+    const r = await service.app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: { host, origin },
+      payload: { username: '推送测试', secret: 'a'.repeat(64), remember: true },
+    })
+    const uid = r.json().user.id,
+      headers = {
+        host,
+        origin,
+        cookie: r.cookies.map((c) => c.name + '=' + c.value).join('; '),
+        'x-mintodo-account': uid,
+      }
+    const payload = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/test-push-endpoint',
+      keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) },
+    }
+    // Unsubscribed status & rejected test push
+    const statusBefore = await service.app.inject({
+      method: 'GET',
+      url: '/api/push/status',
+      headers,
+    })
+    assert.equal(statusBefore.statusCode, 200)
+    assert.equal(statusBefore.json().subscribed, false)
+    const noSub = await service.app.inject({
+      method: 'POST',
+      url: '/api/push/test',
+      headers,
+      payload: {},
+    })
+    assert.equal(noSub.statusCode, 400)
+
+    // Subscribe and verify status
+    assert.equal(
+      (
+        await service.app.inject({
+          method: 'POST',
+          url: '/api/push',
+          headers,
+          payload,
+        })
+      ).statusCode,
+      200,
+    )
+    const statusAfter = await service.app.inject({
+      method: 'GET',
+      url: '/api/push/status',
+      headers,
+    })
+    assert.equal(statusAfter.json().subscribed, true)
+
+    // Immediate test push
+    const immediate = await service.app.inject({
+      method: 'POST',
+      url: '/api/push/test',
+      headers,
+      payload: { delay: 0 },
+    })
+    assert.equal(immediate.statusCode, 200)
+    assert.equal(immediate.json().ok, true)
+    assert.equal(delivered.length, 1)
+    assert.equal(delivered[0].type, 'test')
+    assert.equal(delivered[0].user, uid)
+    assert.ok(delivered[0].title)
+
+    // Delayed test push (1s)
+    const delayed = await service.app.inject({
+      method: 'POST',
+      url: '/api/push/test',
+      headers,
+      payload: { delay: 1 },
+    })
+    assert.equal(delayed.statusCode, 200)
+    assert.equal(delayed.json().scheduled, true)
+    assert.equal(delayed.json().delay, 1)
+    await new Promise((resolve) => setTimeout(resolve, 1150))
+    assert.equal(delivered.length, 2)
+    assert.equal(delivered[1].type, 'test')
+
+    // Upstream failure returns 424 with descriptive message
+    nextError = Object.assign(Error('upstream unavailable'), { statusCode: 503 })
+    const failed = await service.app.inject({
+      method: 'POST',
+      url: '/api/push/test',
+      headers,
+      payload: { delay: 0 },
+    })
+    assert.equal(failed.statusCode, 424)
+    assert.match(failed.json().error, /503/)
+
+    // Expired subscription (410) cleans up subscription
+    nextError = Object.assign(Error('gone'), { statusCode: 410 })
+    const expired = await service.app.inject({
+      method: 'POST',
+      url: '/api/push/test',
+      headers,
+      payload: { delay: 0 },
+    })
+    assert.equal(expired.statusCode, 410)
+    const statusExpired = await service.app.inject({
+      method: 'GET',
+      url: '/api/push/status',
+      headers,
+    })
+    assert.equal(statusExpired.json().subscribed, false)
+  } finally {
+    await service.app.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
