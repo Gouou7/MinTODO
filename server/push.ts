@@ -278,3 +278,54 @@ export function pushService(
   }
   return tick
 }
+
+export async function notifyNewDeviceLogin(
+  app: FastifyInstance,
+  db: DB,
+  send: typeof webpush.sendNotification,
+  uid: string,
+  excludeDeviceId: string,
+  deviceSummary: string,
+) {
+  const stored = db.prepare("SELECT value FROM settings WHERE key='vapid'").get()
+  if (!stored) return
+  const keys = JSON.parse(String(stored.value)) as ReturnType<typeof webpush.generateVAPIDKeys>
+  const subs = db
+    .prepare(
+      `SELECT s.endpoint, s.data
+       FROM subscriptions s
+       JOIN devices d ON d.id = s.device
+       WHERE d.uid = ? AND d.id <> ? AND d.logged_out_at IS NULL`,
+    )
+    .all(uid, excludeDeviceId)
+  if (!subs.length) return
+  const payload = JSON.stringify({
+    type: 'security',
+    user: uid,
+    title: '新设备登录提醒',
+    body: `您的账号刚刚在新设备（${deviceSummary}）上登录，如非本人操作请及时检查已登录设备。`,
+    sentAt: new Date().toISOString(),
+  })
+  const options = {
+    TTL: 300,
+    timeout: 8000,
+    vapidDetails: {
+      subject: process.env.VAPID_SUBJECT || 'mailto:admin@example.com',
+      ...keys,
+    },
+  }
+  await Promise.allSettled(
+    subs.map(async (row) => {
+      try {
+        await send(JSON.parse(String(row.data)), payload, options)
+      } catch (e) {
+        const status = (e as { statusCode?: number }).statusCode
+        if (status === 404 || status === 410) {
+          db.prepare('DELETE FROM subscriptions WHERE endpoint=?').run(row.endpoint)
+          return
+        }
+        app.log.warn({ status, uid }, 'new device login push failed')
+      }
+    }),
+  )
+}

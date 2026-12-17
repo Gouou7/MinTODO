@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Bell,
+  BellOff,
   Check,
   Copy,
   Download,
   ExternalLink,
+  HardDrive,
   Info,
   KeyRound,
   Laptop,
@@ -14,12 +16,12 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Send,
   Settings as SettingsIcon,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
-  Timer,
   Trash2,
   Unlock,
   UserRound,
@@ -68,13 +70,22 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from './components/ui/alert-dialog'
-import type { PreferenceChange, Preferences } from '../shared/preferences'
+import { summarizeDeviceLabel, type PreferenceChange, type Preferences, type TrashRetention } from '../shared/preferences'
 import { useLanguage, type LanguagePreference } from './lib/i18n'
 import { ScrollArea } from './components/ScrollArea'
 import { EditProfileDialog } from './components/EditProfileDialog'
 import { UserAvatar } from './components/UserAvatar'
 
-type Device = { id: string; label: string; current: number; until?: number }
+type Device = {
+  id: string
+  label: string
+  current: boolean | number
+  until?: number
+  createdAt?: number
+  loggedOutAt?: number | null
+  loggedOut?: boolean
+  canManageOthers?: boolean
+}
 type Token = {
   id: string
   name: string
@@ -828,7 +839,7 @@ export function Settings({
                     <div className="settings-card-head">
                       <div>
                         <div className="settings-inline-actions">
-                          <h3>{t('时间提醒推送')}</h3>
+                          <h3>{t('提醒推送')}</h3>
                           {pushStatus !== 'checking' && (
                             <span
                               className={
@@ -857,33 +868,37 @@ export function Settings({
                         </p>
                       </div>
                       <div className="settings-inline-actions">
-                        <Button
-                          size="small"
-                          disabled={busy}
-                          onClick={() => run(subscribe)}
-                        >
-                          <Bell size={14} />
-                          {t('开启通知')}
-                        </Button>
-                        <Button
-                          size="small"
-                          variant="secondary"
-                          disabled={busy}
-                          onClick={() =>
-                            run(async () => {
-                              await call('/push', 'DELETE')
-                              const registration =
-                                await navigator.serviceWorker?.getRegistration()
-                              await (
-                                await registration?.pushManager?.getSubscription()
-                              )?.unsubscribe()
-                              await refreshPushStatus()
-                              setNotice('已关闭此设备的提醒。')
-                            })
-                          }
-                        >
-                          {t('关闭通知')}
-                        </Button>
+                        {pushStatus === 'subscribed' ? (
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={busy}
+                            onClick={() =>
+                              run(async () => {
+                                await call('/push', 'DELETE')
+                                const registration =
+                                  await navigator.serviceWorker?.getRegistration()
+                                await (
+                                  await registration?.pushManager?.getSubscription()
+                                )?.unsubscribe()
+                                await refreshPushStatus()
+                                setNotice('已关闭此设备的提醒。')
+                              })
+                            }
+                          >
+                            <BellOff size={14} />
+                            {t('关闭通知')}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="small"
+                            disabled={busy}
+                            onClick={() => run(subscribe)}
+                          >
+                            <Bell size={14} />
+                            {t('开启通知')}
+                          </Button>
+                        )}
                       </div>
                     </div>
                     <div className="settings-item">
@@ -892,7 +907,7 @@ export function Settings({
                         <span className="settings-help">
                           {t(
                             pushStatus === 'subscribed'
-                              ? '通过完整 Web Push 链路向当前设备发送测试通知；延迟测试便于切到后台或锁屏验证'
+                              ? '通过完整 Web Push 链路向当前设备发送测试通知'
                               : pushStatus === 'denied'
                                 ? '浏览器通知权限已被拒绝，请在浏览器或系统设置中允许通知后重试'
                                 : pushStatus === 'unsupported'
@@ -909,16 +924,7 @@ export function Settings({
                           onClick={() => run(() => sendTestPush(0))}
                         >
                           <Send size={14} />
-                          {t('立即测试')}
-                        </Button>
-                        <Button
-                          size="small"
-                          variant="secondary"
-                          disabled={busy || pushStatus !== 'subscribed'}
-                          onClick={() => run(() => sendTestPush(5))}
-                        >
-                          <Timer size={14} />
-                          {t('5 秒后测试')}
+                          {t('测试')}
                         </Button>
                       </div>
                     </div>
@@ -927,7 +933,21 @@ export function Settings({
                   <section className="settings-card">
                     <div className="settings-card-head">
                       <div>
-                        <h3>{t('本地离线存储')}</h3>
+                        <div className="settings-inline-actions">
+                          <h3>{t('本地离线存储')}</h3>
+                          {storageStatus !== 'unsupported' && (
+                            <span
+                              className={
+                                'settings-pill ' +
+                                (storageStatus === 'persisted'
+                                  ? 'is-accent'
+                                  : 'is-warning')
+                              }
+                            >
+                              {t(storageStatus === 'persisted' ? '已开启' : '未开启')}
+                            </span>
+                          )}
+                        </div>
                         <p className="settings-help">
                           {t(
                             storageStatus === 'persisted'
@@ -938,12 +958,12 @@ export function Settings({
                           )}
                         </p>
                       </div>
-                      {storageStatus === 'not-persisted' && (
+                      {storageStatus !== 'unsupported' && (
                         <div className="settings-inline-actions">
                           <Button
                             size="small"
                             variant="secondary"
-                            disabled={busy}
+                            disabled={busy || storageStatus !== 'not-persisted'}
                             onClick={() =>
                               run(async () => {
                                 const next = await ensurePersistentStorage(true)
@@ -956,6 +976,7 @@ export function Settings({
                               })
                             }
                           >
+                            <HardDrive size={14} />
                             {t('申请持久存储')}
                           </Button>
                         </div>
@@ -967,19 +988,22 @@ export function Settings({
                     <div className="settings-card-head">
                       <h3>{t('已登录设备')}</h3>
                       <span className="settings-help">
-                        {t(`共 ${devices.length} 台活跃设备`)}
+                        {t(`共 ${devices.filter((d) => !d.loggedOut).length} 台活跃设备`)}
                       </span>
                     </div>
                     <div className="settings-list">
                       {devices.map((d) => {
+                        const summary = summarizeDeviceLabel(d.label)
                         const isMobile = /iphone|ipad|android|mobile/i.test(
                           d.label,
                         )
+                        const isCurrent = Boolean(d.current)
+                        const isLoggedOut = Boolean(d.loggedOut)
                         return (
                           <div
                             className={
                               'settings-list-row' +
-                              (d.current ? ' is-highlighted' : '')
+                              (isCurrent ? ' is-highlighted' : '')
                             }
                             key={d.id}
                           >
@@ -991,23 +1015,31 @@ export function Settings({
                               )}
                             </span>
                             <div className="settings-list-details">
-                              <strong title={d.label}>
-                                <span>{d.current ? '当前设备' : d.label}</span>
-                                {d.current ? (
+                              <strong title={summary}>
+                                <span>{isCurrent ? '当前设备' : summary}</span>
+                                {isCurrent ? (
                                   <span className="settings-pill is-accent">
                                     当前设备
+                                  </span>
+                                ) : isLoggedOut ? (
+                                  <span className="settings-pill">
+                                    已退出登录
                                   </span>
                                 ) : null}
                               </strong>
                               <small>
-                                {d.current
-                                  ? d.label
-                                  : d.until && d.until > Date.now()
-                                    ? '已记住设备 · 支持离线缓存'
-                                    : '临时会话'}
+                                {isCurrent
+                                  ? summary
+                                  : isLoggedOut
+                                    ? d.loggedOutAt
+                                      ? `退出于 ${new Date(d.loggedOutAt).toLocaleDateString('zh-CN')}`
+                                      : '已退出登录'
+                                    : d.until && d.until > Date.now()
+                                      ? '已记住设备 · 支持离线缓存'
+                                      : '临时会话'}
                               </small>
                             </div>
-                            {!d.current && (
+                            {!isCurrent && (
                               <div className="settings-list-actions">
                                 <Button
                                   size="small"
@@ -1023,7 +1055,12 @@ export function Settings({
                                     })
                                   }
                                 >
-                                  撤销
+                                  {isLoggedOut ? (
+                                    <Trash2 size={14} />
+                                  ) : (
+                                    <LogOut size={14} />
+                                  )}
+                                  {isLoggedOut ? '立即移除' : '撤销'}
                                 </Button>
                               </div>
                             )}
@@ -1541,8 +1578,39 @@ export function Settings({
                     <div>
                       <h3>回收站</h3>
                       <p className="settings-help">
-                        已删除的事项与列表将在回收站保留 30 天
+                        {(preferences.trashRetention ?? '30d') === 'off'
+                          ? '已关闭回收站，删除事项或列表时将直接永久移除'
+                          : (preferences.trashRetention ?? '30d') === 'forever'
+                            ? '已删除的事项与列表将永久保留在回收站'
+                            : `已删除的事项与列表将在回收站保留 ${(preferences.trashRetention ?? '30d') === '7d' ? 7 : (preferences.trashRetention ?? '30d') === '365d' ? 365 : 30} 天`}
                       </p>
+                    </div>
+                    <div className="settings-trash-retention">
+                      <Select
+                        value={preferences.trashRetention ?? '30d'}
+                        onValueChange={(value) => {
+                          void run(async () => {
+                            await updatePreferences({
+                              trashRetention: value as TrashRetention,
+                            })
+                            await loadTrash()
+                          })
+                        }}
+                        disabled={busy}
+                      >
+                        <SelectTrigger aria-label="回收站保存时间">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="7d">7 天</SelectItem>
+                            <SelectItem value="30d">30 天（默认）</SelectItem>
+                            <SelectItem value="365d">365 天</SelectItem>
+                            <SelectItem value="forever">永久</SelectItem>
+                            <SelectItem value="off">关闭</SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
                   {trashItems.length === 0 ? (
@@ -1578,6 +1646,7 @@ export function Settings({
                                 })
                               }
                             >
+                              <RotateCcw size={14} />
                               恢复
                             </Button>
                             <AlertDialog>
@@ -1588,6 +1657,7 @@ export function Settings({
                                   variant="danger"
                                   disabled={busy}
                                 >
+                                  <Trash2 size={14} />
                                   永久删除
                                 </Button>
                               </AlertDialogTrigger>

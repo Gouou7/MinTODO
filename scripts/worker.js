@@ -54,15 +54,16 @@ self.addEventListener('push', (event) =>
       const payload = event.data.json()
       const isWindows = /windows/i.test(self.navigator?.userAgent || '')
       const icon = isWindows ? '/icon_circle-192.png' : '/icon-192.png'
-      if (payload.type === 'test') {
+      if (payload.type === 'test' || payload.type === 'security') {
+        const isSecurity = payload.type === 'security'
         await self.registration.showNotification(
-          payload.title || 'MinTODO 测试通知',
+          payload.title || (isSecurity ? '新设备登录提醒' : 'MinTODO 测试通知'),
           {
-            body: payload.body || '推送链路正常，此设备可以接收任务提醒。',
+            body: payload.body || (isSecurity ? '您的账号刚刚在新设备上登录。' : '推送链路正常，此设备可以接收任务提醒。'),
             icon,
-            tag: 'mintodo-test-' + (payload.user || 'device'),
+            tag: (isSecurity ? 'mintodo-security-' : 'mintodo-test-') + (payload.user || 'device'),
             renotify: true,
-            data: { link: '/', type: 'test' },
+            data: { link: '/', type: payload.type },
           },
         )
         return

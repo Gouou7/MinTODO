@@ -255,6 +255,17 @@ export function WorkspaceView({
   const observedView = useRef<{ id: string; workspace: Workspace; retained: ReadonlyMap<string, Task> } | null>(null)
   const startApplied = useRef(false)
   const navigation = useWorkspaceHistory(restorePage, guardHistoryNavigation)
+  useEffect(() => {
+    const preload = () => {
+      void import('./Settings')
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(preload, { timeout: 2000 })
+      return () => window.cancelIdleCallback(id)
+    }
+    const timer = window.setTimeout(preload, 800)
+    return () => window.clearTimeout(timer)
+  }, [])
   const onHome = isMobileViewport && navigation.page.kind === 'home'
   const previousNarrow = useRef(isMobileViewport)
   const w = data?.view ?? EMPTY_WORKSPACE,
@@ -880,6 +891,16 @@ export function WorkspaceView({
       reveal([...ancestors(w, parent).map(t => t.id), parent.id])
     }
     openDraftGroups(destinationList, sectionId)
+    if (
+      draft &&
+      draft.listId === destinationList &&
+      draft.sectionId === sectionId &&
+      draft.parentId === parentId &&
+      draft.afterId === afterId
+    ) {
+      document.querySelector<HTMLInputElement>('[data-draft-focus] input')?.focus()
+      return
+    }
     setDraft({ sectionId, parentId, title: '', listId: destinationList, afterId, ignoredTokens: new Set(), key: ++draftKey.current })
   }
 
@@ -1862,7 +1883,7 @@ export function WorkspaceView({
         </TooltipTrigger>
         <TooltipContent>{syncLabel}</TooltipContent>
       </Tooltip>
-      <PopoverContent className="sync-popover" side="top" align="end" sideOffset={8}>
+      <PopoverContent className="sync-popover" side="top" align="start" sideOffset={8}>
         <div className="sync-popover-head">
           <span className={'sync-popover-badge ' + syncTone} aria-hidden="true">
             {offline ? <CloudOff size={15} /> : <Cloud size={15} />}
@@ -2387,6 +2408,9 @@ export function WorkspaceView({
                       <div
                         className="section-blank-add"
                         data-blank-add={section.id}
+                        onMouseDown={(e) => {
+                          if (draft && e.target === e.currentTarget) e.preventDefault()
+                        }}
                         onClick={(e) => {
                           if (
                             e.target !== e.currentTarget ||
@@ -2409,6 +2433,9 @@ export function WorkspaceView({
               className={'canvas-blank-zone' + (emptyState ? ' canvas-empty-slot' : '')}
               data-blank-add="root"
               data-task-end-gap
+              onMouseDown={(e) => {
+                if (draft && e.target === e.currentTarget) e.preventDefault()
+              }}
               onClick={(e) => {
                 if (
                   e.target !== e.currentTarget ||

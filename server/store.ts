@@ -14,7 +14,7 @@ import {
 } from '../shared/model.ts'
 import type { Delta, Entity, Mutation, Workspace } from '../shared/model.ts'
 import { completionDelta, type CompletionTimes } from '../shared/completions.ts'
-import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences } from '../shared/preferences.ts'
+import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences, type TrashRetention } from '../shared/preferences.ts'
 
 export function openStore(file: string) {
   if (file !== ':memory:')
@@ -25,7 +25,7 @@ export function openStore(file: string) {
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
   )
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-  if (version > 8) {
+  if (version > 9) {
     db.close()
     throw new Error('数据库版本高于当前程序支持的版本')
   }
@@ -88,6 +88,13 @@ export function openStore(file: string) {
     db.exec(`BEGIN IMMEDIATE;
     ALTER TABLE users ADD COLUMN pruned_through INTEGER NOT NULL DEFAULT 0;
     PRAGMA user_version=8;
+    COMMIT;`)
+  if (version < 9)
+    db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE devices ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE devices ADD COLUMN first_device INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE devices ADD COLUMN logged_out_at INTEGER;
+    PRAGMA user_version=9;
     COMMIT;`)
   return db
 }
@@ -188,6 +195,9 @@ export function changePreferences(db: DB, uid: string, change: PreferenceChange)
     db.prepare(
       'DELETE FROM preference_operations WHERE uid=? AND rowid NOT IN (SELECT rowid FROM preference_operations WHERE uid=? ORDER BY rowid DESC LIMIT 200)',
     ).run(uid, uid)
+    if (change.trashRetention !== undefined) {
+      cleanupTrash(db, uid, next.trashRetention ?? '30d')
+    }
     return next
   })
 }
@@ -383,10 +393,11 @@ export function mutate(db: DB, uid: string, m: Mutation) {
       JSON.stringify(changes),
       JSON.stringify(completion.before),
     )
+    const retention = preferences(db, uid).trashRetention ?? '30d'
     if (restoresDeleted) db.prepare('DELETE FROM trash WHERE uid=? AND op=?').run(uid, m.command.target!)
-    if (m.command.action !== 'undo' && changes.some(d => d.before && !d.after))
+    if (retention !== 'off' && m.command.action !== 'undo' && changes.some(d => d.before && !d.after))
       db.prepare('INSERT INTO trash VALUES(?,?,?)').run(uid, m.opId, now)
-    db.prepare("DELETE FROM trash WHERE deleted_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')").run()
+    cleanupTrash(db, uid, retention)
     const nextCursor = rev + 1
     if (nextCursor > 500 && nextCursor % 50 === 0) {
       const pruneThrough = nextCursor - 500
@@ -453,14 +464,38 @@ export function archiveCompletedTasks(db: DB, uid: string, olderThanDays: number
   return { archived: batch.length, cursor: res.cursor }
 }
 
-const liveTrash = "deleted_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')"
+const trashWindow: Record<Exclude<TrashRetention, 'forever' | 'off'>, string> = {
+  '7d': '-7 days',
+  '30d': '-30 days',
+  '365d': '-365 days',
+}
+function cleanupTrash(db: DB, uid: string, retention: TrashRetention) {
+  if (retention === 'forever') return
+  if (retention === 'off') {
+    db.prepare('DELETE FROM trash WHERE uid=?').run(uid)
+    return
+  }
+  db.prepare(`DELETE FROM trash WHERE uid=? AND deleted_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now',?)`).run(
+    uid,
+    trashWindow[retention],
+  )
+}
+function liveTrashFilter(retention: TrashRetention) {
+  if (retention === 'off') return '0'
+  if (retention === 'forever') return '1'
+  return `deleted_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','${trashWindow[retention]}')`
+}
 export function trashEntry(db: DB, uid: string, op: string) {
-  return db.prepare('SELECT 1 FROM trash WHERE uid=? AND op=? AND ' + liveTrash).get(uid, op)
+  const retention = preferences(db, uid).trashRetention ?? '30d'
+  if (retention === 'off') return undefined
+  return db.prepare('SELECT 1 FROM trash WHERE uid=? AND op=? AND ' + liveTrashFilter(retention)).get(uid, op)
 }
 export function trash(db: DB, uid: string) {
+  const retention = preferences(db, uid).trashRetention ?? '30d'
+  if (retention === 'off') return []
   return db.prepare(`SELECT trash.op,deleted_at,changes FROM trash
     JOIN revisions ON revisions.uid=trash.uid AND revisions.op=trash.op
-    WHERE trash.uid=? AND ${liveTrash} ORDER BY deleted_at DESC`).all(uid).map(row => {
+    WHERE trash.uid=? AND ${liveTrashFilter(retention)} ORDER BY deleted_at DESC`).all(uid).map(row => {
     const deleted: Delta[] = (JSON.parse(String(row.changes)) as Delta[]).filter(d => d.before && !d.after)
     const ids = new Set(deleted.map(item => item.id))
     const root = deleted.find(({ before }) => before &&

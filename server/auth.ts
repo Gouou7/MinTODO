@@ -10,6 +10,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { atomic, initialize, invalidateWorkspaceCache } from './store.ts'
 import type { DB } from './store.ts'
 import { DomainError } from '../shared/model.ts'
+import { summarizeDeviceLabel } from '../shared/preferences.ts'
 
 const token = () => randomBytes(32).toString('base64url')
 export const digest = (s: string) =>
@@ -176,11 +177,20 @@ export function cleanupExpired(db: DB, now = Date.now()) {
   db.prepare('DELETE FROM invites WHERE until<=?').run(now)
   db.prepare('DELETE FROM sessions WHERE until<=?').run(now)
   db.prepare(
-    'DELETE FROM devices WHERE until<=? AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.device=devices.id AND s.until>?)',
-  ).run(now, now)
+    'UPDATE devices SET until=0, logged_out_at=? WHERE logged_out_at IS NULL AND until<=? AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.device=devices.id AND s.until>?)',
+  ).run(now, now, now)
+  db.prepare(
+    'DELETE FROM devices WHERE logged_out_at IS NOT NULL AND logged_out_at<=?',
+  ).run(now - 30 * day)
 }
 
-export function authRoutes(app: FastifyInstance, db: DB) {
+export function authRoutes(
+  app: FastifyInstance,
+  db: DB,
+  options?: {
+    onNewDeviceLogin?: (uid: string, deviceId: string, deviceSummary: string) => void
+  },
+) {
   const cookie = (r: FastifyRequest) => ({
     path: '/',
     httpOnly: true,
@@ -200,18 +210,56 @@ export function authRoutes(app: FastifyInstance, db: DB) {
       'DELETE FROM subscriptions WHERE device IN (SELECT id FROM devices WHERE browser=? AND uid<>?)',
     ).run(bh, uid)
     const existing = db
-      .prepare('SELECT id FROM devices WHERE uid=? AND browser=?')
-      .get(uid, bh)
+      .prepare('SELECT id, until, created_at, first_device, logged_out_at FROM devices WHERE uid=? AND browser=?')
+      .get(uid, bh) as
+      | {
+          id: string
+          until: number
+          created_at: number
+          first_device: number
+          logged_out_at: number | null
+        }
+      | undefined
+    const hasActiveSession = existing
+      ? Boolean(
+          db
+            .prepare('SELECT 1 FROM sessions WHERE device=? AND until>?')
+            .get(existing.id, now),
+        )
+      : false
+    const isNewLogin =
+      !existing ||
+      existing.logged_out_at !== null ||
+      (Number(existing.until) <= now && !hasActiveSession)
+    const userRow = db
+      .prepare('SELECT role FROM users WHERE id=?')
+      .get(uid) as { role?: string } | undefined
+    const existingDeviceCount = Number(
+      (
+        db
+          .prepare('SELECT COUNT(*) AS count FROM devices WHERE uid=?')
+          .get(uid) as { count?: number } | undefined
+      )?.count ?? 0,
+    )
+    const firstDevice = existing
+      ? Number(existing.first_device ?? 0)
+      : userRow?.role === 'admin' && existingDeviceCount === 0
+        ? 1
+        : 0
+    const createdAt = isNewLogin ? now : Number(existing?.created_at ?? now)
     const device = String(existing?.id ?? randomUUID()),
-      raw = token()
+      raw = token(),
+      label = (r.headers['user-agent'] ?? '浏览器').slice(0, 200)
     db.prepare(
-      'INSERT INTO devices VALUES(?,?,?,?,?) ON CONFLICT(uid,browser) DO UPDATE SET until=excluded.until,label=excluded.label',
+      'INSERT INTO devices(id,uid,browser,label,until,created_at,first_device,logged_out_at) VALUES(?,?,?,?,?,?,?,NULL) ON CONFLICT(uid,browser) DO UPDATE SET until=excluded.until,label=excluded.label,created_at=excluded.created_at,first_device=excluded.first_device,logged_out_at=NULL',
     ).run(
       device,
       uid,
       bh,
-      (r.headers['user-agent'] ?? '浏览器').slice(0, 200),
+      label,
       remember ? now + 90 * day : 0,
+      createdAt,
+      firstDevice,
     )
     db.prepare('DELETE FROM sessions WHERE hash=? OR device=? OR until<=?').run(
       digest(r.cookies.mt_session ?? ''),
@@ -228,6 +276,9 @@ export function authRoutes(app: FastifyInstance, db: DB) {
       ...cookie(r),
       ...(remember ? { maxAge: 7 * 86400 } : {}),
     })
+    if (isNewLogin && options?.onNewDeviceLogin) {
+      options.onNewDeviceLogin(uid, device, summarizeDeviceLabel(label))
+    }
     return profileById(db, uid)
   }
   const limit = { config: { rateLimit: { max: 24, timeWindow: '5 minutes' } } }
@@ -328,10 +379,16 @@ export function authRoutes(app: FastifyInstance, db: DB) {
     atomic(db, () => {
       db.prepare('UPDATE users SET password=? WHERE id=?').run(nextHash, user.id)
       if (b.revokeOtherDevices) {
-        db.prepare('DELETE FROM devices WHERE uid=? AND id<>?').run(
-          user.id,
-          user.device,
-        )
+        const now = Date.now()
+        db.prepare(
+          'DELETE FROM sessions WHERE device IN (SELECT id FROM devices WHERE uid=? AND id<>?)',
+        ).run(user.id, user.device)
+        db.prepare(
+          'DELETE FROM subscriptions WHERE device IN (SELECT id FROM devices WHERE uid=? AND id<>?)',
+        ).run(user.id, user.device)
+        db.prepare(
+          'UPDATE devices SET until=0, logged_out_at=COALESCE(logged_out_at, ?) WHERE uid=? AND id<>?',
+        ).run(now, user.id, user.device)
       }
     })
     return { ok: true }
@@ -437,7 +494,16 @@ export function authRoutes(app: FastifyInstance, db: DB) {
         )
         .get(passwordHash, digest(recovery), b.username, digest(b.recovery))
       if (!u) throw new DomainError('账号或恢复密钥无效', 403)
-      db.prepare('DELETE FROM devices WHERE uid=?').run(u.id)
+      const now = Date.now()
+      db.prepare(
+        'DELETE FROM sessions WHERE device IN (SELECT id FROM devices WHERE uid=?)',
+      ).run(u.id)
+      db.prepare(
+        'DELETE FROM subscriptions WHERE device IN (SELECT id FROM devices WHERE uid=?)',
+      ).run(u.id)
+      db.prepare(
+        'UPDATE devices SET until=0, logged_out_at=COALESCE(logged_out_at, ?) WHERE uid=?',
+      ).run(now, u.id)
       db.prepare('DELETE FROM tokens WHERE uid=?').run(u.id)
       return { user: signIn(r, p, String(u.id), b.remember), recovery }
     })
@@ -452,7 +518,13 @@ export function authRoutes(app: FastifyInstance, db: DB) {
   })
   app.post('/api/auth/logout', async (r, p) => {
     const u = requireUser(db, r)
-    db.prepare('DELETE FROM devices WHERE id=?').run(u.device)
+    const now = Date.now()
+    db.prepare('DELETE FROM sessions WHERE device=?').run(u.device)
+    db.prepare('DELETE FROM subscriptions WHERE device=?').run(u.device)
+    db.prepare('UPDATE devices SET until=0, logged_out_at=? WHERE id=?').run(
+      now,
+      u.device,
+    )
     p.clearCookie('mt_session', cookie(r))
     return { ok: true }
   })
@@ -589,18 +661,81 @@ export function authRoutes(app: FastifyInstance, db: DB) {
   })
   app.get('/api/account/devices', async (r) => {
     const u = requireUser(db, r),
-      now = Date.now()
-    return db
+      now = Date.now(),
+      retentionCutoff = now - 30 * day
+    const currentRow = db
+      .prepare('SELECT created_at, first_device FROM devices WHERE id=? AND uid=?')
+      .get(u.device, u.id) as
+      | { created_at?: number; first_device?: number }
+      | undefined
+    const canManageOthers =
+      Boolean(currentRow?.first_device) ||
+      now - Number(currentRow?.created_at ?? 0) >= day
+    const rows = db
       .prepare(
-        'SELECT id,label,until,id=? current FROM devices WHERE uid=? AND (id=? OR until>? OR EXISTS(SELECT 1 FROM sessions s WHERE s.device=devices.id AND s.until>?))',
+        `SELECT id, label, until, created_at AS createdAt, logged_out_at AS loggedOutAt, (id=?) AS current
+         FROM devices
+         WHERE uid=?
+           AND (
+             id=?
+             OR (logged_out_at IS NOT NULL AND logged_out_at>?)
+             OR (logged_out_at IS NULL AND (until>? OR EXISTS(SELECT 1 FROM sessions s WHERE s.device=devices.id AND s.until>?)))
+           )
+         ORDER BY (id=?) DESC, (logged_out_at IS NOT NULL) ASC, COALESCE(logged_out_at, created_at) DESC`,
       )
-      .all(u.device, u.id, u.device, now, now)
+      .all(u.device, u.id, u.device, retentionCutoff, now, now, u.device) as Record<
+      string,
+      unknown
+    >[]
+    return rows.map((row) => ({
+      id: String(row.id),
+      label: String(row.label),
+      until: Number(row.until),
+      createdAt: Number(row.createdAt ?? 0),
+      loggedOutAt:
+        row.loggedOutAt === null || row.loggedOutAt === undefined
+          ? null
+          : Number(row.loggedOutAt),
+      loggedOut: row.loggedOutAt !== null && row.loggedOutAt !== undefined,
+      current: Boolean(row.current),
+      canManageOthers,
+    }))
   })
   app.delete('/api/account/devices/:id', async (r) => {
-    db.prepare('DELETE FROM devices WHERE uid=? AND id=?').run(
-      requireUser(db, r).id,
-      (r.params as { id: string }).id,
-    )
+    const u = requireUser(db, r)
+    const targetId = (r.params as { id: string }).id
+    const now = Date.now()
+    const target = db
+      .prepare('SELECT id, logged_out_at FROM devices WHERE uid=? AND id=?')
+      .get(u.id, targetId) as
+      | { id: string; logged_out_at: number | null }
+      | undefined
+    if (!target) return { ok: true }
+    if (target.logged_out_at !== null) {
+      db.prepare('DELETE FROM devices WHERE uid=? AND id=?').run(u.id, targetId)
+      return { ok: true }
+    }
+    if (targetId !== u.device) {
+      const currentRow = db
+        .prepare('SELECT created_at, first_device FROM devices WHERE id=? AND uid=?')
+        .get(u.device, u.id) as
+        | { created_at?: number; first_device?: number }
+        | undefined
+      const canManageOthers =
+        Boolean(currentRow?.first_device) ||
+        now - Number(currentRow?.created_at ?? 0) >= day
+      if (!canManageOthers) {
+        throw new DomainError(
+          '当前设备刚登录不久，暂无法移除其他设备，请稍后再试',
+          403,
+        )
+      }
+    }
+    db.prepare('DELETE FROM sessions WHERE device=?').run(targetId)
+    db.prepare('DELETE FROM subscriptions WHERE device=?').run(targetId)
+    db.prepare(
+      'UPDATE devices SET until=0, logged_out_at=? WHERE uid=? AND id=?',
+    ).run(now, u.id, targetId)
     return { ok: true }
   })
   app.get('/api/account/tokens', async (r) =>

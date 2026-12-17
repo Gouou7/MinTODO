@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { prioritySchema, zoneSchema } from './model.ts'
 
 export const startView = z.enum(['inbox', 'today', 'last'])
+export const trashRetention = z.enum(['7d', '30d', '365d', 'forever', 'off'])
+export type TrashRetention = z.infer<typeof trashRetention>
 const taskId = z.string().uuid()
 const smartList = z.object({
   id: taskId,
@@ -37,6 +39,7 @@ export const preferenceChange = z.object({
   pinned: z.tuple([taskId, z.boolean()]).optional(),
   smartList: z.union([smartList, z.object({ id: taskId, remove: z.literal(true) }).strict()]).optional(),
   template: z.union([template, z.object({ id: taskId, remove: z.literal(true) }).strict()]).optional(),
+  trashRetention: trashRetention.optional(),
 }).strict()
 
 export type PreferenceChange = z.infer<typeof preferenceChange>
@@ -48,6 +51,7 @@ export type Preferences = {
   pinnedTaskIds?: string[]
   smartLists?: SmartList[]
   templates?: TaskTemplate[]
+  trashRetention?: TrashRetention
 }
 export const defaultPreferences: Preferences = {
   showCompleted: false,
@@ -66,6 +70,7 @@ export function applyPreference(prefs: Preferences, change: PreferenceChange): P
     showCompleted: change.showCompleted ?? prefs.showCompleted,
     startView: change.startView ?? prefs.startView,
     ...(change.timeZone !== undefined ? { timeZone: change.timeZone } : {}),
+    ...(change.trashRetention !== undefined ? { trashRetention: change.trashRetention } : {}),
     collapsedTaskIds: [...ids],
   }
   if (change.pinned) {
@@ -85,4 +90,39 @@ function updateItems<T extends { id: string }>(items: T[] = [], change: T | { id
   return items.some(item => item.id === change.id)
     ? items.map(item => (item.id === change.id ? change : item))
     : [...items, change]
+}
+
+export function summarizeDeviceLabel(label: string) {
+  const ua = label.trim()
+  if (!ua) return '未知设备'
+  const os = /iphone/i.test(ua)
+    ? 'iPhone'
+    : /ipad/i.test(ua)
+      ? 'iPad'
+      : /android/i.test(ua)
+        ? 'Android'
+        : /windows/i.test(ua)
+          ? 'Windows'
+          : /macintosh|mac os x/i.test(ua)
+            ? 'macOS'
+            : /linux/i.test(ua)
+              ? 'Linux'
+              : ''
+  const client = /electron\//i.test(ua)
+    ? '桌面客户端'
+    : /edg\//i.test(ua)
+      ? 'Edge'
+      : /opr\/|opera/i.test(ua)
+        ? 'Opera'
+        : /firefox\//i.test(ua)
+          ? 'Firefox'
+          : /chrome\/|crios\//i.test(ua)
+            ? 'Chrome'
+            : /safari\//i.test(ua)
+              ? 'Safari'
+              : ''
+  if (os && client) return `${os} · ${client}`
+  if (os) return os
+  if (client) return client
+  return ua.length > 32 ? `${ua.slice(0, 32)}…` : ua
 }

@@ -110,7 +110,7 @@ const EN: Record<string, string> = {
   '没有早于 90 天的已完成事项需要清理。': 'No completed tasks older than 90 days to archive.',
 
   // Settings - Devices & Notifications
-  '时间提醒推送': 'Push Reminders',
+  '提醒推送': 'Push Reminders',
   '已开启': 'Enabled',
   '未开启': 'Off',
   '权限被拒': 'Blocked',
@@ -122,15 +122,14 @@ const EN: Record<string, string> = {
   '此设备已开启提醒。': 'Reminders enabled on this device.',
   '已关闭此设备的提醒。': 'Reminders disabled on this device.',
   '测试推送通知': 'Test Push Notification',
-  '通过完整 Web Push 链路向当前设备发送测试通知；延迟测试便于切到后台或锁屏验证':
-    'Send a real Web Push test to this device. Use delayed test to verify in background or lock screen.',
+  '通过完整 Web Push 链路向当前设备发送测试通知':
+    'Send a real Web Push test notification to this device.',
   '浏览器通知权限已被拒绝，请在浏览器或系统设置中允许通知后重试':
     'Notification permission is blocked. Allow notifications in browser or OS settings.',
   '当前浏览器环境不支持 Web Push 通知': 'Web Push notifications are not supported in this browser.',
   '请先点击上方“开启通知”并完成推送订阅后再测试':
     'Click Enable above to subscribe this device before testing.',
-  '立即测试': 'Send now',
-  '5 秒后测试': 'Send in 5s',
+  '测试': 'Test',
   '测试通知已发送，请留意系统通知栏。若未收到，请检查系统勿扰模式或浏览器通知权限。':
     'Test notification sent. Check your system notifications (and Do Not Disturb / browser permissions if missing).',
   '本地离线存储': 'Offline Storage',

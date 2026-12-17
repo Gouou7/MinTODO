@@ -25,8 +25,8 @@ import {
 import { workspaceToIcs, workspaceToMarkdown } from './export.ts'
 import { preferenceChange } from '../shared/preferences.ts'
 import { mcpRoutes } from './mcp.ts'
-import type webpush from 'web-push'
-import { pushService } from './push.ts'
+import webpush from 'web-push'
+import { notifyNewDeviceLogin, pushService } from './push.ts'
 
 const mutation = z.object({
   opId: z.string().uuid(),
@@ -113,7 +113,18 @@ export async function createApp(
             : e.message,
     })
   })
-  authRoutes(app, db)
+  authRoutes(app, db, {
+    onNewDeviceLogin: (uid, deviceId, deviceSummary) => {
+      void notifyNewDeviceLogin(
+        app,
+        db,
+        send ?? webpush.sendNotification,
+        uid,
+        deviceId,
+        deviceSummary,
+      )
+    },
+  })
   app.get('/api/health', async () => ({ ok: true }))
   app.get('/api/account/preferences', async r => preferences(db, requireUser(db, r).id))
   app.patch('/api/account/preferences', async r =>
