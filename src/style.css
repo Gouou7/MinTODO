@@ -627,7 +627,6 @@
 .brand img {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
 }
 
 .fields {
@@ -798,7 +797,6 @@
 .auth-brand-mark {
   width: 60px;
   height: 60px;
-  border-radius: 16px;
   display: block;
 }
 .auth-brand-header h1 {
@@ -1169,8 +1167,8 @@
   touch-action: none;
   outline: none;
 }
-.pane-resize-handle.left { inset-inline-end: -9px; }
-.pane-resize-handle.right { inset-inline-start: -9px; }
+.pane-resize-handle.left { inset-inline-end: -6px; }
+.pane-resize-handle.right { inset-inline-start: -6px; }
 .pane-resize-handle::before {
   content: '';
   position: absolute;
@@ -1182,8 +1180,8 @@
   transition: opacity var(--d-micro) var(--ease-out);
   pointer-events: none;
 }
-.pane-resize-handle.left::before { inset-inline-start: 2px; }
-.pane-resize-handle.right::before { inset-inline-end: 2px; }
+.pane-resize-handle.left::before { inset-inline-start: 5px; }
+.pane-resize-handle.right::before { inset-inline-end: 5px; }
 .pane-resize-handle:hover::before, .pane-resize-handle:focus-visible::before,
 .workspace[data-resizing-pane='left'] .pane-resize-handle.left::before,
 .workspace[data-resizing-pane='right'] .pane-resize-handle.right::before { opacity: 1; }
@@ -1348,7 +1346,7 @@
 }
 .nav-item.active > svg,
 .list-nav.active .nav-item > svg {
-  color: var(--accent-text);
+  color: var(--muted);
 }
 .nav-item.active small,
 .list-nav.active .list-count {
@@ -1418,14 +1416,14 @@
   min-width: 0;
   min-height: 0;
   height: 100dvh;
-  padding: 0 8px 12px 4px;
+  padding: 0 8px 12px 0;
   background: var(--chrome);
   position: relative;
   overflow: hidden;
   transition: transform var(--d-panel) var(--ease-out);
 }
 .workspace.with-details .main {
-  padding-right: 4px;
+  padding-right: 0;
 }
 .view-toolbar {
   container-type: inline-size;
@@ -2200,6 +2198,37 @@
   font-size: 11.5px;
   font-weight: 600;
   color: var(--muted);
+}
+.detail-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.detail-title-row .progress-ring {
+  flex: none;
+  margin: 0;
+}
+.detail-card .detail-title-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-strong);
+  transition: background-color var(--d-micro) var(--ease-out);
+}
+.detail-card .detail-title-input:hover {
+  background: var(--surface-input-inset);
+}
+.detail-card .detail-title-input:focus-visible {
+  background: var(--surface-input-inset);
+}
+.detail-card .detail-title-input.is-complete {
+  color: var(--muted);
+  text-decoration: line-through;
 }
 .detail-progress {
   display: flex;
@@ -3312,13 +3341,13 @@
   }
   .nav-block > .nav-item > svg { color: var(--accent-text); }
   .nav-group header {
-    min-height: 44px;
+    min-height: 36px;
     padding: 0 0 0 2px;
   }
   .nav-group h2 { font-size: 13px; }
   .nav-group header button {
-    width: 44px;
-    height: 44px;
+    width: 32px;
+    height: 32px;
   }
   .nav-item {
     min-height: 50px;
@@ -3343,12 +3372,43 @@
   .home-status { height: 24px; padding-inline: 18px; }
   .profile { min-height: 44px; }
 
-  .sidebar .button.icon,
-  .view-toolbar .button.mobile-only,
+  .sidebar .brand-row .sync-state.is-synced,
+  .sidebar .side-footer-actions .button.icon,
+  .view-heading-start .button.mobile-only,
   .details .panel-title .button {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 10px;
+  }
+  .sidebar .brand-row .home-quick-add-btn {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    border-radius: 12px;
+  }
+  .sidebar .brand-row .home-quick-add-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+  .sidebar .brand-row .sync-state.is-synced {
+    padding: 0;
+    justify-content: center;
+  }
+  .sidebar .brand-row .sync-state.is-synced svg {
+    width: 17px;
+    height: 17px;
+  }
+  .view-toolbar .sync-state.is-synced {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 9px;
   }
   .workspace .main,
   .workspace.with-details .main {
@@ -3390,9 +3450,12 @@
   }
   .view-heading-search .view-filter-btn,
   .view-heading-actions .toolbar-add-btn {
-    min-width: 44px;
-    min-height: 44px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
     padding: 0;
+    border-radius: 9px;
   }
   .canvas-scroll-area {
     border-radius: 14px;

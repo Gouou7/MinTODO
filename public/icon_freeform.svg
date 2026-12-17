@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <filter id="fx0" x="-50" y="-46" width="834" height="680" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset in="hardAlpha" dx="0" dy="4" result="fx0_offset1"/>
+      <feGaussianBlur in="fx0_offset1" stdDeviation="25" result="fx0_blur2"/>
+      <feComposite in="fx0_blur2" in2="hardAlpha" operator="out" result="fx0_knockout3"/>
+      <feFlood flood-color="#000000" flood-opacity="0.25" result="fx0_color5"/>
+      <feComposite in="fx0_color5" in2="fx0_knockout3" operator="in" result="fx0_dropShadow4"/>
+      <feBlend mode="normal" in="fx0_dropShadow4" in2="BackgroundImageFix" result="fx0_dropShadowBlend6"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="fx0_dropShadowBlend6" result="fx0_shape7"/>
+      <feOffset in="hardAlpha" dx="0" dy="4" result="fx0_offset8"/>
+      <feGaussianBlur in="fx0_offset8" stdDeviation="5" result="fx0_blur9"/>
+      <feComposite in="fx0_blur9" in2="hardAlpha" operator="arithmetic" k2="-1" k3="1" result="fx0_rim10"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.4" result="fx0_color12"/>
+      <feComposite in="fx0_color12" in2="fx0_rim10" operator="in" result="fx0_innerShadow11"/>
+      <feBlend mode="normal" in="fx0_innerShadow11" in2="fx0_shape7" result="fx0_innerShadowBlend13"/>
+    </filter>
+    <linearGradient id="grad1" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox" gradientTransform="matrix(0 1 -1 0 1 0)">
+      <stop offset="0%" stop-color="#64D787"/>
+      <stop offset="100%" stop-color="#00C387"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(145, 227)" filter="url(#fx0)">
+    <path d="M110.51 264.59L256.68 407.95C265.25 416.35 273.49 416.05 281.42 407.04L620.2 22.06C643.92 -4.89 684.99 -7.52 711.94 16.2C738.89 39.92 741.52 80.99 717.8 107.94L321.8 557.94C310.01 571.34 293.23 579.3 275.39 579.96C257.55 580.61 240.23 573.91 227.49 561.41L19.49 357.41C-6.14 332.28 -6.54 291.12 18.59 265.49C43.72 239.86 84.88 239.46 110.51 264.59Z" fill="url(#grad1)"/>
+  </g>
+</svg>

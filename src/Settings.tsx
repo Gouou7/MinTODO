@@ -26,7 +26,16 @@ import {
   X,
 } from 'lucide-react'
 import { version as appVersion } from '../package.json'
-import { api, derivedSecret, pendingCount, sync, type User } from './cache'
+import {
+  api,
+  derivedSecret,
+  ensurePersistentStorage,
+  getStoragePersistence,
+  pendingCount,
+  sync,
+  type StoragePersistence,
+  type User,
+} from './cache'
 import {
   Brand,
   Modal,
@@ -137,6 +146,7 @@ export function Settings({
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [theme, setTheme] = useState<Theme>(() => getTheme())
+  const [storageStatus, setStorageStatus] = useState<StoragePersistence>('unsupported')
   const { preference: language, setPreference: setLanguage } = useLanguage()
 
   const call = useCallback(
@@ -172,6 +182,9 @@ export function Settings({
   useEffect(() => {
     if (tab === '设备与通知' || tab === '应用连接') {
       loadDevicesAndTokens().catch((e) => setError(message(e)))
+      if (tab === '设备与通知') {
+        void getStoragePersistence().then(setStorageStatus)
+      }
     } else if (tab === '管理员设置' && user.role === 'admin') {
       loadAdmin().catch((e) => setError(message(e)))
     } else if (tab === '回收站') {
@@ -830,6 +843,43 @@ export function Settings({
                           关闭通知
                         </Button>
                       </div>
+                    </div>
+                  </section>
+
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <div>
+                        <h3>本地离线存储</h3>
+                        <p className="settings-help">
+                          {storageStatus === 'persisted'
+                            ? '浏览器已启用持久化存储，待同步离线编辑不易被系统清理'
+                            : storageStatus === 'not-persisted'
+                              ? '尚未授予持久化存储，浏览器空间紧张时可能清理离线缓存'
+                              : '当前浏览器不支持查询持久化存储状态'}
+                        </p>
+                      </div>
+                      {storageStatus === 'not-persisted' && (
+                        <div className="settings-inline-actions">
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={busy}
+                            onClick={() =>
+                              run(async () => {
+                                const next = await ensurePersistentStorage(true)
+                                setStorageStatus(next)
+                                setNotice(
+                                  next === 'persisted'
+                                    ? '已启用持久化本地存储。'
+                                    : '浏览器未授予持久化存储，安装 PWA 或开启通知后通常会自动授予。',
+                                )
+                              })
+                            }
+                          >
+                            申请持久存储
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </section>
 

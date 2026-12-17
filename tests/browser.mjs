@@ -110,7 +110,7 @@ try {
   await change('create', b, { title: '收拾行李', parentId: root })
   await change('toggle', a, {}, { completed: true })
   assert.equal(
-    (await invoke(ro, 'get_subtree', { id: root }))[0].progress.percent,
+    (await invoke(ro, 'get_subtree', { id: root })).tasks[0].progress.percent,
     50,
   )
   await expect(p.getByText('1/2', { exact: true })).toBeVisible({
@@ -121,7 +121,7 @@ try {
   await expect(p.getByText('1/2', { exact: true })).toBeVisible()
   await expect(p.getByTitle('已同步', { exact: true })).toBeVisible()
   assert.equal(
-    (await invoke(ro, 'get_subtree', { id: root }))[0].progress.done,
+    (await invoke(ro, 'get_subtree', { id: root })).tasks[0].progress.done,
     1,
   )
   // A second online client edits the same field while the installed PWA is offline.
@@ -147,7 +147,7 @@ try {
     timeout: 15000,
   })
   assert.equal(
-    (await invoke(ro, 'get_subtree', { id: root }))[0].title,
+    (await invoke(ro, 'get_subtree', { id: root })).tasks[0].title,
     '本机旅行计划',
   )
   assert.equal(

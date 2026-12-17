@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="clip0">
+      <rect width="1024" height="1024"/>
+    </clipPath>
+    <linearGradient id="grad1" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox" gradientTransform="matrix(0 1 -1 0 1 0)">
+      <stop offset="0%" stop-color="#ECECEC"/>
+      <stop offset="100%" stop-color="#CBCBCB"/>
+    </linearGradient>
+    <filter id="fx2" x="-45" y="-41" width="746" height="608" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset in="hardAlpha" dx="0" dy="4" result="fx2_offset1"/>
+      <feGaussianBlur in="fx2_offset1" stdDeviation="22.5" result="fx2_blur2"/>
+      <feComposite in="fx2_blur2" in2="hardAlpha" operator="out" result="fx2_knockout3"/>
+      <feFlood flood-color="#000000" flood-opacity="0.25" result="fx2_color5"/>
+      <feComposite in="fx2_color5" in2="fx2_knockout3" operator="in" result="fx2_dropShadow4"/>
+      <feBlend mode="normal" in="fx2_dropShadow4" in2="BackgroundImageFix" result="fx2_dropShadowBlend6"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="fx2_dropShadowBlend6" result="fx2_shape7"/>
+      <feOffset in="hardAlpha" dx="0" dy="4" result="fx2_offset8"/>
+      <feGaussianBlur in="fx2_offset8" stdDeviation="4.5" result="fx2_blur9"/>
+      <feComposite in="fx2_blur9" in2="hardAlpha" operator="arithmetic" k2="-1" k3="1" result="fx2_rim10"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.4" result="fx2_color12"/>
+      <feComposite in="fx2_color12" in2="fx2_rim10" operator="in" result="fx2_innerShadow11"/>
+      <feBlend mode="normal" in="fx2_innerShadow11" in2="fx2_shape7" result="fx2_innerShadowBlend13"/>
+    </filter>
+    <linearGradient id="grad3" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox" gradientTransform="matrix(0 1 -1 0 1 0)">
+      <stop offset="0%" stop-color="#64D787"/>
+      <stop offset="100%" stop-color="#00C387"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#clip0)">
+    <ellipse cx="512" cy="512" rx="512" ry="512" fill="url(#grad1)"/>
+    <g transform="translate(184, 258)" filter="url(#fx2)">
+      <path d="M98.68 235.66L229.58 364.44C237.18 371.93 244.51 371.67 251.56 363.66L554.47 19.67C575.64 -4.37 612.29 -6.7 636.33 14.47C660.37 35.64 662.7 72.29 641.53 96.33L287.53 498.33C277 510.29 262 517.39 246.07 517.96C230.14 518.53 214.68 512.52 203.32 501.34L17.32 318.34C-5.26 295.83 -5.44 259.31 16.93 236.58C39.29 213.86 75.81 213.44 98.68 235.66Z" fill="url(#grad3)"/>
+    </g>
+  </g>
+</svg>

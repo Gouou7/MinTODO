@@ -9,7 +9,7 @@ const PIE_CIRCUMFERENCE = 2 * Math.PI * PIE_RADIUS
 export function Brand() {
   return (
     <div className="brand">
-      <img src="/icon.svg" alt="" width="32" height="32" />
+      <img src="/icon_freeform.svg" alt="" width="32" height="32" />
       <span>MinTODO</span>
     </div>
   )

@@ -518,9 +518,20 @@ function DetailsBody({
       )}
       <div className="fields detail-form">
         <div className="detail-card">
-          <label>
-            标题
+          <div className="detail-title-row">
+            {p && existing?.kind === 'task' && (
+              <Ring
+                percent={p.percent}
+                complete={p.complete}
+                hasSubtasks={subtasks.length > 0}
+                label={p.complete ? '重开此事项' : '完成此事项'}
+                onClick={() => onToggleTask?.(existing, !p.complete)}
+              />
+            )}
             <FormInput
+              className={'detail-title-input' + (p?.complete ? ' is-complete' : '')}
+              aria-label="标题"
+              placeholder="事项标题"
               autoFocus={!!target.fresh}
               required
               maxLength={500}
@@ -534,16 +545,12 @@ function DetailsBody({
               onChange={(e) => update({ title: e.target.value })}
               onBlur={handleFieldBlur}
             />
-          </label>
-          {p && existing?.kind === 'task' && (
+          </div>
+          {p && existing?.kind === 'task' && subtasks.length > 0 && (
             <div className="detail-progress">
-              <Ring percent={p.percent} complete={p.complete} hasSubtasks={subtasks.length > 0}
-                label={p.complete ? '重开此事项' : '完成此事项'}
-                onClick={() => onToggleTask?.(existing, !p.complete)} />
-              {subtasks.length > 0 ? <>
-                <span>完成进度</span><strong>{p.done}/{p.total} · {p.percent}%</strong>
-                <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>
-              </> : <span>{p.complete ? '已完成' : '未完成'}</span>}
+              <span>完成进度</span>
+              <strong>{p.done}/{p.total} · {p.percent}%</strong>
+              <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>
             </div>
           )}
 

@@ -615,10 +615,13 @@ test('MCP supports write_safe scope, annotations, batch/skip/trash/template/agen
     assert.ok(safeToolNames.has('changes_since'))
     assert.ok(safeToolNames.has('batch_items'))
     assert.ok(safeToolNames.has('create_from_template'))
+    assert.ok(safeToolNames.has('save_template'))
+    assert.equal(safeToolNames.has('delete_template'), false)
     assert.ok(safeToolNames.has('restore_trash'))
-    assert.equal(safeToolNames.has('undo_operation'), false)
+    assert.ok(safeToolNames.has('undo_operation'))
     assert.equal(safeTools.find((t) => t.name === 'lists')?.annotations?.readOnlyHint, true)
     assert.equal(safeTools.find((t) => t.name === 'change_item')?.annotations?.destructiveHint, false)
+    assert.equal(safeTools.find((t) => t.name === 'undo_operation')?.annotations?.destructiveHint, false)
 
     // Verify lastUsedAt is updated for safe-agent and null for unused full-agent
     const tokensBefore = (
@@ -691,15 +694,117 @@ test('MCP supports write_safe scope, annotations, batch/skip/trash/template/agen
       (await mcp(safeToken, 'tools/call', { name: 'list_templates', arguments: {} })).json().result.content[0].text,
     )
     assert.equal(tplListBody.templates.length, 1)
+    const fromTplOpId = randomUUID()
     const fromTplBody = JSON.parse(
       (
         await mcp(safeToken, 'tools/call', {
           name: 'create_from_template',
-          arguments: { templateId, listId: inbox, startDate: '2027-05-01' },
+          arguments: { operationId: fromTplOpId, templateId, listId: inbox, startDate: '2027-05-01' },
         })
       ).json().result.content[0].text,
     )
     assert.equal(fromTplBody.count, 2)
+    // Idempotent retry with same operationId succeeds without 409
+    const fromTplRetry = (
+      await mcp(safeToken, 'tools/call', {
+        name: 'create_from_template',
+        arguments: { operationId: fromTplOpId, templateId, listId: inbox, startDate: '2027-05-01' },
+      })
+    ).json().result
+    assert.notEqual(fromTplRetry.isError, true)
+    assert.equal(JSON.parse(fromTplRetry.content[0].text).rootId, fromTplBody.rootId)
+
+    // Idempotent retry for change_item create with omitted id
+    const autoCreateOpId = randomUUID()
+    const auto1 = JSON.parse(
+      (
+        await mcp(safeToken, 'tools/call', {
+          name: 'change_item',
+          arguments: {
+            operationId: autoCreateOpId,
+            action: 'create',
+            beforeId: parentId,
+            values: { title: '排序在前', listId: inbox },
+          },
+        })
+      ).json().result.content[0].text,
+    )
+    const auto2 = JSON.parse(
+      (
+        await mcp(safeToken, 'tools/call', {
+          name: 'change_item',
+          arguments: {
+            operationId: autoCreateOpId,
+            action: 'create',
+            beforeId: parentId,
+            values: { title: '排序在前', listId: inbox },
+          },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.equal(auto1.id, auto2.id)
+    assert.ok(auto1.task.order < (workspace(db, uid)[parentId] as { order: number }).order)
+
+    // write_safe cannot undo a creation (destructive), but can undo an edit
+    const safeUndoCreate = (
+      await mcp(safeToken, 'tools/call', {
+        name: 'undo_operation',
+        arguments: { targetOpId: autoCreateOpId },
+      })
+    ).json().result
+    assert.equal(safeUndoCreate.isError, true)
+    const editOpId = randomUUID()
+    await mcp(safeToken, 'tools/call', {
+      name: 'change_item',
+      arguments: { operationId: editOpId, action: 'edit', id: auto1.id, values: { title: '临时改名' } },
+    })
+    const safeUndoEdit = (
+      await mcp(safeToken, 'tools/call', {
+        name: 'undo_operation',
+        arguments: { targetOpId: editOpId },
+      })
+    ).json().result
+    assert.notEqual(safeUndoEdit.isError, true)
+    assert.equal((workspace(db, uid)[auto1.id] as { title: string }).title, '排序在前')
+
+    // save_template from task subtree & delete_template (fullToken)
+    const savedTplBody = JSON.parse(
+      (
+        await mcp(safeToken, 'tools/call', {
+          name: 'save_template',
+          arguments: { taskId: parentId, title: '项目模板' },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.equal(savedTplBody.template.items.length, 2)
+    const deletedTpl = (
+      await mcp(fullToken, 'tools/call', {
+        name: 'delete_template',
+        arguments: { templateId: savedTplBody.template.id },
+      })
+    ).json().result
+    assert.notEqual(deletedTpl.isError, true)
+
+    // completedAt returned & filterable via completedAfter
+    await mcp(safeToken, 'tools/call', {
+      name: 'change_item',
+      arguments: { action: 'toggle', id: auto1.id, completed: true },
+    })
+    const completedSearch = JSON.parse(
+      (
+        await mcp(safeToken, 'tools/call', {
+          name: 'search_tasks',
+          arguments: { view: 'completed', completedAfter: '2020-01-01', sort: 'completedAt' },
+        })
+      ).json().result.content[0].text,
+    )
+    assert.ok(completedSearch.tasks.some((t: { id: string; completedAt: string | null }) => t.id === auto1.id && !!t.completedAt))
+
+    // get_subtree returns structured { tasks }
+    const subRes = (
+      await mcp(safeToken, 'tools/call', { name: 'get_subtree', arguments: { id: parentId } })
+    ).json().result
+    assert.equal(subRes.structuredContent.tasks.length, 2)
 
     // changes_since returns incremental updates
     const diffBody = JSON.parse(

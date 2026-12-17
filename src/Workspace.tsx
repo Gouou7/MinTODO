@@ -41,7 +41,7 @@ import {
   Plus,
   Repeat,
   Search,
-  Settings2,
+  Settings as SettingsIcon,
   Tag,
   Trash2,
   Undo2,
@@ -1823,6 +1823,7 @@ export function WorkspaceView({
             <Button
               type="button"
               size="icon"
+              className="home-quick-add-btn"
               disabled={!inbox}
               onClick={e => { homeOrigin.current = e.currentTarget; quickAddFromHome() }}
               aria-label="快速添加事项"
@@ -1945,7 +1946,7 @@ export function WorkspaceView({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button size="icon" variant="ghost" aria-label="打开设置" onClick={() => setSettingsTab('通用')}>
-                  <Settings2 />
+                  <SettingsIcon />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>设置</TooltipContent>

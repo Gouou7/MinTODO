@@ -243,7 +243,7 @@ export function nextOrder(siblings: Entity[], index: number, dir: number) {
 }
 export function diff(before: Workspace, after: Workspace): Delta[] {
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((id) => !equal(before[id], after[id]))
+    .filter((id) => before[id] !== after[id] && !equal(before[id], after[id]))
     .map((id) => ({ id, before: before[id], after: after[id] }))
 }
 function record(e: Entity) {

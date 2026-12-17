@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { changePreferences, changesSince, head, initialize, mutate, openStore, preferences, trash, workspace } from '../server/store.ts'
+import { changePreferences, changesSince, head, initialize, mutate, openStore, preferences, purgeTrash, trash, workspace } from '../server/store.ts'
 import { prepare, progress, type Input, type Task, type Workspace } from '../shared/model.ts'
 import { extractTrailingTags, formatTags, parseTagField, parseTaskInput, reschedule } from '../src/lib/taskInput.ts'
 import { dropCommand } from '../src/lib/workspaceDrop.ts'
@@ -91,6 +91,16 @@ test('completion timestamps, batch undo, preference patches and trash stay scope
     mutate(db, uid, { opId: randomUUID(), base: head(db, uid), command: { action: 'undo', target: remove, id: root, kind: 'task', values: {} }, guards: [] })
     assert.equal(trash(db, uid).length, 0)
     assert.equal(changesSince(db, uid, undefined).completionTimes[a], at)
+
+    // Purging trash scrubs deleted payload and forces full snapshot for stale clients
+    const beforeDelCursor = head(db, uid)
+    const delOp = run({ action: 'remove', id: root })
+    purgeTrash(db, uid, delOp)
+    assert.equal(trash(db, uid).length, 0)
+    const scrubbed = db.prepare('SELECT changes FROM revisions WHERE uid=? AND op=?').get(uid, delOp)
+    assert.equal(scrubbed?.changes, '[]')
+    const syncAfterPurge = changesSince(db, uid, beforeDelCursor)
+    assert.ok('workspace' in syncAfterPurge && syncAfterPurge.workspace)
   } finally { db.close() }
 })
 

@@ -71,7 +71,6 @@ export function SidebarAccountSwitcher({
       >
         <div className="account-switch-header">
           <strong>切换账号</strong>
-          <small>PWA 本机</small>
         </div>
         <div className="account-switch-list">
           {merged.map((account) => {

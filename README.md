@@ -38,7 +38,7 @@ docker compose ps
 | 传输   | Streamable HTTP                    |
 | 请求头 | `Authorization: Bearer <应用令牌>` |
 
-只读连接提供 `lists`、`search_tasks`、`get_subtree`、`agenda`、`changes_since`、`list_templates`、`list_trash`，以及 `mintodo://today`、`mintodo://lists` 资源和规划/拆解提示词。读写（禁止删除）连接另外提供 `change_item`（不含删除）、`batch_items`、`create_from_template` 和 `restore_trash`。完整读写连接额外开放删除与 `undo_operation`。写入重试请沿用同一个操作 ID。应用连接会记录最近使用时间，并可在设置中单独撤销。
+只读连接提供 `lists`、`search_tasks`、`get_subtree`、`agenda`、`changes_since`、`list_tags`、`list_templates`、`list_trash`，以及 `mintodo://today`、`mintodo://lists` 资源和规划/拆解提示词。读写（禁止删除）连接另外提供 `change_item`（不含删除）、`batch_items`、`create_from_template`、`save_template`、`restore_trash` 和非删除类的 `undo_operation`。完整读写连接额外开放删除、`delete_template` 与完整 `undo_operation`。写入重试请沿用同一个操作 ID（未指定 `id` 时服务端会按操作 ID 确定性派生，避免重复创建）。应用连接会记录最近使用时间，并可在设置中单独撤销。
 
 ## 备份、恢复与升级
 
@@ -48,6 +48,14 @@ docker compose ps
 docker compose exec mintodo node server/backup.ts /tmp/mintodo-backup.sqlite
 docker compose cp mintodo:/tmp/mintodo-backup.sqlite ./mintodo-backup.sqlite
 ```
+
+如需定时自动备份并轮换保留（默认每 24 小时一次、保留最近 14 份至 `mintodo-backups` 卷），可启用内置的 `backup` profile：
+
+```bash
+docker compose --profile backup up --build -d
+```
+
+服务端默认保留最近 500 条修订历史用于增量同步与去重（回收站内未过期删除记录会额外保留）；早于已裁剪版本的增量同步会自动回退为全量快照。
 
 恢复前停止服务并保留原卷。使用空的新数据卷，通过同一 Compose 服务将备份放入该卷，之后再启动。这可以避免原数据库的 WAL 文件干扰恢复。以下示例使用另一个 Compose 项目名称创建独立卷。
 

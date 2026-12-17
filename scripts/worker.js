@@ -26,7 +26,13 @@ self.addEventListener('fetch', (event) => {
     url.pathname === '/mcp'
   )
     return
-  if (r.mode === 'navigate')
+  if (url.pathname === '/manifest.webmanifest')
+    event.respondWith(
+      fetch(r).catch(() =>
+        caches.open(cacheName).then((c) => c.match('/manifest.webmanifest')),
+      ),
+    )
+  else if (r.mode === 'navigate')
     event.respondWith(
       caches
         .open(cacheName)
@@ -60,11 +66,12 @@ self.addEventListener('push', (event) =>
         { headers: { 'x-mintodo-account': payload.user } },
       ).catch(() => null)
       if (check && (!check.ok || !(await check.json()).active)) return
+      const isWindows = /windows/i.test(self.navigator?.userAgent || '')
       await self.registration.showNotification(
         check ? payload.title : 'MinTODO 提醒',
         {
           body: '点击查看事项',
-          icon: '/icon-192.png',
+          icon: isWindows ? '/icon_circle-192.png' : '/icon-192.png',
           tag: payload.user + '/' + payload.task,
           data: { link },
         },

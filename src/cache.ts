@@ -118,7 +118,34 @@ async function write(uid: string, fn: (s: Local) => void) {
     await db.accounts.put(row)
   })
 }
+export type StoragePersistence = 'persisted' | 'not-persisted' | 'unsupported'
+let persistRequested = false
+export async function getStoragePersistence(): Promise<StoragePersistence> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.persisted) {
+    return 'unsupported'
+  }
+  try {
+    return (await navigator.storage.persisted()) ? 'persisted' : 'not-persisted'
+  } catch {
+    return 'unsupported'
+  }
+}
+export async function ensurePersistentStorage(force = false): Promise<StoragePersistence> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) {
+    return 'unsupported'
+  }
+  if (!force && persistRequested) return getStoragePersistence()
+  persistRequested = true
+  try {
+    if (await navigator.storage.persisted?.()) return 'persisted'
+    return (await navigator.storage.persist()) ? 'persisted' : 'not-persisted'
+  } catch {
+    return 'unsupported'
+  }
+}
+
 export async function edit(uid: string, input: Input, original?: Fields) {
+  void ensurePersistentStorage()
   await write(uid, (row) => {
     const undo = input.action === 'undo' ? row.undo : undefined
     if (input.action === 'undo' && (!undo || (input.target && input.target !== undo.op)))
@@ -423,6 +450,7 @@ export function useWorkspace(uid: string, onAuth: () => void) {
         }
       }
     }
+    void ensurePersistentStorage()
     void refresh()
     let source: EventSource | null = null
     let sseConnected = false

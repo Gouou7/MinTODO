@@ -25,7 +25,7 @@ export function openStore(file: string) {
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
   )
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-  if (version > 7) {
+  if (version > 8) {
     db.close()
     throw new Error('数据库版本高于当前程序支持的版本')
   }
@@ -83,6 +83,11 @@ export function openStore(file: string) {
     db.exec(`BEGIN IMMEDIATE;
     ALTER TABLE tokens ADD COLUMN last_used_at INTEGER;
     PRAGMA user_version=7;
+    COMMIT;`)
+  if (version < 8)
+    db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE users ADD COLUMN pruned_through INTEGER NOT NULL DEFAULT 0;
+    PRAGMA user_version=8;
     COMMIT;`)
   return db
 }
@@ -214,7 +219,11 @@ export function changesSince(
   since: number | undefined,
   knownAnchor?: string,
 ) {
-  const cursor = head(db, uid)
+  const userRow = db
+    .prepare('SELECT head, pruned_through FROM users WHERE id=?')
+    .get(uid)!
+  const cursor = Number(userRow.head)
+  const prunedThrough = Number(userRow.pruned_through)
   const anchorAt = (seq: number) =>
     seq === 0
       ? uid
@@ -222,18 +231,29 @@ export function changesSince(
           .prepare('SELECT op FROM revisions WHERE uid=? AND seq=?')
           .get(uid, seq)?.op as string | undefined)
   const anchor = anchorAt(cursor)
+  const fullSnapshot = () => ({
+    cursor,
+    anchor,
+    workspace: workspace(db, uid),
+    completionTimes: completionTimes(db, uid),
+  })
   if (
     since === undefined ||
     since > cursor ||
+    since < prunedThrough ||
     (!knownAnchor && since === 0) ||
     (knownAnchor && anchorAt(since) !== knownAnchor)
   ) {
-    return { cursor, anchor, workspace: workspace(db, uid), completionTimes: completionTimes(db, uid) }
+    return fullSnapshot()
+  }
+  const rows = db
+    .prepare('SELECT changes FROM revisions WHERE uid=? AND seq>? ORDER BY seq')
+    .all(uid, since)
+  if (rows.length !== cursor - since) {
+    return fullSnapshot()
   }
   const updates = new Map<string, Entity | null>()
-  for (const row of db
-    .prepare('SELECT changes FROM revisions WHERE uid=? AND seq>? ORDER BY seq')
-    .all(uid, since)) {
+  for (const row of rows) {
     for (const d of JSON.parse(String(row.changes)) as Delta[])
       updates.set(d.id, d.after ?? null)
   }
@@ -369,9 +389,13 @@ export function mutate(db: DB, uid: string, m: Mutation) {
     db.prepare("DELETE FROM trash WHERE deleted_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')").run()
     const nextCursor = rev + 1
     if (nextCursor > 500 && nextCursor % 50 === 0) {
+      const pruneThrough = nextCursor - 500
       db.prepare(
         'DELETE FROM revisions WHERE uid=? AND seq<=? AND op NOT IN (SELECT op FROM trash WHERE uid=?)',
-      ).run(uid, nextCursor - 500, uid)
+      ).run(uid, pruneThrough, uid)
+      db.prepare(
+        'UPDATE users SET pruned_through = MAX(pruned_through, ?) WHERE id=?',
+      ).run(pruneThrough, uid)
     }
     let byUser = workspaceCache.get(db)
     if (!byUser) {
@@ -446,5 +470,18 @@ export function trash(db: DB, uid: string) {
   })
 }
 export function purgeTrash(db: DB, uid: string, op: string) {
-  db.prepare('DELETE FROM trash WHERE uid=? AND op=?').run(uid, op)
+  atomic(db, () => {
+    db.prepare('DELETE FROM trash WHERE uid=? AND op=?').run(uid, op)
+    const rev = db
+      .prepare('SELECT seq FROM revisions WHERE uid=? AND op=?')
+      .get(uid, op)
+    if (rev) {
+      db.prepare(
+        "UPDATE revisions SET changes='[]', completion_before='{}' WHERE uid=? AND op=?",
+      ).run(uid, op)
+      db.prepare(
+        'UPDATE users SET pruned_through = MAX(pruned_through, ?) WHERE id=?',
+      ).run(Number(rev.seq), uid)
+    }
+  })
 }
