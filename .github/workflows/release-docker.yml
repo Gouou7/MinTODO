@@ -82,6 +82,8 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
+          build-args: |
+            APP_VERSION=v${{ steps.release.outputs.version }}
           pull: true
           push: true
           tags: |

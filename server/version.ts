@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const SEMVER_TAG_RE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const SHORT_HASH_LEN = 8
@@ -27,6 +28,15 @@ function runGit(args: string[], cwd: string): string | null {
       maxBuffer: 32 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim()
+  } catch {
+    return null
+  }
+}
+
+function readBuiltVersion(cwd: string): string | null {
+  try {
+    const version = readFileSync(join(cwd, 'dist', 'VERSION'), 'utf8').trim()
+    return version || null
   } catch {
     return null
   }
@@ -146,6 +156,8 @@ export function resolveAppVersion(options: ResolveAppVersionOptions = {}): strin
   if (!headHash) {
     const envVersion = process.env.APP_VERSION?.trim()
     if (envVersion) return envVersion
+    const builtVersion = readBuiltVersion(cwd)
+    if (builtVersion) return builtVersion
     return options.fallbackVersion ?? readPackageVersion()
   }
 
