@@ -386,4 +386,8 @@ function App() {
   )
 }
 
+document.addEventListener('gesturestart', (event) => {
+  event.preventDefault()
+}, { passive: false })
+
 createRoot(document.getElementById('root')!).render(<App />)

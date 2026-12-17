@@ -13,6 +13,7 @@
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 :root {
+  touch-action: pan-x pan-y;
   --scroll-idle: light-dark(#26262666, #e8e8e875);
   --scroll-active: light-dark(#262626a3, #e8e8e8a8);
   --scroll-pressed: light-dark(#242424d6, #f2f2f2e0);
@@ -229,6 +230,13 @@
   --accent-soft: #ddf4ea;
   --accent-on: #0b1f16;
 
+  --select: #161819;
+  --select-soft: #dcdcdc;
+  --select-soft-hover: #d2d2d2;
+  --select-border: rgb(22 24 25 / 0.22);
+  --select-ring: rgb(22 24 25 / 0.14);
+  --select-on: #ffffff;
+
   --danger: #c83737;
   --danger-soft: #fbe8e8;
   --danger-soft-hover: #f5d3d3;
@@ -323,6 +331,13 @@
     --accent-soft: #1d3329;
     --accent-on: #0e1a14;
 
+    --select: #f3f4f4;
+    --select-soft: #333333;
+    --select-soft-hover: #3d3d3d;
+    --select-border: rgb(255 255 255 / 0.26);
+    --select-ring: rgb(255 255 255 / 0.16);
+    --select-on: #161616;
+
     --danger: #ff8b8b;
     --danger-soft: #3a2325;
     --danger-soft-hover: #4c2b2e;
@@ -375,6 +390,13 @@
   --accent-text: #61d299;
   --accent-soft: #1d3329;
   --accent-on: #0e1a14;
+
+  --select: #f3f4f4;
+  --select-soft: #333333;
+  --select-soft-hover: #3d3d3d;
+  --select-border: rgb(255 255 255 / 0.26);
+  --select-ring: rgb(255 255 255 / 0.16);
+  --select-on: #161616;
 
   --danger: #ff8b8b;
   --danger-soft: #3a2325;
@@ -1731,6 +1753,40 @@
 .task-row.is-selected {
   background: var(--surface-row-active);
 }
+.task-row.is-marked {
+  background: var(--select-soft);
+  box-shadow: inset 3px 0 0 var(--select), inset 0 0 0 1px var(--select-border);
+}
+@media (hover: hover) {
+  .task-row.is-marked:hover {
+    background: var(--select-soft-hover);
+  }
+}
+.task-select-box {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border: 1.5px solid var(--muted-text);
+  background: transparent;
+  color: var(--select-on);
+  cursor: pointer;
+  transition: background-color var(--d-micro) var(--ease-out), border-color var(--d-micro) var(--ease-out), box-shadow var(--d-micro) var(--ease-out);
+}
+.task-select-box:hover {
+  border-color: var(--select);
+}
+.task-select-box.is-checked {
+  border-color: var(--select);
+  background: var(--select);
+  box-shadow: 0 0 0 2px var(--select-ring);
+}
+.task-select-box svg {
+  width: 12px;
+  height: 12px;
+}
 
 [data-draggable],
 [data-drag-surface],
@@ -1745,7 +1801,7 @@
   [data-draggable] .task-label,
   [data-sort-list] [data-drag-surface],
   [data-sort-section] [data-drag-surface] {
-    cursor: grab;
+    cursor: pointer;
   }
 }
 [data-drag-origin] {
@@ -1824,8 +1880,12 @@
   white-space: nowrap;
   transition: color var(--d-short) var(--ease-out);
 }
-.task-row.is-selected .task-name {
+.task-row.is-selected .task-name,
+.task-row.is-marked .task-name {
   font-weight: 550;
+}
+.task-row.is-marked .task-name {
+  color: var(--text-strong);
 }
 .task-meta {
   min-width: 0;
@@ -1911,6 +1971,7 @@
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--surface-section);
+  box-shadow: inset 0 0 0 1px var(--select-border);
 }
 .batch-actions > strong {
   color: var(--text-strong);

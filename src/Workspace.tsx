@@ -22,6 +22,7 @@ import {
   Bell,
   CalendarDays,
   CalendarRange,
+  Check,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
@@ -139,8 +140,8 @@ const smart = [
   { id: 'all', name: '全部', Icon: Layers2 },
   { id: 'done', name: '已完成', Icon: CircleCheck },
 ]
-type Collection = { kind: 'list' | 'section'; row?: TaskList | Section; intent?: 'rename' | 'delete' }
-type MenuTarget = { kind: 'list' | 'task' | 'smart' | 'section'; id: string }
+type Collection = { kind: 'list' | 'section'; row?: TaskList | Section; defaultListId?: string; intent?: 'rename' | 'delete' }
+type MenuTarget = { kind: 'list' | 'task' | 'smart' | 'section' | 'default-section'; id: string }
 type DraftState = {
   sectionId: string | null
   parentId: string | null
@@ -1140,8 +1141,9 @@ export function WorkspaceView({
   const menuList = objectMenu?.kind === 'list' && menuEntity?.kind === 'list' ? menuEntity : undefined
   const menuTask = objectMenu?.kind === 'task' && menuEntity?.kind === 'task' ? menuEntity : undefined
   const menuSection = objectMenu?.kind === 'section' && menuEntity?.kind === 'section' ? menuEntity : undefined
+  const menuDefaultSection = objectMenu?.kind === 'default-section' && menuEntity?.kind === 'list' ? menuEntity : undefined
   const menuSmart = objectMenu?.kind === 'smart' ? preferences.smartLists?.find(item => item.id === objectMenu.id) : undefined
-  const menuTitle = (menuList ?? menuTask ?? menuSection ?? menuSmart)?.title
+  const menuTitle = (menuList ?? menuTask ?? menuSection ?? menuSmart)?.title ?? (menuDefaultSection ? '事项' : undefined)
   const modalOpen = manage || settingsTab || palette || help || taskAction || smartEditor || templateList || removingSmart || menuTitle
   function dismissWorkspaceOverlay() {
     if (manage) return () => setManage(null)
@@ -1241,6 +1243,7 @@ export function WorkspaceView({
       }
       if (next.has(id)) next.delete(id)
       else next.add(id)
+      if (next.size === 0) markedAnchor.current = null
       return next
     })
     if (!range) markedAnchor.current = id
@@ -1398,6 +1401,7 @@ export function WorkspaceView({
         }
         if (marked.size) {
           setMarked(new Set())
+          markedAnchor.current = null
           return
         }
         if (showFilters) {
@@ -1593,10 +1597,12 @@ export function WorkspaceView({
             data-parent-id={t.parentId ?? ''}
             data-section-id={t.sectionId ?? ''}
             className={
-              'task-row ' +
-              (p.complete ? 'is-complete ' : '') +
-              (detail?.id === t.id || marked.has(t.id) ? 'is-selected' : '')
+              'task-row' +
+              (p.complete ? ' is-complete' : '') +
+              (detail?.id === t.id ? ' is-selected' : '') +
+              (marked.has(t.id) ? ' is-marked' : '')
             }
+            aria-selected={marked.size > 0 ? marked.has(t.id) : undefined}
             data-drop-inside={insideTarget === t.id ? '' : undefined}
             data-draggable={canDragTasks && rename?.id !== t.id ? '' : undefined}
             style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}
@@ -1626,6 +1632,21 @@ export function WorkspaceView({
             }}
             onPointerCancel={() => { touchRow.current = null }}
           >
+            {marked.size > 0 && (
+              <button
+                type="button"
+                className={'task-select-box' + (marked.has(t.id) ? ' is-checked' : '')}
+                aria-label={(marked.has(t.id) ? '取消选择 ' : '选择 ') + t.title}
+                aria-pressed={marked.has(t.id)}
+                data-no-drag
+                onClick={e => {
+                  e.stopPropagation()
+                  selectTask(t.id, e.shiftKey)
+                }}
+              >
+                {marked.has(t.id) && <Check strokeWidth={2.8} />}
+              </button>
+            )}
             <Ring
               percent={p.percent}
               complete={p.complete}
@@ -1652,12 +1673,12 @@ export function WorkspaceView({
               <div className="task-copy">
                 <button className="task-label" data-drag-surface title={t.title} onClick={e => {
                   if (lastSwipe.current === t.id) { lastSwipe.current = null; return }
-                  if (e.ctrlKey || e.metaKey || e.shiftKey) { selectTask(t.id, e.shiftKey); return }
+                  if (e.ctrlKey || e.metaKey || e.shiftKey || marked.size > 0) { selectTask(t.id, e.shiftKey); return }
                   if (e.detail === 0 || isMobileViewport) { open(t); return }
                   if (rowClick.current !== null) window.clearTimeout(rowClick.current)
                   rowClick.current = window.setTimeout(() => { rowClick.current = null; open(t) }, 230)
                 }} onDoubleClick={e => {
-                  if (e.ctrlKey || e.metaKey || e.shiftKey) return
+                  if (e.ctrlKey || e.metaKey || e.shiftKey || marked.size > 0) return
                   if (rowClick.current !== null) window.clearTimeout(rowClick.current)
                   rowClick.current = null
                   editTitle(t)
@@ -2092,6 +2113,7 @@ export function WorkspaceView({
           quickScroll
         >
         <div className={emptyState ? 'canvas is-empty' : 'canvas'} ref={canvasRef}
+          data-selection-mode={marked.size > 0 ? '' : undefined}
           onPointerDown={e => {
             const target = e.target instanceof Element ? e.target : null
             if (!selected || !target || target.closest('[data-task-row], header, button, input, textarea')) return
@@ -2198,7 +2220,13 @@ export function WorkspaceView({
             <Button size="small" variant="outline" onClick={() => actionFor('move', selectedTasks)}>移动</Button>
             <Button size="small" variant="outline" onClick={() => actionFor('tag', selectedTasks)}>标签</Button>
             <Button size="small" variant="ghost" onClick={() => requestDelete(selectedTasks)}>删除</Button>
-            <Button size="small" variant="ghost" onClick={() => setMarked(new Set())}>取消选择</Button>
+            <Button size="small" variant="outline" onClick={() => {
+              const allIds = visible.map(t => t.id)
+              const allMarked = allIds.length > 0 && allIds.every(id => marked.has(id))
+              setMarked(allMarked ? new Set() : new Set(allIds))
+              if (allMarked) markedAnchor.current = null
+            }}>{visible.length > 0 && visible.every(t => marked.has(t.id)) ? '全不选' : '全选'}</Button>
+            <Button size="small" variant="ghost" onClick={() => { setMarked(new Set()); markedAnchor.current = null }}>取消选择</Button>
           </div>}
           <div
             className="view-transition-stage view-transition"
@@ -2250,10 +2278,16 @@ export function WorkspaceView({
                       data-sort-section={section?.id}
                       data-drag-origin={section && dragPreview?.source.id === section.id ? '' : undefined}
                       data-drop-inside={insideTarget && insideTarget === (section?.id ?? selected?.id) ? '' : undefined}
-                      {...(section ? objectMenuHandlers({ kind: 'section', id: section.id }) : {})}
+                      {...(section
+                        ? objectMenuHandlers({ kind: 'section', id: section.id })
+                        : selected
+                          ? objectMenuHandlers({ kind: 'default-section', id: selected.id })
+                          : {})}
                       onPointerDown={section ? e => {
                         startTouchLongPress({ kind: 'section', id: section.id }, e)
                         drag.start(section, e)
+                      } : selected ? e => {
+                        startTouchLongPress({ kind: 'default-section', id: selected.id }, e)
                       } : undefined}>
                       <h2>
                         <button className="group-toggle" data-drag-surface={section ? '' : undefined}
@@ -2272,24 +2306,24 @@ export function WorkspaceView({
                   )}
                   <Collapsible open={!closedGroups.has(secId ?? 'root')}>
                     {renderSiblings(roots)}
+                    {hasDraftHere && renderDraftRow(0)}
+                    {section && view !== 'done' && (
+                      <div
+                        className="section-blank-add"
+                        data-blank-add={section.id}
+                        onClick={(e) => {
+                          if (
+                            e.target !== e.currentTarget ||
+                            drag.dragging() ||
+                            detailActive ||
+                            window.getSelection()?.toString()
+                          )
+                            return
+                          openInlineDraft(section.id, null)
+                        }}
+                      />
+                    )}
                   </Collapsible>
-                  {hasDraftHere && renderDraftRow(0)}
-                  {section && view !== 'done' && (
-                    <div
-                      className="section-blank-add"
-                      data-blank-add={section.id}
-                      onClick={(e) => {
-                        if (
-                          e.target !== e.currentTarget ||
-                          drag.dragging() ||
-                          detailActive ||
-                          window.getSelection()?.toString()
-                        )
-                          return
-                        openInlineDraft(section.id, null)
-                      }}
-                    />
-                  )}
                 </section>
               )
             })
@@ -2426,6 +2460,9 @@ export function WorkspaceView({
             onRename={() => setManage({ kind: 'section', row: menuSection, intent: 'rename' })}
             onDelete={() => setManage({ kind: 'section', row: menuSection, intent: 'delete' })}
           />}
+          {menuDefaultSection && <SectionMenuItems
+            onRename={() => setManage({ kind: 'section', defaultListId: menuDefaultSection.id, intent: 'rename' })}
+          />}
           {menuSmart && <SmartListMenuItems onEdit={() => setSmartEditor(menuSmart)} onRemove={() => setRemovingSmart(menuSmart)} />}
         </WorkspaceActionMenu>
       )}
@@ -2492,6 +2529,7 @@ export function WorkspaceView({
       {manage && (
         <CollectionDialog
           value={manage}
+          workspace={w}
           close={() => setManage(null)}
           save={dispatch}
           listId={selected?.id || inbox?.id || ''}
@@ -2505,6 +2543,7 @@ export function WorkspaceView({
 }
 function CollectionDialog({
   value,
+  workspace,
   close,
   save,
   listId,
@@ -2513,6 +2552,7 @@ function CollectionDialog({
   shift,
 }: {
   value: Collection
+  workspace: Workspace
   close: () => void
   save: (c: Input) => Promise<boolean>
   listId: string
@@ -2520,8 +2560,8 @@ function CollectionDialog({
   leaveRemovedList: () => void
   shift: (r: Entity, d: number) => Promise<void>
 }) {
-  const { row, kind, intent } = value,
-    [title, set] = useState(row?.title ?? ''),
+  const { row, kind, intent, defaultListId } = value,
+    [title, set] = useState(row?.title ?? (defaultListId ? '事项' : '')),
     [remove, setRemove] = useState(intent === 'delete'),
     [error, setError] = useState('')
   const noun = kind === 'list' ? '列表' : '分区'
@@ -2531,6 +2571,44 @@ function CollectionDialog({
         className="fields"
         onSubmit={async (e) => {
           e.preventDefault()
+          if (defaultListId) {
+            const id = crypto.randomUUID()
+            const listSections = Object.values(workspace).filter(
+              (item): item is Section => item.kind === 'section' && item.listId === defaultListId,
+            )
+            const firstOrder = listSections.length ? Math.min(...listSections.map(s => s.order)) - 1 : undefined
+            const unsectioned = Object.values(workspace).filter(
+              (item): item is Task => item.kind === 'task' && item.listId === defaultListId && item.sectionId === null,
+            )
+            const createSection = {
+              action: 'create' as const,
+              kind: 'section' as const,
+              id,
+              values: {
+                title,
+                listId: defaultListId,
+                ...(firstOrder !== undefined ? { order: firstOrder } : {}),
+              },
+            }
+            const ok = unsectioned.length > 0
+              ? await save({
+                action: 'batch',
+                id,
+                commands: [
+                  createSection,
+                  ...unsectioned.slice(0, 499).map(task => ({
+                    action: 'edit' as const,
+                    kind: 'task' as const,
+                    id: task.id,
+                    values: { sectionId: id },
+                  })),
+                ],
+              })
+              : await save(createSection)
+            if (ok) close()
+            else setError('未能保存，请检查名称或列表。')
+            return
+          }
           const id = row?.id ?? crypto.randomUUID()
           if (
             await save({
