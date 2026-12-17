@@ -124,8 +124,8 @@ export function Settings({
   leave: (logout: boolean) => Promise<void>
   preferences: Preferences
   updatePreferences: (change: Omit<PreferenceChange, 'opId'>) => void
-  display: { density: string; motion: string; scrollbar: string }
-  setDisplay: (key: 'density' | 'motion' | 'scrollbar', value: string) => void
+  display: { density: string }
+  setDisplay: (key: 'density', value: string) => void
   initialTab?: SettingsTab
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
@@ -156,7 +156,7 @@ export function Settings({
   const [theme, setTheme] = useState<Theme>(() => getTheme())
   const [storageStatus, setStorageStatus] = useState<StoragePersistence>('unsupported')
   const [pushStatus, setPushStatus] = useState<PushStatus>('checking')
-  const { preference: language, setPreference: setLanguage } = useLanguage()
+  const { preference: language, setPreference: setLanguage, t } = useLanguage()
 
   const call = useCallback(
     <T = any,>(p: string, m = 'GET', b?: unknown) => api<T>(p, m, b, user.id),
@@ -334,14 +334,14 @@ export function Settings({
   const displayName = user.displayName || user.username
 
   return (
-    <Modal title="设置" close={close} bare className="settings-modal">
+    <Modal title={t('设置')} close={close} bare className="settings-modal">
       <div className="settings-layout">
         <aside className="settings-sidebar">
           <div className="settings-title">
             <SettingsIcon size={16} />
-            <span>设置</span>
+            <span>{t('设置')}</span>
           </div>
-          <ScrollArea label="设置导航" viewportProps={{ className: 'settings-tabs', role: 'navigation', 'aria-label': '设置导航' }}>
+          <ScrollArea label={t('设置导航')} viewportProps={{ className: 'settings-tabs', role: 'navigation', 'aria-label': t('设置导航') }}>
             {navItems.map(({ id, Icon }) => (
               <button
                 type="button"
@@ -357,7 +357,7 @@ export function Settings({
                 }}
               >
                 <Icon size={15} />
-                <span>{id}</span>
+                <span>{t(id)}</span>
               </button>
             ))}
           </ScrollArea>
@@ -366,35 +366,17 @@ export function Settings({
         <Button
           size="icon"
           variant="ghost"
-          aria-label="关闭"
+          aria-label={t('关闭')}
           className="settings-close-btn"
           onClick={close}
         >
           <X size={16} />
         </Button>
 
-        <div className="settings-logout-section">
-          <Button
-            variant="danger"
-            size="small"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                if (await pendingCount(user.id))
-                  throw Error('请先同步或处理冲突，待同步内容仍保存在本机。')
-                await leave(true)
-              })
-            }
-          >
-            <LogOut size={14} />
-            退出此设备
-          </Button>
-        </div>
-
         <div className="settings-main">
           <header className="settings-header">
             <div className="settings-header-title">
-              <h2 className="settings-page-title">{tab}</h2>
+              <h2 className="settings-page-title">{t(tab)}</h2>
               {tab === '管理员设置' && (
                 <span
                   className={
@@ -402,24 +384,26 @@ export function Settings({
                   }
                 >
                   {allowReg ? <Unlock size={12} /> : <Lock size={12} />}
-                  {allowReg
-                    ? '公开注册：已开启（ALLOW_REGISTRATION=true）'
-                    : '公开注册：已关闭（ALLOW_REGISTRATION=false）'}
+                  {t(
+                    allowReg
+                      ? '公开注册：已开启（ALLOW_REGISTRATION=true）'
+                      : '公开注册：已关闭（ALLOW_REGISTRATION=false）',
+                  )}
                 </span>
               )}
             </div>
           </header>
 
-          <ScrollArea label="设置内容" className="scroll-area-fill settings-scroll-area" viewportProps={{ className: 'settings-content' }} quickScroll>
-            <div className="settings-page">
+          <ScrollArea label={t('设置内容')} className="scroll-area-fill settings-scroll-area" viewportProps={{ className: 'settings-content' }} quickScroll>
+            <div className="settings-page view-transition" key={tab}>
               {notice && (
                 <div className="settings-banner is-info" role="status">
-                  {notice}
+                  {t(notice)}
                 </div>
               )}
               {error && (
                 <div className="settings-banner is-error" role="alert">
-                  {error}
+                  {t(error)}
                 </div>
               )}
 
@@ -430,24 +414,24 @@ export function Settings({
                       <UserAvatar user={user} className="settings-profile-avatar" />
                       <div className="settings-profile-meta">
                         <strong>{displayName}</strong>
-                        <small>@{user.username} · {user.role === 'admin' ? '管理员' : '个人账号'}</small>
+                        <small>@{user.username} · {t(user.role === 'admin' ? '管理员' : '个人账号')}</small>
                       </div>
                     </div>
                     <Button size="small" variant="secondary" onClick={() => setEditingProfile(true)}>
                       <Pencil size={14} />
-                      编辑用户信息
+                      {t('编辑用户信息')}
                     </Button>
                   </section>
                   <section className="settings-card">
-                    <h3>外观与显示</h3>
+                    <h3>{t('外观与显示')}</h3>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">外观主题</span>
+                        <span className="settings-item-title">{t('外观主题')}</span>
                         <span className="settings-help">
-                          支持跟随系统或固定深浅色块主题
+                          {t('支持跟随系统或固定深浅色块主题')}
                         </span>
                       </div>
-                      <div className="settings-segmented" role="group" aria-label="外观主题">
+                      <div className="settings-segmented" role="group" aria-label={t('外观主题')}>
                         {(
                           [
                             ['system', '系统'],
@@ -465,7 +449,7 @@ export function Settings({
                               applyTheme(val)
                             }}
                           >
-                            {label}
+                            {t(label)}
                           </button>
                         ))}
                       </div>
@@ -473,17 +457,17 @@ export function Settings({
 
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">登录页语言</span>
+                        <span className="settings-item-title">{t('语言')}</span>
                         <span className="settings-help">
-                          设置登录与注册页首选语言（工作区当前以简体中文显示）
+                          {t('设置整个应用的首选显示语言')}
                         </span>
                       </div>
                       <div className="settings-item-control">
                         <PreferenceSelect
-                          label="界面语言"
+                          label={t('语言')}
                           value={language}
                           options={{
-                            system: '跟随系统',
+                            system: t('跟随系统'),
                             'zh-CN': '简体中文',
                             'zh-TW': '繁體中文',
                             en: 'English',
@@ -497,12 +481,12 @@ export function Settings({
 
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">列表密度</span>
+                        <span className="settings-item-title">{t('列表密度')}</span>
                         <span className="settings-help">
-                          调整任务行高与信息排布紧凑度
+                          {t('调整任务行高与信息排布紧凑度')}
                         </span>
                       </div>
-                      <div className="settings-segmented" role="group" aria-label="列表密度">
+                      <div className="settings-segmented" role="group" aria-label={t('列表密度')}>
                         {(
                           [
                             ['compact', '紧凑'],
@@ -517,55 +501,24 @@ export function Settings({
                             className={display.density === val ? 'is-active' : ''}
                             onClick={() => setDisplay('density', val)}
                           >
-                            {label}
+                            {t(label)}
                           </button>
                         ))}
-                      </div>
-                    </div>
-
-                    <div className="settings-item">
-                      <div className="settings-item-copy">
-                        <span className="settings-item-title">动画效果</span>
-                        <span className="settings-help">
-                          控制列表排序、勾选弹跳与抽屉过渡动画
-                        </span>
-                      </div>
-                      <div className="settings-item-control">
-                        <PreferenceSelect
-                          label="动画效果"
-                          value={display.motion}
-                          options={{ system: '跟随系统', reduced: '减少动态效果' }}
-                          onChange={(value) => setDisplay('motion', value)}
-                        />
-                      </div>
-                    </div>
-                    <div className="settings-item">
-                      <div className="settings-item-copy">
-                        <span className="settings-item-title">滚动条</span>
-                        <span className="settings-help">选择自适应显示、始终显示或使用系统原生滚动条</span>
-                      </div>
-                      <div className="settings-item-control">
-                        <PreferenceSelect
-                          label="滚动条"
-                          value={display.scrollbar}
-                          options={{ adaptive: '自适应', always: '始终显示', system: '系统原生' }}
-                          onChange={(value) => setDisplay('scrollbar', value)}
-                        />
                       </div>
                     </div>
                   </section>
 
                   <section className="settings-card">
-                    <h3>任务与启动视图</h3>
+                    <h3>{t('任务与启动视图')}</h3>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">显示已完成任务</span>
+                        <span className="settings-item-title">{t('显示已完成任务')}</span>
                         <span className="settings-help">
-                          在列表与「今天」视图中保留历史已完成事项
+                          {t('在列表与「今天」视图中保留历史已完成事项')}
                         </span>
                       </div>
                       <Switch
-                        aria-label="显示已完成任务"
+                        aria-label={t('显示已完成任务')}
                         checked={preferences.showCompleted}
                         onCheckedChange={(showCompleted) =>
                           updatePreferences({ showCompleted })
@@ -574,19 +527,19 @@ export function Settings({
                     </div>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">启动时打开</span>
+                        <span className="settings-item-title">{t('启动时打开')}</span>
                         <span className="settings-help">
-                          设置宽屏启动时打开的视图。窄屏启动时显示主屏。
+                          {t('设置宽屏启动时打开的视图。窄屏启动时显示主屏。')}
                         </span>
                       </div>
                       <div className="settings-item-control">
                         <PreferenceSelect
-                          label="启动时打开"
+                          label={t('启动时打开')}
                           value={preferences.startView}
                           options={{
-                            inbox: '收件箱',
-                            today: '今天',
-                            last: '上次打开的列表',
+                            inbox: t('收件箱'),
+                            today: t('今天'),
+                            last: t('上次打开的列表'),
                           }}
                           onChange={(startView) =>
                             updatePreferences({ startView })
@@ -597,12 +550,12 @@ export function Settings({
                   </section>
 
                   <section className="settings-card">
-                    <h3>账号安全</h3>
+                    <h3>{t('账号安全')}</h3>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">登录密码</span>
+                        <span className="settings-item-title">{t('登录密码')}</span>
                         <span className="settings-help">
-                          修改当前账号的登录密码，可选择同时退出其他设备
+                          {t('修改当前账号的登录密码，可选择同时退出其他设备')}
                         </span>
                       </div>
                       <Button
@@ -617,7 +570,7 @@ export function Settings({
                         }}
                       >
                         <KeyRound size={14} />
-                        修改密码
+                        {t('修改密码')}
                       </Button>
                     </div>
                     {showPasswordForm && (
@@ -784,12 +737,12 @@ export function Settings({
                   </section>
 
                   <section className="settings-card">
-                    <h3>数据导出与清理</h3>
+                    <h3>{t('数据导出与清理')}</h3>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">导出个人待办</span>
+                        <span className="settings-item-title">{t('导出个人待办')}</span>
                         <span className="settings-help">
-                          导出当前账号的完整 JSON 备份或可读 Markdown 清单
+                          {t('导出当前账号的完整 JSON 备份或可读 Markdown 清单')}
                         </span>
                       </div>
                       <div className="settings-inline-actions">
@@ -800,7 +753,7 @@ export function Settings({
                           onClick={() => run(() => downloadExport('json'))}
                         >
                           <Download size={14} />
-                          导出 JSON
+                          {t('导出 JSON')}
                         </Button>
                         <Button
                           size="small"
@@ -809,32 +762,32 @@ export function Settings({
                           onClick={() => run(() => downloadExport('markdown'))}
                         >
                           <Download size={14} />
-                          导出 Markdown
+                          {t('导出 Markdown')}
                         </Button>
                       </div>
                     </div>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">清理久远已完成事项</span>
+                        <span className="settings-item-title">{t('清理久远已完成事项')}</span>
                         <span className="settings-help">
-                          将 90 天前已完成的整组任务移入回收站（30 天内可恢复）
+                          {t('将 90 天前已完成的整组任务移入回收站（30 天内可恢复）')}
                         </span>
                       </div>
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
                           <Button size="small" variant="secondary" disabled={busy}>
-                            清理 90 天前已完成
+                            {t('清理 90 天前已完成')}
                           </Button>
                         </AlertDialogTrigger>
                         <AlertDialogContent>
                           <AlertDialogHeader>
-                            <AlertDialogTitle>清理 90 天前已完成事项？</AlertDialogTitle>
+                            <AlertDialogTitle>{t('清理 90 天前已完成事项？')}</AlertDialogTitle>
                             <AlertDialogDescription>
-                              仅清理整组均已完成且完成时间早于 90 天前的任务。清理后可在回收站保留 30 天。
+                              {t('仅清理整组均已完成且完成时间早于 90 天前的任务。清理后可在回收站保留 30 天。')}
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
-                            <AlertDialogCancel>取消</AlertDialogCancel>
+                            <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
                             <AlertDialogAction
                               onClick={() =>
                                 void run(async () => {
@@ -852,7 +805,7 @@ export function Settings({
                                 })
                               }
                             >
-                              确认清理
+                              {t('确认清理')}
                             </AlertDialogAction>
                           </AlertDialogFooter>
                         </AlertDialogContent>
@@ -869,7 +822,7 @@ export function Settings({
                     <div className="settings-card-head">
                       <div>
                         <div className="settings-inline-actions">
-                          <h3>时间提醒推送</h3>
+                          <h3>{t('时间提醒推送')}</h3>
                           {pushStatus !== 'checking' && (
                             <span
                               className={
@@ -881,18 +834,20 @@ export function Settings({
                                     : 'is-warning')
                               }
                             >
-                              {pushStatus === 'subscribed'
-                                ? '已开启'
-                                : pushStatus === 'denied'
-                                  ? '权限被拒'
-                                  : pushStatus === 'unsupported'
-                                    ? '不支持'
-                                    : '未开启'}
+                              {t(
+                                pushStatus === 'subscribed'
+                                  ? '已开启'
+                                  : pushStatus === 'denied'
+                                    ? '权限被拒'
+                                    : pushStatus === 'unsupported'
+                                      ? '不支持'
+                                      : '未开启',
+                              )}
                             </span>
                           )}
                         </div>
                         <p className="settings-help">
-                          在已安装的 PWA 中接收到期与定时提醒通知
+                          {t('在已安装的 PWA 中接收到期与定时提醒通知')}
                         </p>
                       </div>
                       <div className="settings-inline-actions">
@@ -902,7 +857,7 @@ export function Settings({
                           onClick={() => run(subscribe)}
                         >
                           <Bell size={14} />
-                          开启通知
+                          {t('开启通知')}
                         </Button>
                         <Button
                           size="small"
@@ -921,21 +876,23 @@ export function Settings({
                             })
                           }
                         >
-                          关闭通知
+                          {t('关闭通知')}
                         </Button>
                       </div>
                     </div>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">测试推送通知</span>
+                        <span className="settings-item-title">{t('测试推送通知')}</span>
                         <span className="settings-help">
-                          {pushStatus === 'subscribed'
-                            ? '通过完整 Web Push 链路向当前设备发送测试通知；延迟测试便于切到后台或锁屏验证'
-                            : pushStatus === 'denied'
-                              ? '浏览器通知权限已被拒绝，请在浏览器或系统设置中允许通知后重试'
-                              : pushStatus === 'unsupported'
-                                ? '当前浏览器环境不支持 Web Push 通知'
-                                : '请先点击上方“开启通知”并完成推送订阅后再测试'}
+                          {t(
+                            pushStatus === 'subscribed'
+                              ? '通过完整 Web Push 链路向当前设备发送测试通知；延迟测试便于切到后台或锁屏验证'
+                              : pushStatus === 'denied'
+                                ? '浏览器通知权限已被拒绝，请在浏览器或系统设置中允许通知后重试'
+                                : pushStatus === 'unsupported'
+                                  ? '当前浏览器环境不支持 Web Push 通知'
+                                  : '请先点击上方“开启通知”并完成推送订阅后再测试',
+                          )}
                         </span>
                       </div>
                       <div className="settings-inline-actions">
@@ -946,7 +903,7 @@ export function Settings({
                           onClick={() => run(() => sendTestPush(0))}
                         >
                           <Send size={14} />
-                          立即测试
+                          {t('立即测试')}
                         </Button>
                         <Button
                           size="small"
@@ -955,7 +912,7 @@ export function Settings({
                           onClick={() => run(() => sendTestPush(5))}
                         >
                           <Timer size={14} />
-                          5 秒后测试
+                          {t('5 秒后测试')}
                         </Button>
                       </div>
                     </div>
@@ -964,13 +921,15 @@ export function Settings({
                   <section className="settings-card">
                     <div className="settings-card-head">
                       <div>
-                        <h3>本地离线存储</h3>
+                        <h3>{t('本地离线存储')}</h3>
                         <p className="settings-help">
-                          {storageStatus === 'persisted'
-                            ? '浏览器已启用持久化存储，待同步离线编辑不易被系统清理'
-                            : storageStatus === 'not-persisted'
-                              ? '尚未授予持久化存储，浏览器空间紧张时可能清理离线缓存'
-                              : '当前浏览器不支持查询持久化存储状态'}
+                          {t(
+                            storageStatus === 'persisted'
+                              ? '浏览器已启用持久化存储，待同步离线编辑不易被系统清理'
+                              : storageStatus === 'not-persisted'
+                                ? '尚未授予持久化存储，浏览器空间紧张时可能清理离线缓存'
+                                : '当前浏览器不支持查询持久化存储状态',
+                          )}
                         </p>
                       </div>
                       {storageStatus === 'not-persisted' && (
@@ -991,7 +950,7 @@ export function Settings({
                               })
                             }
                           >
-                            申请持久存储
+                            {t('申请持久存储')}
                           </Button>
                         </div>
                       )}
@@ -1000,9 +959,9 @@ export function Settings({
 
                   <section className="settings-card">
                     <div className="settings-card-head">
-                      <h3>已登录设备</h3>
+                      <h3>{t('已登录设备')}</h3>
                       <span className="settings-help">
-                        共 {devices.length} 台活跃设备
+                        {t(`共 ${devices.length} 台活跃设备`)}
                       </span>
                     </div>
                     <div className="settings-list">
@@ -1681,6 +1640,24 @@ export function Settings({
               )}
             </div>
           </ScrollArea>
+        </div>
+
+        <div className="settings-logout-section">
+          <Button
+            variant="danger"
+            size="small"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                if (await pendingCount(user.id))
+                  throw Error(t('请先同步或处理冲突，待同步内容仍保存在本机。'))
+                await leave(true)
+              })
+            }
+          >
+            <LogOut size={14} />
+            {t('退出此设备')}
+          </Button>
         </div>
       </div>
       {editingProfile && (

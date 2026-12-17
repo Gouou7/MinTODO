@@ -12,6 +12,7 @@ import type { ClipboardEvent, CSSProperties, FocusEvent, KeyboardEvent as ReactK
 import { createPortal } from 'react-dom'
 import { PaneResizeHandle } from './components/PaneResizeHandle'
 import { ScrollArea } from './components/ScrollArea'
+import { useLanguage } from './lib/i18n'
 import { PWA_SYNC_EVENT } from './lib/usePwaShell'
 import { Temporal } from '@js-temporal/polyfill'
 import { toast } from 'sonner'
@@ -176,12 +177,11 @@ export function WorkspaceView({
   onLoginOther: () => Promise<void>
   leave: (logout: boolean) => Promise<void>
 }) {
+  const { locale, t } = useLanguage()
   const { data, error, offline } = useWorkspace(user.id, onAuth)
   const preferences = effectivePreferences(data)
   const [displayPrefs, setDisplayPrefs] = useState(() => ({
     density: readLocalPreference('density', 'standard'),
-    motion: readLocalPreference('motion', 'system'),
-    scrollbar: readLocalPreference('scrollbar', 'adaptive'),
     sidebar: readLocalPreference('sidebar', 'open'),
   }))
   const [objectMenu, setObjectMenu] = useState<(MenuTarget & { anchor: MenuAnchor }) | null>(null)
@@ -264,7 +264,11 @@ export function WorkspaceView({
     selected =
       lists.find((l) => l.id === view) ||
       (view === 'inbox' ? inbox : undefined),
-    name = selected?.title ?? smart.find((v) => v.id === view)?.name ?? currentSmart?.title ?? (view === 'inbox' ? '收件箱' : '列表不可用')
+    name =
+      (selected?.inbox ? t('收件箱') : selected?.title) ??
+      (smart.find((v) => v.id === view)?.name ? t(smart.find((v) => v.id === view)!.name) : undefined) ??
+      currentSmart?.title ??
+      (view === 'inbox' ? t('收件箱') : t('列表不可用'))
   const sections = all.filter(
     (v): v is Section => v.kind === 'section' && v.listId === selected?.id,
   )
@@ -386,13 +390,9 @@ export function WorkspaceView({
     writeLocalPreference(`${side}PaneWidth`, String(width))
   }
   useEffect(() => {
-    document.documentElement.dataset.motion = displayPrefs.motion
-    return () => { delete document.documentElement.dataset.motion }
-  }, [displayPrefs.motion])
-  useEffect(() => {
-    document.documentElement.dataset.scrollbar = displayPrefs.scrollbar
-    return () => { delete document.documentElement.dataset.scrollbar }
-  }, [displayPrefs.scrollbar])
+    delete document.documentElement.dataset.motion
+    delete document.documentElement.dataset.scrollbar
+  }, [])
   function focusSearch() {
     if (onHome) {
       setPalette(true)
@@ -1765,12 +1765,12 @@ export function WorkspaceView({
   useEffect(() => {
     const onPwaSync = () => {
       if (offline) {
-        toast.info('当前离线，更改已保存在本机')
+        toast.info(t('当前离线，更改已保存在本机'))
         return
       }
       void sync(user.id)
-        .then(() => toast.success('已同步最新数据'))
-        .catch(() => toast.error('同步失败，请稍后重试'))
+        .then(() => toast.success(t('已同步最新数据')))
+        .catch(() => toast.error(t('同步失败，请稍后重试')))
     }
     window.addEventListener(PWA_SYNC_EVENT, onPwaSync)
     return () => window.removeEventListener(PWA_SYNC_EVENT, onPwaSync)
@@ -1786,9 +1786,9 @@ export function WorkspaceView({
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [hasUnsavedChanges])
   const isSynced = Boolean(data?.initialized && !pendingCount && !offline && !error && !data?.conflict)
-  const syncLabel = offline ? '离线 · 本机保存' : data?.conflict ? '同步冲突'
-    : pendingCount ? pendingCount + ' 项待同步'
-      : error ? '等待同步' : data?.initialized ? '已同步' : '正在连接'
+  const syncLabel = offline ? t('离线 · 本机保存') : data?.conflict ? t('同步冲突')
+    : pendingCount ? t(`${pendingCount} 项待同步`)
+      : error ? t('等待同步') : data?.initialized ? t('已同步') : t('正在连接')
   const syncState = (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -1798,7 +1798,7 @@ export function WorkspaceView({
           aria-label={syncLabel}
         >
           {offline ? <CloudOff aria-hidden="true" /> : <Cloud aria-hidden="true" />}
-          {!isSynced && <span>{offline ? '离线' : syncLabel}</span>}
+          {!isSynced && <span>{offline ? t('离线') : syncLabel}</span>}
         </span>
       </TooltipTrigger>
       <TooltipContent>{syncLabel}</TooltipContent>
@@ -1809,9 +1809,9 @@ export function WorkspaceView({
   const emptyState = !visible.length && !draft && !showEmptyDropGroups ? (
     <div className="empty">
       <div className="empty-icon">{view === 'done' ? <CheckCheck /> : <Inbox />}</div>
-      <h2>{filtering ? '没有匹配的事项' : view === 'today' ? '今天没有待办'
-        : view === 'done' ? '还没有已完成的事项' : '暂无事项'}</h2>
-      {!filtering && view !== 'done' && <p>点击「新建事项」或空白处添加待办。</p>}
+      <h2>{t(filtering ? '没有匹配的事项' : view === 'today' ? '今天没有待办'
+        : view === 'done' ? '还没有已完成的事项' : '暂无事项')}</h2>
+      {!filtering && view !== 'done' && <p>{t('点击「新建事项」或空白处添加待办。')}</p>}
     </div>
   ) : null
 
@@ -1878,7 +1878,7 @@ export function WorkspaceView({
           }}
         >
           <Search size={15} aria-hidden="true" />
-          <span><span className="desktop-only">搜索或命令…</span><span className="mobile-only">搜索任务、列表或命令…</span></span>
+          <span><span className="desktop-only">{t('搜索或命令…')}</span><span className="mobile-only">{t('搜索任务、列表或命令…')}</span></span>
           <kbd className="desktop-only">Ctrl K</kbd>
         </button>
         <ScrollArea label="工作区导航" className="scroll-area-fill" viewportProps={{ className: 'nav-scroll', 'data-drag-scroll': true }} quickScroll>
@@ -1893,7 +1893,7 @@ export function WorkspaceView({
                 onClick={e => { if (onHome) homeOrigin.current = e.currentTarget; pick(id) }}
               >
                 <Icon />
-                <span>{name}</span>
+                <span>{t(name)}</span>
                 <small>{count}</small>
               </button>
             )
@@ -1901,17 +1901,17 @@ export function WorkspaceView({
         </div>
         <div className="nav-group">
           <header>
-            <h2>我的列表</h2>
+            <h2>{t('我的列表')}</h2>
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
-                  aria-label="新建列表"
+                  aria-label={t('新建列表')}
                   onClick={() => setManage({ kind: 'list' })}
                 >
                   <Plus />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>新建列表</TooltipContent>
+              <TooltipContent>{t('新建列表')}</TooltipContent>
             </Tooltip>
           </header>
           {lists.map((l) => {
@@ -1933,7 +1933,7 @@ export function WorkspaceView({
               <button className="nav-item" data-drag-surface={l.inbox ? undefined : ''}
                 onClick={e => { if (onHome) homeOrigin.current = e.currentTarget; pick(l.id) }}>
                 {l.inbox ? <Inbox /> : <FolderClosed />}
-                <span>{l.title}</span>
+                <span>{l.inbox ? t('收件箱') : l.title}</span>
                 {listCount > 0 && <small className="list-count" aria-hidden="true">{listCount}</small>}
                 <ChevronRight className="nav-chevron mobile-only" aria-hidden="true" />
               </button>
@@ -2014,11 +2014,11 @@ export function WorkspaceView({
               } as const : {})}>
               <h1 ref={viewHeadingRef} tabIndex={-1} title={name}>{name}</h1>
               {view === 'today' && <span className="date-line">
-                {Temporal.PlainDate.from(now).toLocaleString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}
+                {Temporal.PlainDate.from(now).toLocaleString(locale, { month: 'long', day: 'numeric', weekday: 'short' })}
               </span>}
               {visible.length > 0 && (
                 <span className="view-count-pill desktop-only" aria-hidden="true">
-                  {visible.length} 项
+                  {t(`${visible.length} 项`)}
                 </span>
               )}
             </div>
@@ -2026,7 +2026,7 @@ export function WorkspaceView({
             <div className="view-heading-search">
             <div className="search view-search" role="search">
               <Search aria-hidden="true" />
-              <TextInput ref={searchRef} type="search" aria-label="搜索事项" placeholder="搜索当前视图…"
+              <TextInput ref={searchRef} type="search" aria-label={t('搜索事项')} placeholder={t('搜索当前视图…')}
                 value={query} onChange={e => setQuery(e.target.value)}
                 onKeyDown={e => {
                   if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -2039,7 +2039,7 @@ export function WorkspaceView({
             <Button
               variant="secondary"
               size="icon"
-              aria-label="筛选"
+              aria-label={t('筛选')}
               className={'view-filter-btn' + (showFilters || tag || query.trim() ? ' is-filter-active' : '')}
               aria-expanded={showFilters}
               onClick={() => setShowFilters(!showFilters)}
@@ -2051,8 +2051,8 @@ export function WorkspaceView({
             {syncState}
             {selected && (
               <Button variant="secondary" size="small" className="toolbar-add-btn"
-                aria-label="新建分区" title="新建分区" onClick={() => setManage({ kind: 'section' })}>
-                <ListPlus /><span className="desktop-only">新建分区</span>
+                aria-label={t('新建分区')} title={t('新建分区')} onClick={() => setManage({ kind: 'section' })}>
+                <ListPlus /><span className="desktop-only">{t('新建分区')}</span>
               </Button>
             )}
             {view !== 'done' && (
@@ -2060,21 +2060,21 @@ export function WorkspaceView({
                 variant="default"
                 size="small"
                 className="toolbar-add-btn"
-                aria-label="添加事项"
+                aria-label={t('添加事项')}
                 disabled={!inbox}
                 onClick={openDefaultDraft}
               >
                 <Plus />
-                <span className="desktop-only">新建事项</span>
+                <span className="desktop-only">{t('新建事项')}</span>
               </Button>
             )}
             {!detailActive && lastViewedTask?.kind === 'task' && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button className="desktop-only" variant="ghost" size="icon" aria-label="展开事项详情"
+                  <Button className="desktop-only" variant="ghost" size="icon" aria-label={t('展开事项详情')}
                     onClick={() => open(lastViewedTask)}><PanelRightOpen /></Button>
                 </TooltipTrigger>
-                <TooltipContent>展开事项详情</TooltipContent>
+                <TooltipContent>{t('展开事项详情')}</TooltipContent>
               </Tooltip>
             )}
             </div>
@@ -2111,12 +2111,12 @@ export function WorkspaceView({
                 value={tag || ALL_TAGS}
                 onValueChange={(v) => setTag(v === ALL_TAGS ? '' : v)}
               >
-                <SelectTrigger aria-label="筛选标签" className="w-40 h-8">
-                  <SelectValue placeholder="全部标签" />
+                <SelectTrigger aria-label={t('筛选标签')} className="w-40 h-8">
+                  <SelectValue placeholder={t('全部标签')} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value={ALL_TAGS}>全部标签</SelectItem>
+                    <SelectItem value={ALL_TAGS}>{t('全部标签')}</SelectItem>
                     {allTags.map((s) => (
                       <SelectItem key={s} value={s}>
                         {s}
@@ -2200,6 +2200,10 @@ export function WorkspaceView({
             <Button size="small" variant="ghost" onClick={() => requestDelete(selectedTasks)}>删除</Button>
             <Button size="small" variant="ghost" onClick={() => setMarked(new Set())}>取消选择</Button>
           </div>}
+          <div
+            className="view-transition-stage view-transition"
+            key={view + '|' + tag + '|' + (query.trim() ? 'q' : '')}
+          >
           {flat ? (
             <>
               {smartGroups[view] ? smartGroups[view].map(group => {
@@ -2312,11 +2316,12 @@ export function WorkspaceView({
             >
               {emptyState ?? (!draft && (
                 <span className="blank-hint" aria-hidden="true">
-                  点击空白处快速添加待办
+                  {t('点击空白处快速添加待办')}
                 </span>
               ))}
             </div>
           )}
+          </div>
         </div>
         </ScrollArea>
       </main>

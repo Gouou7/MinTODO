@@ -273,17 +273,20 @@ export async function createApp(
     const chPlatform = String(r.headers['sec-ch-ua-platform'] || '')
     const ua = String(r.headers['user-agent'] || '')
     const isWindows = /windows/i.test(chPlatform) || /windows/i.test(ua)
+    const isIOS = /iphone|ipad|ipod/i.test(ua)
     const chScheme = String(r.headers['sec-ch-prefers-color-scheme'] || '').toLowerCase()
     const isLight = chScheme === 'light'
-    const base = isWindows
-      ? (isLight ? 'icon_light_circle' : 'icon_circle')
-      : (isLight ? 'icon_light' : 'icon')
+    const base = isIOS
+      ? 'icon'
+      : isWindows
+        ? (isLight ? 'icon_light_circle' : 'icon_circle')
+        : (isLight ? 'icon_light' : 'icon')
     p.header('Content-Type', 'application/manifest+json; charset=utf-8')
     p.header('Cache-Control', 'no-cache')
     p.header('Vary', 'User-Agent, Sec-CH-UA-Platform, Sec-CH-Prefers-Color-Scheme')
     return {
       id: '/',
-      name: 'MinTODO 待办事项',
+      name: 'MinTODO',
       short_name: 'MinTODO',
       lang: 'zh-CN',
       start_url: '/',

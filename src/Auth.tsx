@@ -172,7 +172,7 @@ export function Auth({
   if (mode === 'chooser') {
     return (
       <main className="auth-shell">
-        <section className="auth-card auth-chooser-card" aria-busy={busy}>
+        <section className="auth-card auth-chooser-card view-transition" aria-busy={busy}>
           <div className="auth-card-top">
             <div />
             {languagePicker}
@@ -271,7 +271,7 @@ export function Auth({
           )}
         </div>
 
-        <form onSubmit={submit} className="fields auth-form" key={mode}>
+        <form onSubmit={submit} className="fields auth-form view-transition" key={mode}>
           <label>
             {t('auth.field.username')}
             <FormInput

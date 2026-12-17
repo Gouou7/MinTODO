@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { translateAppText } from './translations'
 
 export type Locale = 'zh-CN' | 'zh-TW' | 'en'
 export type LanguagePreference = 'system' | Locale
@@ -89,7 +90,17 @@ export function useLanguage() {
     applyLanguagePreference(next)
   }, [])
 
-  return { preference, locale, setPreference }
+  const t = useCallback(
+    (zhCN: string, values?: Record<string, string | number>) =>
+      translateAppText(locale, zhCN, values),
+    [locale],
+  )
+
+  return { preference, locale, setPreference, t }
+}
+
+export function useT() {
+  return useLanguage().t
 }
 
 const authStrings = {

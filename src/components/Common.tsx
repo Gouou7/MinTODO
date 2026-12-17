@@ -144,8 +144,14 @@ export function Collapsible({
         setExpanded(true)
         return
       }
-      const raf = requestAnimationFrame(() => setExpanded(true))
-      return () => cancelAnimationFrame(raf)
+      let raf2 = 0
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setExpanded(true))
+      })
+      return () => {
+        cancelAnimationFrame(raf1)
+        if (raf2) cancelAnimationFrame(raf2)
+      }
     }
     setExpanded(false)
     if (skipAnimation) {

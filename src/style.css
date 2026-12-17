@@ -2163,7 +2163,17 @@
   padding: 0 14px 18px;
 }
 .detail-content-fade {
-  animation: content-fade var(--d-micro) var(--ease-out);
+  animation: view-enter var(--d-short) var(--ease-out);
+}
+.view-transition {
+  animation: view-enter var(--d-short) var(--ease-out);
+}
+.view-transition-stage {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  flex: 1;
+  min-height: 0;
 }
 .detail-breadcrumbs {
   display: flex;
@@ -3298,6 +3308,7 @@
     padding: 16px;
   }
   .settings-logout-section {
+    flex: none;
     flex-direction: row;
     padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
   }
@@ -3607,6 +3618,16 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 @keyframes row-in {
   from {
     opacity: 0;
@@ -3666,7 +3687,9 @@
     transform: none;
   }
   .modal[data-state='open'],
-  .modal[data-state='closed'] {
+  .modal[data-state='closed'],
+  .view-transition,
+  .detail-content-fade {
     animation-name: fade-in;
     animation-duration: 100ms;
   }

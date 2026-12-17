@@ -7,7 +7,7 @@ const LazyAuth = lazy(() =>
 )
 import { api, forgetCache, type User } from './cache'
 import { Brand, Modal, applyTheme, getTheme } from './components/Common'
-import { applyLanguagePreference, getLanguagePreference } from './lib/i18n'
+import { applyLanguagePreference, getLanguagePreference, useT } from './lib/i18n'
 import { Button } from './components/ui/button'
 import { Textarea } from './components/ui/input'
 import { TooltipProvider } from './components/ui/tooltip'
@@ -76,6 +76,7 @@ function remembered(): User | null {
 function App() {
   useScrollbarInput()
   usePwaShell()
+  const t = useT()
   const [user, setUser] = useState<User | null>(null)
   const [state, setState] = useState<AuthState | null>(null)
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'chooser'>('login')
@@ -198,7 +199,7 @@ function App() {
         setUser(u)
         setOffline(true)
       } else {
-        setFailure('无法连接服务器，请检查网络后重试。')
+        setFailure(t('无法连接服务器，请检查网络后重试。'))
         setOffline(true)
         setAuthInitialMode(localAccounts.length > 0 ? 'chooser' : 'login')
       }
@@ -329,7 +330,7 @@ function App() {
             <div className="floating-message" role="alert">
               <span>{failure}</span>
               <Button size="small" variant="secondary" onClick={() => void start()}>
-                重试
+                {t('重试')}
               </Button>
             </div>
           )}
@@ -340,15 +341,15 @@ function App() {
         </div>
       )}
       {recovery && (
-        <Modal title="保存恢复密钥">
+        <Modal title={t('保存恢复密钥')}>
           <p className="muted">
-            忘记密码时，用这串密钥找回账号。请先复制到密码管理器妥善保存。
+            {t('忘记密码时，用这串密钥找回账号。请先复制到密码管理器妥善保存。')}
           </p>
           <Textarea
             className="code"
             readOnly
             value={recovery}
-            aria-label="恢复密钥"
+            aria-label={t('恢复密钥')}
             onFocus={(e) => e.target.select()}
           />
           <div className="settings-inline-actions" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
@@ -363,20 +364,20 @@ function App() {
               }}
             >
               {recoveryCopied ? <Check size={14} /> : <Copy size={14} />}
-              {recoveryCopied ? '已复制' : '复制密钥'}
+              {recoveryCopied ? t('已复制') : t('复制密钥')}
             </Button>
-            <Button onClick={() => setRecovery('')}>我已保存</Button>
+            <Button onClick={() => setRecovery('')}>{t('我已保存')}</Button>
           </div>
         </Modal>
       )}
       {swWaiting && (
         <div className="floating-message" role="status">
-          <span>发现新版本</span>
+          <span>{t('发现新版本')}</span>
           <Button
             size="small"
             onClick={() => swWaiting.postMessage({ type: 'SKIP_WAITING' })}
           >
-            刷新更新
+            {t('刷新更新')}
           </Button>
         </div>
       )}
