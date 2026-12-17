@@ -46,11 +46,35 @@ export const repeatSchema = z.enum([
 ])
 export type RepeatRule = z.infer<typeof repeatSchema>
 
+export const LIST_ICONS = [
+  'folder-closed',
+  'briefcase',
+  'book-open',
+  'graduation-cap',
+  'code',
+  'lightbulb',
+  'home',
+  'shopping-bag',
+  'plane',
+  'heart',
+  'wallet',
+  'star',
+  'music-3',
+  'dumbbell',
+  'utensils',
+  'camera',
+  'gift',
+  'gamepad-2',
+] as const
+export type ListIcon = (typeof LIST_ICONS)[number]
+export const listIconSchema = z.enum(LIST_ICONS)
+
 const common = { id, title: name, order: z.number().finite() }
 const listSchema = z.object({
   ...common,
   kind: z.literal('list'),
   inbox: z.boolean(),
+  icon: listIconSchema.optional(),
 })
 const sectionSchema = z.object({
   ...common,

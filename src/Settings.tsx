@@ -532,7 +532,7 @@ export function Settings({
                           label={t('显示已完成任务')}
                           value={resolveCompletedVisibility(preferences.showCompleted)}
                           options={{
-                            '7d': t('最近 7 天（默认）'),
+                            '7d': t('最近 7 天'),
                             '30d': t('最近 30 天'),
                             all: t('全部'),
                             off: t('关闭'),
@@ -1101,7 +1101,7 @@ export function Settings({
                       <code>{mcpUrl}</code>
                       <Button
                         size="icon"
-                        variant="secondary"
+                        variant="ghost"
                         className="mcp-copy-btn"
                         aria-label={copiedKey === 'mcp' ? '已复制' : '复制地址'}
                         title={copiedKey === 'mcp' ? '已复制' : '复制地址'}
@@ -1613,7 +1613,7 @@ export function Settings({
                         <SelectContent>
                           <SelectGroup>
                             <SelectItem value="7d">7 天</SelectItem>
-                            <SelectItem value="30d">30 天（默认）</SelectItem>
+                            <SelectItem value="30d">30 天</SelectItem>
                             <SelectItem value="365d">365 天</SelectItem>
                             <SelectItem value="forever">永久</SelectItem>
                             <SelectItem value="off">关闭</SelectItem>

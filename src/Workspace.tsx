@@ -116,6 +116,8 @@ import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
 import { useWorkspaceHistory } from './lib/useWorkspaceHistory'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, type TaskAction } from './components/TaskActions'
+import { LIST_ICON_OPTIONS, getListIcon } from './lib/listIcons'
+import type { ListIcon } from '../shared/model'
 import { ListMenuItems, SectionMenuItems, SmartListMenuItems, TaskMenuItems, WorkspaceActionMenu, type ListSort, type MenuAnchor } from './components/WorkspaceMenus'
 import { SidebarAccountSwitcher } from './components/AccountSwitcher'
 import { UserAvatar } from './components/UserAvatar'
@@ -2024,12 +2026,15 @@ export function WorkspaceView({
             return (
               <button
                 className={'nav-item ' + (!isMobileViewport && view === id ? 'active' : '')}
+                data-smart-view={id}
                 key={id}
                 onClick={e => { if (onHome) homeOrigin.current = e.currentTarget; pick(id) }}
               >
-                <Icon />
-                <span>{t(name)}</span>
-                <small>{count}</small>
+                <span className="nav-block-top">
+                  <Icon aria-hidden="true" />
+                  <small>{count}</small>
+                </span>
+                <span className="nav-block-label">{t(name)}</span>
               </button>
             )
           })}
@@ -2067,7 +2072,10 @@ export function WorkspaceView({
             >
               <button className="nav-item" data-drag-surface={l.inbox ? undefined : ''}
                 onClick={e => { if (onHome) homeOrigin.current = e.currentTarget; pick(l.id) }}>
-                {l.inbox ? <Inbox /> : <FolderClosed />}
+                {(() => {
+                  const Icon = getListIcon(l.icon, l.inbox)
+                  return <Icon />
+                })()}
                 <span>{l.inbox ? t('收件箱') : l.title}</span>
                 {listCount > 0 && <small className="list-count" aria-hidden="true">{listCount}</small>}
                 <ChevronRight className="nav-chevron mobile-only" aria-hidden="true" />
@@ -2523,7 +2531,7 @@ export function WorkspaceView({
                 ...lists.map(l => ({
                   id: l.id,
                   title: l.title,
-                  Icon: l.inbox ? Inbox : FolderClosed,
+                  Icon: getListIcon(l.icon, l.inbox),
                 })),
                 ...(preferences.smartLists ?? []).map(s => ({
                   id: s.id,
@@ -2574,12 +2582,16 @@ export function WorkspaceView({
         <WorkspaceActionMenu anchor={objectMenu.anchor} title={menuTitle} close={() => setObjectMenu(null)}>
           {menuList && <ListMenuItems
             sort={listSorts[menuList.id] ?? 'manual'}
+            icon={menuList.icon}
             onSort={sort => pick(menuList.id, () => setListSorts(previous => ({ ...previous, [menuList.id]: sort })))}
             onFold={closed => pick(menuList.id, () => {
               const branches = tasks.filter(task => task.listId === menuList.id && children(w, task.id).length > 0)
               changeCollapsed(branches.map(task => task.id), closed)
             })}
             onTemplate={() => setTemplateListId(menuList.id)}
+            onIcon={menuList.inbox ? undefined : nextIcon => {
+              void dispatch({ action: 'edit', kind: 'list', id: menuList.id, values: { icon: nextIcon } })
+            }}
             onRename={menuList.inbox ? undefined : () => setManage({ kind: 'list', row: menuList, intent: 'rename' })}
             onDelete={menuList.inbox ? undefined : () => setManage({ kind: 'list', row: menuList, intent: 'delete' })}
           />}
@@ -2719,9 +2731,12 @@ function CollectionDialog({
 }) {
   const { row, kind, intent, defaultListId } = value,
     [title, set] = useState(row?.title ?? (defaultListId ? '事项' : '')),
+    [icon, setIcon] = useState<ListIcon>(row?.kind === 'list' && row.icon ? row.icon : 'folder-closed'),
     [remove, setRemove] = useState(intent === 'delete'),
     [error, setError] = useState('')
   const noun = kind === 'list' ? '列表' : '分区'
+  const showIconPicker = kind === 'list' && intent !== 'rename' && !(row?.kind === 'list' && row.inbox)
+  const SelectedListIcon = getListIcon(icon)
   if (remove && row) {
     return (
       <DangerConfirmModal
@@ -2796,6 +2811,7 @@ function CollectionDialog({
               id,
               values: {
                 title,
+                ...(showIconPicker ? { icon } : {}),
                 ...(kind === 'section' && !row ? { listId } : {}),
               },
             })
@@ -2807,13 +2823,38 @@ function CollectionDialog({
       >
         <label>
           {noun}名称
-          <input
-            autoFocus
-            required
-            value={title}
-            onChange={(e) => set(e.target.value)}
-          />
+          <div className="collection-title-row">
+            {showIconPicker && (
+              <span className="collection-icon-preview" aria-hidden="true">
+                <SelectedListIcon size={17} />
+              </span>
+            )}
+            <input
+              autoFocus
+              required
+              value={title}
+              onChange={(e) => set(e.target.value)}
+            />
+          </div>
         </label>
+        {showIconPicker && (
+          <div className="list-icon-picker" role="radiogroup" aria-label="选择列表图标">
+            {LIST_ICON_OPTIONS.map(({ id: iconId, label, Icon }) => (
+              <button
+                key={iconId}
+                type="button"
+                role="radio"
+                aria-checked={icon === iconId}
+                aria-label={label}
+                title={label}
+                className={'list-icon-cell' + (icon === iconId ? ' active' : '')}
+                onClick={() => setIcon(iconId)}
+              >
+                <Icon size={16} />
+              </button>
+            ))}
+          </div>
+        )}
         <Button>保存{noun}</Button>
       </form>}
       {!intent && row && !(row.kind === 'list' && row.inbox) && (

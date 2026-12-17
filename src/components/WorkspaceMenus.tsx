@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react'
 import {
   ArrowUpDown, CalendarDays, ChevronsDown, ChevronsUp, FolderInput, LayoutTemplate,
-  ListPlus, Pencil, Pin, SkipForward, SlidersHorizontal, SquareCheck, Trash2,
+  ListPlus, Pencil, Pin, Shapes, SkipForward, SlidersHorizontal, SquareCheck, Trash2,
 } from 'lucide-react'
+import type { ListIcon } from '../../shared/model'
+import { LIST_ICON_OPTIONS } from '../lib/listIcons'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
   DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
@@ -47,11 +49,13 @@ export function WorkspaceActionMenu({ anchor, title, close, children }: {
   )
 }
 
-export function ListMenuItems({ sort, onSort, onFold, onTemplate, onRename, onDelete }: {
+export function ListMenuItems({ sort, icon, onSort, onFold, onTemplate, onIcon, onRename, onDelete }: {
   sort: ListSort
+  icon?: ListIcon
   onSort: (sort: ListSort) => void
   onFold: (closed: boolean) => void
   onTemplate: () => void
+  onIcon?: (icon: ListIcon) => void
   onRename?: () => void
   onDelete?: () => void
 }) {
@@ -77,11 +81,39 @@ export function ListMenuItems({ sort, onSort, onFold, onTemplate, onRename, onDe
     <DropdownMenuGroup>
       <DropdownMenuItem onSelect={onTemplate}><LayoutTemplate />从模板新建…</DropdownMenuItem>
     </DropdownMenuGroup>
-    {onRename && onDelete && <>
+    {(onIcon || (onRename && onDelete)) && <>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuItem onSelect={onRename}><Pencil />重命名列表</DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />删除列表…</DropdownMenuItem>
+        {onIcon && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Shapes /><span className="flex-1">更改图标</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent sideOffset={4} collisionPadding={8} className="list-icon-submenu">
+                <div className="list-icon-submenu-title">选择图标</div>
+                <div className="list-icon-grid" role="radiogroup" aria-label="选择列表图标">
+                  {LIST_ICON_OPTIONS.map(({ id, label, Icon }) => {
+                    const active = (icon ?? 'folder-closed') === id
+                    return (
+                      <DropdownMenuItem
+                        key={id}
+                        className={'list-icon-cell' + (active ? ' active' : '')}
+                        aria-label={label}
+                        title={label}
+                        onSelect={() => onIcon(id)}
+                      >
+                        <Icon size={16} />
+                      </DropdownMenuItem>
+                    )
+                  })}
+                </div>
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+        )}
+        {onRename && <DropdownMenuItem onSelect={onRename}><Pencil />重命名列表</DropdownMenuItem>}
+        {onDelete && <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />删除列表…</DropdownMenuItem>}
       </DropdownMenuGroup>
     </>}
   </>
