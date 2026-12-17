@@ -148,8 +148,8 @@ const smart = [
   { id: 'all', name: '全部', Icon: Layers2 },
   { id: 'done', name: '已完成', Icon: CircleCheck },
 ]
-type Collection = { kind: 'list' | 'section'; row?: TaskList | Section; defaultListId?: string; intent?: 'rename' | 'delete' }
-type MenuTarget = { kind: 'list' | 'task' | 'smart' | 'section' | 'default-section'; id: string }
+type Collection = { kind: 'list' | 'section'; row?: TaskList | Section; intent?: 'rename' | 'delete' }
+type MenuTarget = { kind: 'list' | 'task' | 'smart' | 'section'; id: string }
 type DraftState = {
   sectionId: string | null
   parentId: string | null
@@ -355,7 +355,7 @@ export function WorkspaceView({
     if (completedMode === 'all') return true
     const at = data?.completionTimes?.[taskId]
     if (!at) return false
-    const days = completedMode === '7d' ? 7 : 30
+    const days = completedMode === '1d' ? 1 : completedMode === '3d' ? 3 : completedMode === '7d' ? 7 : 30
     return Date.now() - Date.parse(at) <= days * 86400000
   }
   const collapsed = new Set(preferences.collapsedTaskIds)
@@ -904,6 +904,12 @@ export function WorkspaceView({
       sectionId = parent.sectionId
       reveal([...ancestors(w, parent).map(t => t.id), parent.id])
     }
+    if (!parentId && sectionId === null) {
+      const firstSec = Object.values(w)
+        .filter((e): e is Section => e.kind === 'section' && e.listId === destinationList)
+        .sort((a, b) => a.order - b.order)[0]
+      sectionId = firstSec?.id ?? null
+    }
     openDraftGroups(destinationList, sectionId)
     if (
       draft &&
@@ -1161,26 +1167,29 @@ export function WorkspaceView({
     (!query.trim() || [t.title, t.notes, t.location, ...t.tags].join(' ')
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
   )
+  const doneOrder = (t: Task) => Number(!!stats.get(t.id)?.complete && !currentRetained.has(t.id))
   if (view === 'scheduled' || view === 'today')
-    visible.sort((a, b) => dueLabel(a, localZone).localeCompare(dueLabel(b, localZone)) || a.order - b.order)
+    visible.sort((a, b) => doneOrder(a) - doneOrder(b) || dueLabel(a, localZone).localeCompare(dueLabel(b, localZone)) || a.order - b.order)
   if (view === 'done')
     visible.sort((a, b) => (data?.completionTimes?.[b.id] ?? '').localeCompare(data?.completionTimes?.[a.id] ?? ''))
   const pinned = new Set(preferences.pinnedTaskIds)
-  const compareTree = (a: Task, b: Task) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) ||
+  const compareTree = (a: Task, b: Task) => doneOrder(a) - doneOrder(b) ||
+    Number(pinned.has(b.id)) - Number(pinned.has(a.id)) ||
     (sortBy === 'title' ? a.title.localeCompare(b.title, 'zh-CN')
       : sortBy === 'due' ? (dueLabel(a, localZone) || '9999').localeCompare(dueLabel(b, localZone) || '9999')
         : sortBy === 'priority' ? priorityRank[b.priority ?? 'none'] - priorityRank[a.priority ?? 'none']
           : 0) || a.order - b.order ||
       (a.previousId === b.id ? 1 : b.previousId === a.id ? -1 : 0)
   if (!flat || (selected && sortBy !== 'manual')) visible.sort(compareTree)
+  else if (view !== 'done' && view !== 'scheduled' && view !== 'today')
+    visible.sort((a, b) => doneOrder(a) - doneOrder(b))
   const visibleIds = new Set(visible.map(t => t.id))
   const menuEntity = objectMenu ? w[objectMenu.id] : undefined
   const menuList = objectMenu?.kind === 'list' && menuEntity?.kind === 'list' ? menuEntity : undefined
   const menuTask = objectMenu?.kind === 'task' && menuEntity?.kind === 'task' ? menuEntity : undefined
   const menuSection = objectMenu?.kind === 'section' && menuEntity?.kind === 'section' ? menuEntity : undefined
-  const menuDefaultSection = objectMenu?.kind === 'default-section' && menuEntity?.kind === 'list' ? menuEntity : undefined
   const menuSmart = objectMenu?.kind === 'smart' ? preferences.smartLists?.find(item => item.id === objectMenu.id) : undefined
-  const menuTitle = (menuList ?? menuTask ?? menuSection ?? menuSmart)?.title ?? (menuDefaultSection ? '事项' : undefined)
+  const menuTitle = (menuList ?? menuTask ?? menuSection ?? menuSmart)?.title
   const modalOpen = manage || settingsTab || palette || help || taskAction || smartEditor || templateList || removingSmart || menuTitle
   function dismissWorkspaceOverlay() {
     if (manage) return () => setManage(null)
@@ -1943,8 +1952,7 @@ export function WorkspaceView({
     </Popover>
   )
   const allTags = [...new Set(tasks.flatMap((t) => t.tags))].sort()
-  const showEmptyDropGroups = dragPreview?.source.kind === 'task'
-  const emptyState = !visible.length && !draft && !showEmptyDropGroups ? (
+  const emptyState = !visible.length && !draft ? (
     <div className="empty">
       <div className="empty-icon">{view === 'done' ? <CheckCheck /> : <Inbox />}</div>
       <h2>{t(filtering ? '没有匹配的事项' : view === 'today' ? '今天没有待办'
@@ -2366,7 +2374,7 @@ export function WorkspaceView({
           ) : view === 'all' ? (
             <>{lists.map(list => {
               const listTasks = visible.filter(t => t.listId === list.id && !t.parentId)
-              if (!listTasks.length && draft?.listId !== list.id && !showEmptyDropGroups) return null
+              if (!listTasks.length && draft?.listId !== list.id) return null
               return foldableGroup(list.id, list.title, <>
                 {renderSiblings(listTasks.filter(t => !t.sectionId))}
                 {rootDraftHere(list.id, null) && renderDraftRow()}
@@ -2374,7 +2382,7 @@ export function WorkspaceView({
                   .map(section => {
                     const rows = listTasks.filter(t => t.sectionId === section.id)
                     const hasDraft = rootDraftHere(list.id, section.id)
-                    return (rows.length > 0 || hasDraft || showEmptyDropGroups) && foldableGroup(section.id, section.title, <>
+                    return (rows.length > 0 || hasDraft) && foldableGroup(section.id, section.title, <>
                       {renderSiblings(rows)}
                       {hasDraft && renderDraftRow()}
                     </>)
@@ -2382,13 +2390,16 @@ export function WorkspaceView({
               </>)
             })}</>
           ) : (
-            [null, ...sections].map((section) => {
+            (visible.some(t => !t.parentId && t.sectionId === null) || (!!selected && rootDraftHere(selected.id, null))
+              ? [null, ...sections]
+              : sections
+            ).map((section) => {
               const secId = section?.id ?? null
               const roots = visible.filter(
                 (t) => !t.parentId && t.sectionId === secId,
               )
               const hasDraftHere = !!selected && rootDraftHere(selected.id, secId)
-              if (!section && !roots.length && !hasDraftHere && !showEmptyDropGroups) return null
+              if (!section && !roots.length && !hasDraftHere) return null
               return (
                 <section
                   className="task-section"
@@ -2400,16 +2411,10 @@ export function WorkspaceView({
                     <header data-drop-task={section?.id ?? selected?.id}
                       data-sort-section={section?.id}
                       data-drag-origin={section && dragPreview?.source.id === section.id ? '' : undefined}
-                      {...(section
-                        ? objectMenuHandlers({ kind: 'section', id: section.id })
-                        : selected
-                          ? objectMenuHandlers({ kind: 'default-section', id: selected.id })
-                          : {})}
+                      {...(section ? objectMenuHandlers({ kind: 'section', id: section.id }) : {})}
                       onPointerDown={section ? e => {
                         startTouchLongPress({ kind: 'section', id: section.id }, e)
                         drag.start(section, e)
-                      } : selected ? e => {
-                        startTouchLongPress({ kind: 'default-section', id: selected.id }, e)
                       } : undefined}>
                       <h2>
                         <button className="group-toggle" data-drag-surface={section ? '' : undefined}
@@ -2440,7 +2445,6 @@ export function WorkspaceView({
                           if (
                             e.target !== e.currentTarget ||
                             drag.dragging() ||
-                            detailActive ||
                             window.getSelection()?.toString()
                           )
                             return
@@ -2465,7 +2469,6 @@ export function WorkspaceView({
                 if (
                   e.target !== e.currentTarget ||
                   drag.dragging() ||
-                  detailActive ||
                   window.getSelection()?.toString()
                 )
                   return
@@ -2627,9 +2630,6 @@ export function WorkspaceView({
             onRename={() => setManage({ kind: 'section', row: menuSection, intent: 'rename' })}
             onDelete={() => setManage({ kind: 'section', row: menuSection, intent: 'delete' })}
           />}
-          {menuDefaultSection && <SectionMenuItems
-            onRename={() => setManage({ kind: 'section', defaultListId: menuDefaultSection.id, intent: 'rename' })}
-          />}
           {menuSmart && <SmartListMenuItems onEdit={() => setSmartEditor(menuSmart)} onRemove={() => setRemovingSmart(menuSmart)} />}
         </WorkspaceActionMenu>
       )}
@@ -2729,8 +2729,8 @@ function CollectionDialog({
   leaveRemovedList: () => void
   shift: (r: Entity, d: number) => Promise<void>
 }) {
-  const { row, kind, intent, defaultListId } = value,
-    [title, set] = useState(row?.title ?? (defaultListId ? '事项' : '')),
+  const { row, kind, intent } = value,
+    [title, set] = useState(row?.title ?? ''),
     [icon, setIcon] = useState<ListIcon>(row?.kind === 'list' && row.icon ? row.icon : 'folder-closed'),
     [remove, setRemove] = useState(intent === 'delete'),
     [error, setError] = useState('')
@@ -2765,44 +2765,6 @@ function CollectionDialog({
         className="fields"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (defaultListId) {
-            const id = crypto.randomUUID()
-            const listSections = Object.values(workspace).filter(
-              (item): item is Section => item.kind === 'section' && item.listId === defaultListId,
-            )
-            const firstOrder = listSections.length ? Math.min(...listSections.map(s => s.order)) - 1 : undefined
-            const unsectioned = Object.values(workspace).filter(
-              (item): item is Task => item.kind === 'task' && item.listId === defaultListId && item.sectionId === null,
-            )
-            const createSection = {
-              action: 'create' as const,
-              kind: 'section' as const,
-              id,
-              values: {
-                title,
-                listId: defaultListId,
-                ...(firstOrder !== undefined ? { order: firstOrder } : {}),
-              },
-            }
-            const ok = unsectioned.length > 0
-              ? await save({
-                action: 'batch',
-                id,
-                commands: [
-                  createSection,
-                  ...unsectioned.slice(0, 499).map(task => ({
-                    action: 'edit' as const,
-                    kind: 'task' as const,
-                    id: task.id,
-                    values: { sectionId: id },
-                  })),
-                ],
-              })
-              : await save(createSection)
-            if (ok) close()
-            else setError('未能保存，请检查名称或列表。')
-            return
-          }
           const id = row?.id ?? crypto.randomUUID()
           if (
             await save({

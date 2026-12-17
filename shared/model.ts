@@ -423,6 +423,28 @@ export function validateWorkspace(w: Workspace) {
     }
   }
 }
+export function defaultSectionId(listId: string) {
+  return v5('default-section', listId)
+}
+
+function ensureListSection(w: Workspace, listId: string, seedId: string): string {
+  const existing = Object.values(w)
+    .filter((e): e is Section => e.kind === 'section' && e.listId === listId)
+    .sort((a, b) => a.order - b.order)[0]
+  if (existing) return existing.id
+  const primary = defaultSectionId(listId)
+  const secId = w[primary] ? v5('default-section:' + seedId, listId) : primary
+  const order = Math.max(0, ...Object.values(w).map((r) => r.order)) + 1
+  w[secId] = sectionSchema.strict().parse({
+    id: secId,
+    kind: 'section',
+    listId,
+    title: '事项',
+    order,
+  })
+  return secId
+}
+
 export function execute(
   current: Workspace,
   cmd: Command,
@@ -455,16 +477,25 @@ export function execute(
       order: Math.max(0, ...Object.values(w).map((r) => r.order)) + 1,
       ...v,
     }
-    if (cmd.kind === 'list')
+    if (cmd.kind === 'list') {
       w[cmd.id] = listSchema
         .strict()
         .parse({ ...common, kind: 'list', inbox: false })
+      ensureListSection(w, cmd.id, cmd.id)
+    }
     if (cmd.kind === 'section')
       w[cmd.id] = sectionSchema.strict().parse({ ...common, kind: 'section' })
     if (cmd.kind === 'task') {
       const p = typeof v.parentId === 'string' ? w[v.parentId] : undefined
+      const targetListId = p?.kind === 'task' ? p.listId : typeof v.listId === 'string' ? v.listId : ''
+      const explicitSection = p?.kind === 'task' ? p.sectionId : v.sectionId
+      const resolvedSectionId =
+        explicitSection === undefined || explicitSection === null
+          ? w[targetListId]?.kind === 'list'
+            ? ensureListSection(w, targetListId, cmd.id)
+            : null
+          : explicitSection
       w[cmd.id] = taskSchema.strict().parse({
-        sectionId: null,
         parentId: null,
         notes: '',
         due: null,
@@ -480,8 +511,9 @@ export function execute(
         previousId: null,
         ...common,
         ...(p?.kind === 'task'
-          ? { listId: p.listId, sectionId: p.sectionId }
+          ? { listId: p.listId }
           : {}),
+        sectionId: resolvedSectionId,
         kind: 'task',
       })
     }
@@ -521,6 +553,12 @@ export function execute(
           v.sectionId = p.sectionId
         }
         const next = taskSchema.strict().parse({ ...row, ...v })
+        if (
+          (next.sectionId === null || (v.listId !== undefined && v.listId !== row.listId && v.sectionId === undefined)) &&
+          w[next.listId]?.kind === 'list'
+        ) {
+          next.sectionId = ensureListSection(w, next.listId, row.id)
+        }
         if (
           ('due' in v && v.due !== row.due) ||
           ('repeat' in v && v.repeat !== row.repeat)

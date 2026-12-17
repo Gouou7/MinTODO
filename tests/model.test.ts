@@ -112,7 +112,7 @@ test('monthly series preserves month-end anchor, timezone and subtree; retrying 
         first.changes,
       ),
     ).length,
-    3,
+    4,
   )
   s.run({ action: 'toggle', id: c, completed: false })
   s.run({ action: 'toggle', id: c, completed: true })

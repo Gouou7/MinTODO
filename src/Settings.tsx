@@ -532,6 +532,8 @@ export function Settings({
                           label={t('显示已完成任务')}
                           value={resolveCompletedVisibility(preferences.showCompleted)}
                           options={{
+                            '1d': t('最近 1 天'),
+                            '3d': t('最近 3 天'),
                             '7d': t('最近 7 天'),
                             '30d': t('最近 30 天'),
                             all: t('全部'),

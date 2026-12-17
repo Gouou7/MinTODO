@@ -171,7 +171,7 @@ test('accounts, devices, conflict detection, durable alarms, backup and restorat
       ).statusCode,
       403,
     )
-    const inbox = Object.keys(workspace(db, uid))[0],
+    const inbox = Object.values(workspace(db, uid)).find(e => e.kind === 'list')!.id,
       id = randomUUID()
     const prep = (c: Input) =>
       prepare(workspace(db, uid), c, head(db, uid)).mutation
@@ -282,7 +282,7 @@ test('two devices completing a recurring tree converge on one next occurrence', 
       payload: { username: 'Tester', secret: '1'.repeat(64) },
     })
     const uid = reply.json().user.id,
-      listId = Object.keys(workspace(db, uid))[0],
+      listId = Object.values(workspace(db, uid)).find(e => e.kind === 'list')!.id,
       parent = randomUUID(),
       left = randomUUID(),
       right = randomUUID()
@@ -379,7 +379,7 @@ test('expired unremembered devices are hidden and MCP validates zone & returns r
     })
     assert.equal(badZone.json().result.isError, true)
 
-    const inbox = Object.keys(workspace(db, uid))[0]
+    const inbox = Object.values(workspace(db, uid)).find(e => e.kind === 'list')!.id
     const opId = randomUUID()
     const created = await mcpCall('tools/call', {
       name: 'change_item',
@@ -550,7 +550,7 @@ test('MCP supports write_safe scope, annotations, batch/skip/trash/template/agen
     const uid = reg.json().user.id
     const cookies = reg.cookies.map((c) => c.name + '=' + c.value).join('; ')
     const authHeaders = { host, origin, cookie: cookies, 'x-mintodo-account': uid }
-    const inbox = Object.keys(workspace(db, uid))[0]
+    const inbox = Object.values(workspace(db, uid)).find(e => e.kind === 'list')!.id
 
     // Save preference timeZone and a template
     const templateId = randomUUID()

@@ -1663,10 +1663,12 @@
 }
 .canvas.is-empty { padding-block: 16px; }
 
-.sync-trigger.is-warning {
+.sync-trigger.is-warning,
+.button.sync-trigger.is-warning:hover:not(:disabled) {
   color: var(--warning-text);
 }
-.sync-trigger.is-error {
+.sync-trigger.is-error,
+.button.sync-trigger.is-error:hover:not(:disabled) {
   color: var(--danger);
 }
 .sync-trigger.is-syncing svg,

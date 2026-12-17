@@ -4,7 +4,7 @@ import { prioritySchema, zoneSchema } from './model.ts'
 export const startView = z.enum(['inbox', 'today', 'last'])
 export const trashRetention = z.enum(['7d', '30d', '365d', 'forever', 'off'])
 export type TrashRetention = z.infer<typeof trashRetention>
-export const completedVisibility = z.enum(['7d', '30d', 'all', 'off'])
+export const completedVisibility = z.enum(['1d', '3d', '7d', '30d', 'all', 'off'])
 export type CompletedVisibility = z.infer<typeof completedVisibility>
 export const showCompletedSetting = z.union([z.boolean(), completedVisibility])
 export type ShowCompletedSetting = z.infer<typeof showCompletedSetting>

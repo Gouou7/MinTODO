@@ -5,6 +5,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import {
   ancestors,
   checkGuards,
+  defaultSectionId,
   diff,
   DomainError,
   execute,
@@ -12,7 +13,7 @@ import {
   progress,
   subtree,
 } from '../shared/model.ts'
-import type { Delta, Entity, Mutation, Workspace } from '../shared/model.ts'
+import type { Delta, Entity, List, Mutation, Section, Task, Workspace } from '../shared/model.ts'
 import { completionDelta, type CompletionTimes } from '../shared/completions.ts'
 import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences, type TrashRetention } from '../shared/preferences.ts'
 
@@ -25,7 +26,7 @@ export function openStore(file: string) {
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
   )
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-  if (version > 9) {
+  if (version > 10) {
     db.close()
     throw new Error('数据库版本高于当前程序支持的版本')
   }
@@ -96,6 +97,44 @@ export function openStore(file: string) {
     ALTER TABLE devices ADD COLUMN logged_out_at INTEGER;
     PRAGMA user_version=9;
     COMMIT;`)
+  if (version < 10) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const users = db.prepare('SELECT id FROM users').all() as Array<{ id: string }>
+      const selectObjects = db.prepare('SELECT id, data FROM objects WHERE uid=?')
+      const insertObject = db.prepare('INSERT INTO objects VALUES(?,?,?)')
+      const updateObject = db.prepare('UPDATE objects SET data=? WHERE uid=? AND id=?')
+      for (const { id: uid } of users) {
+        const rows = selectObjects.all(uid) as Array<{ id: string; data: string }>
+        const entities = rows.map(r => JSON.parse(r.data) as Entity)
+        const byId = new Map(entities.map(e => [e.id, e]))
+        const lists = entities.filter((e): e is List => e.kind === 'list')
+        for (const list of lists) {
+          const listSections = entities
+            .filter((e): e is Section => e.kind === 'section' && e.listId === list.id)
+            .sort((a, b) => a.order - b.order)
+          const unsectioned = entities.filter(
+            (e): e is Task => e.kind === 'task' && e.listId === list.id && e.sectionId === null,
+          )
+          if (unsectioned.length === 0 && listSections.length > 0) continue
+          const primaryId = defaultSectionId(list.id)
+          const secId = byId.has(primaryId) ? randomUUID() : primaryId
+          const order = listSections.length ? listSections[0].order - 1 : list.order
+          const sec: Section = { id: secId, kind: 'section', listId: list.id, title: '事项', order }
+          byId.set(sec.id, sec)
+          insertObject.run(uid, sec.id, JSON.stringify(sec))
+          for (const task of unsectioned) {
+            const next = { ...task, sectionId: sec.id }
+            updateObject.run(JSON.stringify(next), uid, task.id)
+          }
+        }
+      }
+      db.exec('UPDATE users SET pruned_through = COALESCE((SELECT MAX(seq) FROM revisions WHERE uid = users.id), 0); PRAGMA user_version=10; COMMIT;')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
   return db
 }
 export type DB = DatabaseSync
@@ -216,10 +255,22 @@ export function initialize(db: DB, uid: string) {
     inbox: true,
     order: 0,
   }
+  const defaultSection: Entity = {
+    kind: 'section',
+    id: defaultSectionId(inbox.id),
+    listId: inbox.id,
+    title: '事项',
+    order: 1,
+  }
   db.prepare('INSERT INTO objects VALUES(?,?,?)').run(
     uid,
     inbox.id,
     JSON.stringify(inbox),
+  )
+  db.prepare('INSERT INTO objects VALUES(?,?,?)').run(
+    uid,
+    defaultSection.id,
+    JSON.stringify(defaultSection),
   )
   invalidateWorkspaceCache(db, uid)
 }

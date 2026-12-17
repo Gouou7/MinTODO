@@ -62,7 +62,7 @@ test('persistent reminder delivery, retries, reschedule, re-subscribe, cancellat
           .mutation,
       )
     const task = randomUUID(),
-      listId = Object.keys(workspace(service.db, uid))[0]
+      listId = Object.values(workspace(service.db, uid)).find(e => e.kind === 'list')!.id
     const due = new Date().toISOString()
     run({
       action: 'create',

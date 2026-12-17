@@ -5,6 +5,12 @@ type Destination =
   | { kind: 'relative'; id: string; side: 'before' | 'after' }
   | { kind: 'inside'; id: string }
 
+function firstSectionId(workspace: Workspace, listId: string): string | null {
+  return entries(workspace)
+    .filter(e => e.kind === 'section' && e.listId === listId)
+    .sort((a, b) => a.order - b.order)[0]?.id ?? null
+}
+
 export function dropCommand(
   workspace: Workspace,
   pinned: ReadonlySet<string>,
@@ -19,7 +25,11 @@ export function dropCommand(
   if (item.kind === 'task') {
     if (destination.kind === 'relative' && target.kind !== 'task') return null
     const listId = target.kind === 'list' ? target.id : target.listId
-    const sectionId = target.kind === 'task' ? target.sectionId : target.kind === 'section' ? target.id : null
+    const sectionId = target.kind === 'task'
+      ? target.sectionId
+      : target.kind === 'section'
+        ? target.id
+        : firstSectionId(workspace, target.id)
     const parentId = target.kind === 'task'
       ? destination.kind === 'inside' ? target.id : target.parentId
       : null
@@ -101,7 +111,11 @@ export function dropBatchCommand(
   if (destination.kind === 'relative' && target.kind !== 'task') return null
 
   const listId = target.kind === 'list' ? target.id : target.listId
-  const sectionId = target.kind === 'task' ? target.sectionId : target.kind === 'section' ? target.id : null
+  const sectionId = target.kind === 'task'
+    ? target.sectionId
+    : target.kind === 'section'
+      ? target.id
+      : firstSectionId(workspace, target.id)
   const parentId = target.kind === 'task'
     ? destination.kind === 'inside' ? target.id : target.parentId
     : null
@@ -208,13 +222,25 @@ export function hitDropTarget(
     return allowed(destination) ? { destination, line: { x: rect.left + 8, y: before ? rect.top : rect.bottom, width: rect.width - 16 } } : null
   }
   if (source.kind === 'section') {
-    const sectionEl = hit.closest<HTMLElement>('[data-sort-section]')
+    const card = hit.closest<HTMLElement>('.task-section')
+    const sectionEl = hit.closest<HTMLElement>('[data-sort-section]') ?? card?.querySelector<HTMLElement>('[data-sort-section]') ?? null
     const sectionId = sectionEl?.dataset.sortSection
     if (sectionEl && sectionId) {
-      const rect = sectionEl.getBoundingClientRect()
+      const box = card ?? sectionEl
+      const rect = box.getBoundingClientRect()
       const before = y < rect.top + rect.height / 2
       const destination = { kind: 'relative', id: sectionId, side: before ? 'before' : 'after' } as const
-      return allowed(destination) ? { destination, line: { x: rect.left + 8, y: before ? rect.top : rect.bottom, width: rect.width - 16 } } : null
+      if (!allowed(destination)) return null
+      const sibling = before ? box.previousElementSibling : box.nextElementSibling
+      const siblingRect = sibling?.classList.contains('task-section') ? sibling.getBoundingClientRect() : null
+      const lineY = before
+        ? (siblingRect && rect.top - siblingRect.bottom >= 0 && rect.top - siblingRect.bottom <= 24
+          ? (siblingRect.bottom + rect.top) / 2
+          : rect.top - 7)
+        : (siblingRect && siblingRect.top - rect.bottom >= 0 && siblingRect.top - rect.bottom <= 24
+          ? (rect.bottom + siblingRect.top) / 2
+          : rect.bottom + 7)
+      return { destination, line: { x: rect.left + 8, y: lineY, width: rect.width - 16 } }
     }
     if (container?.dataset.dropTask) {
       const destination = { kind: 'inside', id: container.dataset.dropTask } as const
