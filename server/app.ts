@@ -1,4 +1,4 @@
-import Fastify from 'fastify'
+import Fastify, { LogController, type FastifyBaseLogger } from 'fastify'
 import cookie from '@fastify/cookie'
 import limit from '@fastify/rate-limit'
 import serve from '@fastify/static'
@@ -27,6 +27,7 @@ import { preferenceChange } from '../shared/preferences.ts'
 import { mcpRoutes } from './mcp.ts'
 import webpush from 'web-push'
 import { notifyNewDeviceLogin, pushService } from './push.ts'
+import { logger, logRequest, requestId, tagMeta, tagReason } from './log.ts'
 
 const mutation = z.object({
   opId: z.string().uuid(),
@@ -44,14 +45,14 @@ export async function createApp(
   file: string,
   schedule = true,
   send?: typeof webpush.sendNotification,
+  customLogger?: FastifyBaseLogger,
 ) {
+  const logInstance = customLogger ?? (schedule ? (logger as FastifyBaseLogger) : undefined)
   const app = Fastify({
-      logger: schedule
-        ? {
-            level: process.env.LOG_LEVEL || 'warn',
-            redact: ['req.headers.authorization', 'req.headers.cookie'],
-          }
-        : false,
+      ...(logInstance ? { loggerInstance: logInstance } : { logger: false }),
+      logController: new LogController({ disableRequestLogging: true }),
+      requestIdHeader: false,
+      genReqId: requestId,
       trustProxy:
         process.env.TRUST_PROXY === 'false'
           ? false
@@ -65,7 +66,7 @@ export async function createApp(
             ],
       bodyLimit: 4 * 1024 * 1024,
     }),
-    db = openStore(file)
+    db = openStore(file, app.log)
   if (
     schedule &&
     (!process.env.VAPID_SUBJECT ||
@@ -77,7 +78,9 @@ export async function createApp(
   }
   await app.register(cookie)
   await app.register(limit, { global: false })
+  app.addHook('onResponse', async (r, p) => logRequest(r, p))
   app.addHook('onRequest', async (r, p) => {
+    p.header('X-Request-Id', r.id)
     p.header('X-Content-Type-Options', 'nosniff')
     if (r.url.startsWith('/api/') || r.url.startsWith('/mcp'))
       p.header('Cache-Control', 'no-store')
@@ -85,14 +88,18 @@ export async function createApp(
       if (
         r.headers['sec-fetch-site'] &&
         r.headers['sec-fetch-site'] !== 'same-origin'
-      )
+      ) {
+        tagMeta(r, { secFetchSite: r.headers['sec-fetch-site'] })
         throw new DomainError('请在 MinTODO 页面内操作', 403)
+      }
       if (r.headers.origin) {
         const expected = URL.parse(
           (isHttps(r) ? 'https' : 'http') + '://' + r.host,
         )?.origin
-        if (r.headers.origin !== expected)
+        if (r.headers.origin !== expected) {
+          tagMeta(r, { origin: r.headers.origin, expected })
           throw new DomainError('请在 MinTODO 页面内操作', 403)
+        }
       }
     }
   })
@@ -103,15 +110,13 @@ export async function createApp(
         : e instanceof z.ZodError
           ? 400
           : (e.statusCode ?? 500)
-    if (code >= 500) r.log.error({ name: e.name }, 'request failed')
-    p.code(code).send({
-      error:
-        code >= 500
-          ? '服务器处理失败'
-          : e instanceof z.ZodError
-            ? e.issues.map((i) => i.path.join('.') + ' ' + i.message).join('，')
-            : e.message,
-    })
+    const message =
+      e instanceof z.ZodError
+        ? e.issues.map((i) => i.path.join('.') + ' ' + i.message).join('，')
+        : e.message
+    if (code >= 500) r.log.error({ err: e }, 'request failed')
+    else tagReason(r, message)
+    p.code(code).send({ error: code >= 500 ? '服务器处理失败' : message })
   })
   authRoutes(app, db, {
     onNewDeviceLogin: (uid, deviceId, deviceSummary) => {
@@ -128,8 +133,10 @@ export async function createApp(
   app.get('/api/health', async () => ({ ok: true }))
   const requireSyncProtocol = (r: { headers: Record<string, string | string[] | undefined> }) => {
     const raw = r.headers['x-mintodo-protocol']
-    const version = Number(Array.isArray(raw) ? raw[0] : raw)
+    const value = Array.isArray(raw) ? raw[0] : raw
+    const version = Number(value)
     if (!Number.isInteger(version) || version < MIN_SYNC_PROTOCOL) {
+      tagMeta(r, { protocol: value ?? 'missing', minProtocol: MIN_SYNC_PROTOCOL })
       throw new DomainError('客户端版本过低，请刷新页面以继续同步', 426)
     }
   }
@@ -250,7 +257,9 @@ export async function createApp(
         p.raw.write(`data: ${JSON.stringify({ cursor })}\n\n`)
       }
     }
+    const openedAt = performance.now()
     sendCursor(head(db, u.id))
+    r.log.debug({ module: 'sse', uid: u.id }, 'event stream opened')
     const unsubscribe = subscribeWorkspace(db, u.id, sendCursor)
     const ping = setInterval(() => {
       if (!p.raw.destroyed && !p.raw.writableEnded) {
@@ -261,6 +270,10 @@ export async function createApp(
     const cleanup = () => {
       clearInterval(ping)
       unsubscribe()
+      r.log.debug(
+        { module: 'sse', uid: u.id, durationMs: Math.round(performance.now() - openedAt) },
+        'event stream closed',
+      )
       sseClosers.delete(cleanup)
       if (!p.raw.destroyed && !p.raw.writableEnded) p.raw.end()
     }
@@ -276,14 +289,26 @@ export async function createApp(
           anchor: z.string().uuid().optional(),
         })
         .parse(r.query)
-    return changesSince(db, u.id, q.since, q.anchor)
+    const res = changesSince(db, u.id, q.since, q.anchor)
+    tagMeta(r, { sync: 'workspace' in res ? 'snapshot' : 'delta', cursor: res.cursor })
+    return res
   })
   app.post(
     '/api/operations',
     { config: { rateLimit: { max: 180, timeWindow: '1 minute' } } },
     async (r) => {
       requireSyncProtocol(r)
-      return mutateAndNotify(db, requireUser(db, r).id, mutation.parse(r.body))
+      const uid = requireUser(db, r).id
+      const body = mutation.parse(r.body)
+      tagMeta(
+        r,
+        body.command.action === 'batch'
+          ? { action: 'batch', count: body.command.commands?.length ?? 0 }
+          : { action: body.command.action, kind: body.command.kind },
+      )
+      const res = mutateAndNotify(db, uid, body)
+      tagMeta(r, { cursor: res.cursor })
+      return res
     },
   )
   mcpRoutes(app, db)
@@ -293,7 +318,7 @@ export async function createApp(
     ? setInterval(() => {
         if (!active)
           active = tick()
-            .catch(() => app.log.error('reminder tick failed'))
+            .catch((err) => app.log.error({ err, module: 'push' }, 'reminder tick failed'))
             .finally(() => {
               active = undefined
             })

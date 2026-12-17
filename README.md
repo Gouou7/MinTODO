@@ -53,6 +53,11 @@ docker compose ps
 | `ALLOW_REGISTRATION` | `false` | 是否开放公开注册；关闭时由管理员在「设置 → 管理员设置」生成激活码添加新用户 |
 | `BACKUP_KEEP` | `14` | 启用 `backup` profile 时的最大备份保留份数 |
 | `BACKUP_INTERVAL_SECONDS` | `86400` | 启用 `backup` profile 时的定时备份间隔（秒） |
+| `LOG_LEVEL` | `info` | 日志级别：`trace`、`debug`、`info`、`warn`、`error`、`fatal`、`silent`；排查问题时可临时设为 `debug` |
+| `LOG_FORMAT` | `pretty` | 日志格式：`pretty` 输出单行可读文本（终端下带颜色）；`json` 输出结构化日志，便于 Loki、ELK 等采集 |
+
+> [!TIP]
+> 使用 `docker compose logs -f mintodo` 查看日志。每个 API 请求输出一行（方法、路径、状态码、耗时、用户 ID、客户端 IP 及失败原因），并带有请求 ID；该 ID 会通过 `X-Request-Id` 响应头返回，反向代理传入合法的 `X-Request-Id` 时沿用其值，便于串联代理与应用日志。URL 中的令牌等敏感参数会自动脱敏。
 
 ### 2. 配置 HTTPS 反向代理
 

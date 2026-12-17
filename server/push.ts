@@ -5,6 +5,12 @@ import type { DB } from './store.ts'
 import { DomainError } from '../shared/model.ts'
 import { cleanupExpired, requireUser, session, digest } from './auth.ts'
 
+/** 推送失败原因：优先取推送服务返回的响应体，其次是网络错误信息（如 DNS、超时）。 */
+function pushReason(e: unknown) {
+  const body = (e as { body?: unknown }).body
+  const text = typeof body === 'string' && body.trim() ? body.trim() : e instanceof Error ? e.message : String(e)
+  return text.slice(0, 300)
+}
 function validEndpoint(s: string) {
   try {
     const u = new URL(s)
@@ -154,7 +160,7 @@ export function pushService(
           expired++
           continue
         }
-        app.log.warn({ status, device }, 'test push notification failed')
+        app.log.warn({ module: 'push', status, device, reason: pushReason(e) }, 'test push notification failed')
       }
     }
     if (delivered > 0) return { ok: true, delivered, sentAt }
@@ -182,7 +188,7 @@ export function pushService(
         testTimers.delete(timer)
         void sendTestNotification(u.id, u.device).catch((e) => {
           app.log.warn(
-            { err: e instanceof Error ? e.message : String(e), device: u.device },
+            { module: 'push', reason: pushReason(e), device: u.device },
             'delayed test push notification failed',
           )
         })
@@ -241,6 +247,7 @@ export function pushService(
             },
           )
           sent = 1
+          app.log.debug({ module: 'push', uid: row.uid, task: row.task, due: row.due }, 'reminder delivered')
         } catch (e) {
           const status = (e as { statusCode?: number }).statusCode
           if (status === 404 || status === 410) {
@@ -250,7 +257,7 @@ export function pushService(
             continue
           }
           app.log.warn(
-            { status, task: row.task, attempt: Number(row.attempts) + 1 },
+            { module: 'push', status, task: row.task, attempt: Number(row.attempts) + 1, reason: pushReason(e) },
             'push notification delivery failed',
           )
         }
@@ -324,7 +331,7 @@ export async function notifyNewDeviceLogin(
           db.prepare('DELETE FROM subscriptions WHERE endpoint=?').run(row.endpoint)
           return
         }
-        app.log.warn({ status, uid }, 'new device login push failed')
+        app.log.warn({ module: 'push', status, uid, reason: pushReason(e) }, 'new device login push failed')
       }
     }),
   )

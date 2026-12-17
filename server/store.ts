@@ -17,7 +17,10 @@ import type { Delta, Entity, List, Mutation, Section, Task, Workspace } from '..
 import { completionDelta, type CompletionTimes } from '../shared/completions.ts'
 import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences, type TrashRetention } from '../shared/preferences.ts'
 
-export function openStore(file: string) {
+export function openStore(
+  file: string,
+  log?: { info(o: object, msg: string): void; error(o: object, msg: string): void },
+) {
   if (file !== ':memory:')
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(file)
@@ -26,10 +29,13 @@ export function openStore(file: string) {
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
   )
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-  if (version > 10) {
+  if (version > 11) {
     db.close()
+    log?.error({ module: 'store', file, version, supported: 10 }, 'database schema is newer than this build')
     throw new Error('数据库版本高于当前程序支持的版本')
   }
+  if (version < 10)
+    log?.info({ module: 'store', file, from: version, to: 10 }, version === 0 ? 'initializing database' : 'migrating database')
   if (version === 0)
     db.exec(`
     BEGIN IMMEDIATE;
@@ -130,6 +136,24 @@ export function openStore(file: string) {
         }
       }
       db.exec('UPDATE users SET pruned_through = COALESCE((SELECT MAX(seq) FROM revisions WHERE uid = users.id), 0); PRAGMA user_version=10; COMMIT;')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
+  log?.info({ module: 'store', file, schema: 10 }, 'database ready')
+  if (version < 11) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const users = db.prepare('SELECT id, head FROM users').all() as Array<{ id: string; head: number }>
+      const insertRev = db.prepare('INSERT INTO revisions(uid, seq, op, request, changes, completion_before) VALUES(?,?,?,?,?,?)')
+      const updateUser = db.prepare('UPDATE users SET head=?, pruned_through=? WHERE id=?')
+      for (const u of users) {
+        const nextSeq = Number(u.head) + 1
+        insertRev.run(u.id, nextSeq, randomUUID(), '{}', '[]', '{}')
+        updateUser.run(nextSeq, nextSeq, u.id)
+      }
+      db.exec('PRAGMA user_version=11; COMMIT;')
     } catch (err) {
       db.exec('ROLLBACK')
       throw err
@@ -321,6 +345,23 @@ export function changesSince(
   return { cursor, anchor, updates: Object.fromEntries(updates), completionTimes: completionTimes(db, uid, since) }
 }
 export function receipt(db: DB, uid: string, op: string) {
+  if (version < 11) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const users = db.prepare('SELECT id, head FROM users').all() as Array<{ id: string; head: number }>
+      const insertRev = db.prepare('INSERT INTO revisions(uid, seq, op, request, changes, completion_before) VALUES(?,?,?,?,?,?)')
+      const updateUser = db.prepare('UPDATE users SET head=?, pruned_through=? WHERE id=?')
+      for (const u of users) {
+        const nextSeq = Number(u.head) + 1
+        insertRev.run(u.id, nextSeq, randomUUID(), '{}', '[]', '{}')
+        updateUser.run(nextSeq, nextSeq, u.id)
+      }
+      db.exec('PRAGMA user_version=11; COMMIT;')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
   return db
     .prepare('SELECT seq,request,changes,completion_before FROM revisions WHERE uid=? AND op=?')
     .get(uid, op)
@@ -539,11 +580,45 @@ function liveTrashFilter(retention: TrashRetention) {
 export function trashEntry(db: DB, uid: string, op: string) {
   const retention = preferences(db, uid).trashRetention ?? '30d'
   if (retention === 'off') return undefined
+  if (version < 11) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const users = db.prepare('SELECT id, head FROM users').all() as Array<{ id: string; head: number }>
+      const insertRev = db.prepare('INSERT INTO revisions(uid, seq, op, request, changes, completion_before) VALUES(?,?,?,?,?,?)')
+      const updateUser = db.prepare('UPDATE users SET head=?, pruned_through=? WHERE id=?')
+      for (const u of users) {
+        const nextSeq = Number(u.head) + 1
+        insertRev.run(u.id, nextSeq, randomUUID(), '{}', '[]', '{}')
+        updateUser.run(nextSeq, nextSeq, u.id)
+      }
+      db.exec('PRAGMA user_version=11; COMMIT;')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
   return db.prepare('SELECT 1 FROM trash WHERE uid=? AND op=? AND ' + liveTrashFilter(retention)).get(uid, op)
 }
 export function trash(db: DB, uid: string) {
   const retention = preferences(db, uid).trashRetention ?? '30d'
   if (retention === 'off') return []
+  if (version < 11) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const users = db.prepare('SELECT id, head FROM users').all() as Array<{ id: string; head: number }>
+      const insertRev = db.prepare('INSERT INTO revisions(uid, seq, op, request, changes, completion_before) VALUES(?,?,?,?,?,?)')
+      const updateUser = db.prepare('UPDATE users SET head=?, pruned_through=? WHERE id=?')
+      for (const u of users) {
+        const nextSeq = Number(u.head) + 1
+        insertRev.run(u.id, nextSeq, randomUUID(), '{}', '[]', '{}')
+        updateUser.run(nextSeq, nextSeq, u.id)
+      }
+      db.exec('PRAGMA user_version=11; COMMIT;')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
   return db.prepare(`SELECT trash.op,deleted_at,changes FROM trash
     JOIN revisions ON revisions.uid=trash.uid AND revisions.op=trash.op
     WHERE trash.uid=? AND ${liveTrashFilter(retention)} ORDER BY deleted_at DESC`).all(uid).map(row => {

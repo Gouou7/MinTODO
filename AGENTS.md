@@ -54,6 +54,7 @@ pnpm test          # 串行运行单元测试与服务测试
 - **MCP 幂等性与权限边界**：`server/mcp.ts` 按应用令牌权限（只读 / 读写禁止删除 / 完整读写）开放工具；写入重试沿用同一操作 ID，未指定 `id` 时服务端按操作 ID 确定性派生，调整写入工具时需保留该幂等约定。
 - **完整构建依赖后处理脚本**：`pnpm build` 会在 `vite build` 后执行 `node scripts/shell.mjs` 生成 PWA 相关静态资源；验证生产构建时不要只运行 `vite build`。
 - **串行测试约定**：`pnpm test` 使用 `node --test --test-concurrency=1`，不要并行运行测试文件，以免引发本地文件或 SQLite 资源竞争。
+- **日志约定**：服务端统一使用 `server/log.ts` 的 pino 实例（Fastify 通过 `loggerInstance` 共用），不要使用 `console.*`；模块日志带 `module` 字段，错误用 `{ err }` 传入以保留堆栈，不要记录密码、令牌、恢复密钥或任务内容。框架自带请求日志已关闭，由 `logRequest` 每请求输出一行；`hijack()` 的路由（SSE、MCP）不会触发 `onResponse`，需自行记录。`server/main.ts` 须先加载 `.env` 再动态导入 `log.ts`。测试中 `createApp(file, false)` 不输出日志。
 
 ## 其他要求
 

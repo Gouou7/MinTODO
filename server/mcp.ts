@@ -8,6 +8,7 @@ import { registerReadTools } from './mcp/read.ts'
 import { registerWriteTools } from './mcp/write.ts'
 import { registerResourcesAndPrompts } from './mcp/content.ts'
 import { resolveAppVersion } from './version.ts'
+import { tagMeta } from './log.ts'
 
 const SERVER_VERSION = resolveAppVersion()
 
@@ -16,8 +17,10 @@ export function mcpRoutes(app: FastifyInstance, db: DB) {
     if (r.routeOptions.url !== '/mcp' || r.headers.origin === undefined) return
     const protocol = isHttps(r) ? 'https' : 'http'
     const origin = URL.parse(protocol + '://' + r.host)?.origin
-    if (r.headers.origin !== origin)
+    if (r.headers.origin !== origin) {
+      tagMeta(r, { origin: r.headers.origin, expected: origin })
       throw new DomainError('MCP 请求来源无效', 403)
+    }
   })
   app.post(
     '/mcp',
@@ -38,8 +41,23 @@ export function mcpRoutes(app: FastifyInstance, db: DB) {
       })
       await server.connect(transport)
       p.hijack()
+      const started = performance.now()
+      const calls = (Array.isArray(r.body) ? r.body : [r.body]) as Array<
+        { method?: unknown; params?: { name?: unknown } } | undefined
+      >
       p.raw.once('close', () => {
         void server.close()
+        r.log.info(
+          {
+            module: 'mcp',
+            uid,
+            scope,
+            rpc: calls.map((c) => [c?.method, c?.params?.name].filter((v) => typeof v === 'string').join(':')).join(','),
+            status: p.raw.statusCode,
+            ms: Math.round((performance.now() - started) * 10) / 10,
+          },
+          'POST /mcp',
+        )
       })
       await transport.handleRequest(r.raw, p.raw, r.body)
     },

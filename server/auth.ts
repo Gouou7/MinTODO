@@ -11,6 +11,7 @@ import { atomic, initialize, invalidateWorkspaceCache } from './store.ts'
 import type { DB } from './store.ts'
 import { DomainError } from '../shared/model.ts'
 import { summarizeDeviceLabel } from '../shared/preferences.ts'
+import { tagUser } from './log.ts'
 
 const token = () => randomBytes(32).toString('base64url')
 export const digest = (s: string) =>
@@ -108,6 +109,7 @@ export function session(db: DB, r: FastifyRequest): Session | undefined {
     | Record<string, unknown>
     | undefined
   if (!row) return undefined
+  tagUser(r, String(row.id))
   return {
     ...toIdentity(row),
     device: String(row.device),
@@ -157,6 +159,7 @@ export function appIdentity(db: DB, r: FastifyRequest) {
       )
       .get(digest(value), now)
   if (!row) throw new DomainError('应用令牌无效或已过期', 401)
+  tagUser(r, String(row.uid))
   if (!row.last_used_at || now - Number(row.last_used_at) >= 60_000) {
     db.prepare('UPDATE tokens SET last_used_at=? WHERE id=?').run(now, row.id)
   }
@@ -279,6 +282,11 @@ export function authRoutes(
     if (isNewLogin && options?.onNewDeviceLogin) {
       options.onNewDeviceLogin(uid, device, summarizeDeviceLabel(label))
     }
+    tagUser(r, uid)
+    r.log.info(
+      { module: 'auth', uid, device, newDevice: isNewLogin, client: summarizeDeviceLabel(label) },
+      'signed in',
+    )
     return profileById(db, uid)
   }
   const limit = { config: { rateLimit: { max: 24, timeWindow: '5 minutes' } } }
@@ -452,6 +460,7 @@ export function authRoutes(
         digest(recovery),
       )
       initialize(db, uid)
+      r.log.info({ module: 'auth', uid, username: b.username, role: first ? 'admin' : 'user' }, 'user registered')
       return { user: signIn(r, p, uid, b.remember), recovery }
     })
   })
@@ -464,6 +473,7 @@ export function authRoutes(
     const ok = await matches(b.secret, u ? String(u.password) : dummyHash)
     if (!u || !ok) {
       recordLoginFailure(backoffKey)
+      r.log.warn({ module: 'auth', username: b.username, ip: r.ip }, 'login failed')
       throw new DomainError('用户名或密码错误', 401)
     }
     loginFailures.delete(backoffKey)

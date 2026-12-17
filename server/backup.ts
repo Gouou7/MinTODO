@@ -1,11 +1,23 @@
 import { DatabaseSync, backup } from 'node:sqlite'
-import { closeSync, openSync, unlinkSync } from 'node:fs'
-const target = process.argv[2]
-if (!target) throw new Error('请输入尚未使用的备份文件路径')
-const db = new DatabaseSync(process.env.DB_PATH || 'data/mintodo.sqlite', {
-  readOnly: true,
-})
+import { closeSync, openSync, statSync, unlinkSync } from 'node:fs'
+import { createLogger } from './log.ts'
+
 try {
+  process.loadEnvFile?.()
+} catch {
+  // .env is optional
+}
+const log = createLogger().child({ module: 'backup' })
+const target = process.argv[2]
+if (!target) {
+  log.error('backup target path is required')
+  process.exit(1)
+}
+const source = process.env.DB_PATH || 'data/mintodo.sqlite'
+const started = performance.now()
+let db: DatabaseSync | undefined
+try {
+  db = new DatabaseSync(source, { readOnly: true })
   closeSync(openSync(target, 'wx', 0o600))
   try {
     await backup(db, target)
@@ -18,10 +30,22 @@ try {
     } finally {
       verify.close()
     }
+    log.info(
+      {
+        source,
+        target,
+        bytes: statSync(target).size,
+        ms: Math.round(performance.now() - started),
+      },
+      'backup completed',
+    )
   } catch (error) {
     unlinkSync(target)
     throw error
   }
+} catch (error) {
+  log.error({ err: error, source, target }, 'backup failed')
+  process.exitCode = 1
 } finally {
-  db.close()
+  db?.close()
 }
