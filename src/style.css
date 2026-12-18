@@ -2579,9 +2579,7 @@
   color: var(--muted);
 }
 .detail-crumb-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  display: block;
   color: var(--accent-text);
   padding: 2px 7px;
   border-radius: 6px;
@@ -2608,10 +2606,12 @@
   flex: none;
 }
 .detail-form {
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .detail-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 14px;
   border-radius: 14px;
@@ -2660,6 +2660,9 @@
 }
 .detail-card .detail-title-input:hover {
   background: var(--surface-input-inset);
+}
+.detail-card .detail-title-input:not(:focus) {
+  text-overflow: ellipsis;
 }
 .detail-card .detail-title-input:focus-visible {
   background: var(--surface-input-inset);
