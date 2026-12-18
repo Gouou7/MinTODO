@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "build": "pnpm typecheck && vite build && node scripts/shell.mjs",
     "start": "node server/main.ts",
+    "mcp:check": "node scripts/mcp-check.mjs",
     "test": "node --test --test-concurrency=1 tests/*.test.ts",
     "test:browser": "node tests/browser.mjs",
     "backup": "node server/backup.ts",

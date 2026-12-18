@@ -72,7 +72,7 @@ export function registerResourcesAndPrompts(
           role: 'user',
           content: {
             type: 'text',
-            text: `请调用 agenda 工具${zone ? `（时区 ${zone}）` : ''}查看我的逾期、今日和近期任务，帮我按优先级和依赖关系排出今天的执行计划，并标出可能需要改期或拆分的事项。`,
+            text: `请调用 agenda(detail="compact")${zone ? `（时区 ${zone}）` : ''}查看我的逾期、今日和近期任务，帮我按优先级和依赖关系排出今天的执行计划，并标出可能需要改期或拆分的事项。`,
           },
         },
       ],
@@ -94,7 +94,7 @@ export function registerResourcesAndPrompts(
           role: 'user',
           content: {
             type: 'text',
-            text: `请先调用 agenda${zone ? `（时区 ${zone}）` : ''} 获取当前日期与逾期/近期任务，再结合 search_tasks(view="completed", completedAfter=<7天前日期>, sort="completedAt", includeNotes=false) 帮我做一次周回顾：总结过去一周的完成情况、列出积压逾期任务，并给出下周整理建议。`,
+            text: `请先调用 agenda(detail="compact")${zone ? `（时区 ${zone}）` : ''} 获取当前日期、逾期和近期事项。再用相同时区调用 search_tasks(view="completed", completedAfter=<今天往前 6 天的日期>, sort="completedAt", detail="compact")，按 nextOffset 翻到末页。请总结过去一周的完成情况、列出积压逾期事项，并给出下周整理建议。`,
           },
         },
       ],
@@ -117,7 +117,7 @@ export function registerResourcesAndPrompts(
           role: 'user',
           content: {
             type: 'text',
-            text: `请先调用 lists 确认目标列表${listTitle ? `（优先匹配「${listTitle}」）` : ''}，再把以下内容拆解为清晰的父子任务结构（含合理截止日期与标签），向我确认或直接使用 batch_items 一次性创建：\n\n${text}`,
+            text: `请调用 lists(format="grouped") 查找目标列表和分区${listTitle ? `（优先匹配「${listTitle}」）` : ''}。如果出现同名或目标不明确，请先向我确认。拆解下文，父事项先声明 ref，子事项通过 values.parentRef 引用，在一次 batch_items 中创建。请核对工作日重复事项的首次日期是否符合原意，保留我明确指定的日期。\n\n${text}`,
           },
         },
       ],

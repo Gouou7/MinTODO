@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import {
   ancestors,
+  applyDelta,
   checkGuards,
   defaultSectionId,
   diff,
@@ -356,15 +357,39 @@ export function receipt(db: DB, uid: string, op: string) {
     .prepare('SELECT seq,request,changes,completion_before FROM revisions WHERE uid=? AND op=?')
     .get(uid, op)
 }
-export function mutate(db: DB, uid: string, m: Mutation) {
+
+export function workspaceBeforeRevision(db: DB, uid: string, seq: number, current: Workspace) {
+  const user = db.prepare('SELECT head, pruned_through FROM users WHERE id=?').get(uid)!
+  if (seq <= Number(user.pruned_through)) return undefined
+  const history = db.prepare('SELECT changes FROM revisions WHERE uid=? AND seq>=? ORDER BY seq DESC').all(uid, seq)
+  if (history.length !== Number(user.head) - seq + 1) return undefined
+  return history.reduce((state, row) => applyDelta(state, JSON.parse(String(row.changes)), true), current)
+}
+type RevisionResult = {
+  signature: string
+  build: (state: Workspace, times: CompletionTimes, changes: Delta[]) => Record<string, unknown>
+}
+
+export function revisionResult(request: string, signature: string): Record<string, unknown> | undefined {
+  // Older revisions store only the resolved command hash.
+  if (!request.startsWith('mcp:')) return undefined
+  const prefix = `mcp:${signature}:`
+  if (!request.startsWith(prefix)) throw new DomainError('操作标识已被使用', 409, 'operationId')
+  if (request.length === prefix.length) throw new DomainError('此操作的详细回执已被清除', 410, 'operationId')
+  return JSON.parse(request.slice(prefix.length))
+}
+
+export function mutate(db: DB, uid: string, m: Mutation, result?: RevisionResult) {
   return atomic(db, () => {
     const signature = createHash('sha256')
       .update(JSON.stringify(m.command))
       .digest('hex')
     const saved = receipt(db, uid, m.opId)
     if (saved) {
+      const response = result && revisionResult(String(saved.request), result.signature)
+      if (response) return { cursor: Number(saved.seq), response }
       if (saved.request !== signature)
-        throw new DomainError('操作标识已被使用', 409)
+        throw new DomainError('操作标识已被使用', 409, 'operationId')
       return { cursor: Number(saved.seq) }
     }
     const rev = head(db, uid)
@@ -399,7 +424,8 @@ export function mutate(db: DB, uid: string, m: Mutation) {
     const changes = diff(w, next)
     const now = new Date().toISOString()
     const at = m.occurredAt && m.occurredAt <= now ? m.occurredAt : now
-    const completion = completionDelta(w, next, completionTimes(db, uid), at,
+    const times = completionTimes(db, uid)
+    const completion = completionDelta(w, next, times, at,
       target ? JSON.parse(String(target.completion_before)) : undefined)
     if (m.base < rev && ['toggle', 'remove', 'skip', 'batch'].includes(m.command.action)) {
       const guarded = new Set(m.guards.map((g) => g.id))
@@ -467,11 +493,12 @@ export function mutate(db: DB, uid: string, m: Mutation) {
         db.prepare('INSERT OR REPLACE INTO preferences VALUES(?,?)').run(uid, JSON.stringify(prefs))
       }
     }
+    const response = result?.build(next, { ...times, ...completion.after }, changes)
     db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?,?)').run(
       uid,
       rev + 1,
       m.opId,
-      signature,
+      response ? `mcp:${result!.signature}:${JSON.stringify(response)}` : signature,
       JSON.stringify(changes),
       JSON.stringify(completion.before),
     )
@@ -496,12 +523,12 @@ export function mutate(db: DB, uid: string, m: Mutation) {
       workspaceCache.set(db, byUser)
     }
     byUser.set(uid, { head: nextCursor, data: next })
-    return { cursor: nextCursor }
+    return { cursor: nextCursor, ...(response ? { response } : {}) }
   })
 }
 
-export function mutateAndNotify(db: DB, uid: string, m: Mutation) {
-  const result = mutate(db, uid, m)
+export function mutateAndNotify(db: DB, uid: string, m: Mutation, response?: RevisionResult) {
+  const result = mutate(db, uid, m, response)
   notifyWorkspace(db, uid, result.cursor)
   return result
 }
@@ -745,7 +772,10 @@ export function purgeTrash(db: DB, uid: string, op: string) {
       .get(uid, op)
     if (rev) {
       db.prepare(
-        "UPDATE revisions SET changes='[]', completion_before='{}' WHERE uid=? AND op=?",
+        `UPDATE revisions SET changes='[]', completion_before='{}',
+          request=CASE WHEN substr(request,1,4)='mcp:'
+            THEN substr(request,1,4+instr(substr(request,5),':')) ELSE request END
+          WHERE uid=? AND op=?`,
       ).run(uid, op)
       db.prepare(
         'UPDATE users SET pruned_through = MAX(pruned_through, ?) WHERE id=?',

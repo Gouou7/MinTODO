@@ -27,11 +27,14 @@ import type { Task } from '../../shared/model.ts'
 import {
   buildAgenda,
   completionDateInZone,
-  describe,
+  describeForRead,
+  detailSchema,
   idSchema,
   readOnlyAnnotations,
   resolveZone,
   summarizeLists,
+  taskFilterShape,
+  taskMatcher,
   toolResult,
 } from './helpers.ts'
 
@@ -40,28 +43,41 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
     'lists',
     {
       description:
-        'List all lists and their sections, including stable IDs and open/total task counts.',
+        'List lists and sections in sort order. List counts include all sections; parents and children each count as a task. Use grouped format to nest sections under their lists. Order values are sort weights, not consecutive positions.',
       annotations: readOnlyAnnotations,
+      inputSchema: { format: z.enum(['flat', 'grouped']).default('flat') },
     },
-    async () => toolResult(summarizeLists(workspace(db, uid))),
+    async ({ format }) => {
+      const items = summarizeLists(workspace(db, uid))
+      if (format === 'flat') return toolResult(items)
+      const sectionsByList = new Map<string, typeof items>()
+      for (const item of items) {
+        if (item.kind !== 'section') continue
+        const sections = sectionsByList.get(item.listId) ?? []
+        sections.push(item)
+        sectionsByList.set(item.listId, sections)
+      }
+      return toolResult({
+        lists: items.filter((item) => item.kind === 'list')
+          .map((item) => ({ ...item, sections: sectionsByList.get(item.id) ?? [] })),
+      })
+    },
   )
 
   server.registerTool(
     'search_tasks',
     {
       description:
-        'Search tasks by text, date, date range, completion date range, overdue status, tag, priority, list, section, parent, repeat, reminder and completion. Defaults to the account time zone. Set includeNotes=false for compact output.',
+        'Search tasks, including filters for list, section, tag, date and progress. Use view=open for all unfinished tasks, including undated tasks. Parent completion is calculated from its leaf tasks. Use detail=compact for summaries. If hasMore is true, pass nextOffset to read the next page.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         text: z.string().optional(),
-        tag: z.string().optional(),
+        ...taskFilterShape,
         priority: prioritySchema.optional(),
-        listId: idSchema.optional(),
-        sectionId: idSchema.optional(),
         parentId: idSchema.optional(),
         topLevelOnly: z.boolean().optional(),
         view: z
-          .enum(['all', 'today', 'scheduled', 'completed'])
+          .enum(['all', 'open', 'today', 'scheduled', 'completed'])
           .default('all'),
         zone: zoneSchema.optional(),
         due: dateSchema.optional(),
@@ -79,33 +95,34 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
           .enum(['order', 'due', 'priority', 'completedAt'])
           .default('order'),
         includeNotes: z.boolean().default(true),
+        detail: detailSchema,
         offset: z.number().int().nonnegative().default(0),
         limit: z.number().int().min(1).max(200).default(50),
       },
     },
     async (b) => {
       const w = workspace(db, uid),
-        times = completionTimes(db, uid),
+        times = b.detail === 'full' || b.sort === 'completedAt' || b.completedAfter || b.completedBefore
+          ? completionTimes(db, uid) : undefined,
         zone = resolveZone(db, uid, w, b.zone),
         now = today(zone)
+      const matches = taskMatcher(b)
       const matched = entries(w)
         .filter((e): e is Task => e.kind === 'task')
+        .filter(matches)
         .filter((t) => {
           const summary = progress(w, t)
           const date = calendarDue(t, zone)
-          const overdueNow = !summary.complete && isOverdue(t, zone, now)
-          const compAt = summary.complete ? (times[t.id] ?? null) : null
-          const compDate = completionDateInZone(compAt, zone)
+          const overdueNow = b.overdue !== undefined && !summary.complete && isOverdue(t, zone, now)
+          const compAt = summary.complete ? (times?.[t.id] ?? null) : null
+          const compDate = b.completedAfter || b.completedBefore ? completionDateInZone(compAt, zone) : null
           return (
             (!b.text ||
               [t.title, t.notes, t.location, ...t.tags]
                 .join(' ')
                 .toLowerCase()
                 .includes(b.text.toLowerCase())) &&
-            (!b.tag || t.tags.includes(b.tag)) &&
             (!b.priority || (t.priority ?? 'none') === b.priority) &&
-            (!b.listId || t.listId === b.listId) &&
-            (!b.sectionId || t.sectionId === b.sectionId) &&
             (!b.parentId || t.parentId === b.parentId) &&
             (!b.topLevelOnly || t.parentId === null) &&
             (!b.due || date === b.due) &&
@@ -123,8 +140,7 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
               (b.view === 'completed'
                 ? summary.complete
                 : !summary.complete &&
-                  !!date &&
-                  (b.view === 'scheduled' || date <= now)))
+                  (b.view === 'open' || (!!date && (b.view === 'scheduled' || date <= now)))))
           )
         })
 
@@ -146,17 +162,22 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
         )
       } else if (b.sort === 'completedAt') {
         matched.sort((a, c) => {
-          const ca = times[a.id] ?? ''
-          const cc = times[c.id] ?? ''
+          const ca = times?.[a.id] ?? ''
+          const cc = times?.[c.id] ?? ''
           return cc.localeCompare(ca) || a.order - c.order
         })
       }
 
-      const tasks = matched.map((t) => describe(w, t, b.includeNotes, times))
+      const end = b.offset + b.limit
+      const hasMore = end < matched.length
       return toolResult({
-        total: tasks.length,
+        total: matched.length,
+        offset: b.offset,
+        limit: b.limit,
+        hasMore,
+        nextOffset: hasMore ? end : null,
         zone,
-        tasks: tasks.slice(b.offset, b.offset + b.limit),
+        tasks: matched.slice(b.offset, end).map((t) => describeForRead(w, t, b.detail, b.includeNotes, times)),
         cursor: head(db, uid),
       })
     },
@@ -166,17 +187,17 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
     'get_subtree',
     {
       description:
-        'Read a task and all descendants with leaf counts, progress and completion timestamps.',
+        'Read a task and all descendants. The full format includes leaf counts and completion timestamps; detail=compact returns planning fields.',
       annotations: readOnlyAnnotations,
-      inputSchema: { id: idSchema },
+      inputSchema: { id: idSchema, detail: detailSchema, includeNotes: z.boolean().default(true) },
     },
     async (b) => {
       const w = workspace(db, uid),
-        times = completionTimes(db, uid),
+        times = b.detail === 'full' ? completionTimes(db, uid) : undefined,
         t = w[b.id]
       if (t?.kind !== 'task') throw new DomainError('找不到事项', 404)
       return toolResult({
-        tasks: subtree(w, t).map((item) => describe(w, item, true, times)),
+        tasks: subtree(w, t).map((item) => describeForRead(w, item, b.detail, b.includeNotes, times)),
       })
     },
   )
@@ -185,16 +206,18 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
     'agenda',
     {
       description:
-        'Get a structured overview of overdue tasks, tasks due today, upcoming tasks within N days, and list open counts.',
+        'Get overdue, today, and upcoming tasks. Use detail=compact for planning. List counts use the same list, section and tag filters as the task groups, and include undated tasks.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         zone: zoneSchema.optional(),
         days: z.number().int().min(1).max(90).default(7),
         includeNotes: z.boolean().default(false),
+        detail: detailSchema,
+        ...taskFilterShape,
       },
     },
     async (b) =>
-      toolResult(buildAgenda(db, uid, b.zone, b.days, b.includeNotes)),
+      toolResult(buildAgenda(db, uid, b.zone, b.days, b.includeNotes, b.detail, b)),
   )
 
   server.registerTool(

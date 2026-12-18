@@ -32,6 +32,7 @@ export const dateSchema = z
 const zone = zoneSchema
 const date = dateSchema
 export const prioritySchema = z.enum(['none', 'low', 'medium', 'high'])
+export const tagsSchema = z.array(z.string().trim().min(1).max(100)).max(100)
 export type Priority = z.infer<typeof prioritySchema>
 export const priorityRank: Record<Priority, number> = {
   high: 3,
@@ -115,7 +116,7 @@ export const taskSchema = z.object({
     .transform((v) => new Date(v).toISOString())
     .nullable(),
   location: z.string().max(1000),
-  tags: z.array(z.string().trim().min(1).max(100)).max(100),
+  tags: tagsSchema,
   priority: prioritySchema.default('none'),
   repeat: repeatSchema.nullable(),
   done: z.boolean(),
@@ -155,9 +156,11 @@ export type Mutation = {
 }
 export class DomainError extends Error {
   status: number
-  constructor(message: string, status = 400) {
+  readonly field?: string
+  constructor(message: string, status = 400, field?: string) {
     super(message)
     this.status = status
+    this.field = field
   }
 }
 export const equal = (a: unknown, b: unknown) =>
@@ -409,16 +412,16 @@ function nextOccurrence(w: Workspace, root: Task, skip = false) {
 export function validateWorkspace(w: Workspace) {
   for (const row of Object.values(w)) {
     if (row.kind === 'list') continue
-    if (w[row.listId]?.kind !== 'list') throw new DomainError('列表不存在')
+    if (w[row.listId]?.kind !== 'list') throw new DomainError('列表不存在', 400, 'listId')
     if (row.kind === 'section') continue
     const section = row.sectionId ? w[row.sectionId] : null
     if (
       row.sectionId &&
       (section?.kind !== 'section' || section.listId !== row.listId)
     )
-      throw new DomainError('分区不属于该列表')
+      throw new DomainError('分区不属于该列表', 400, 'sectionId')
     if ((row.repeat || row.time) && !row.due)
-      throw new DomainError('设置时间或重复前，请选择截止日期')
+      throw new DomainError('设置时间或重复前，请选择截止日期', 400, 'due')
     let cycle: Task = row,
       repeats = Number(!!row.repeat)
     const seen = new Set([row.id])
@@ -429,8 +432,8 @@ export function validateWorkspace(w: Workspace) {
         p.listId !== row.listId ||
         p.sectionId !== row.sectionId
       )
-        throw new DomainError('请选择同列表、同分区的父事项')
-      if (seen.has(p.id)) throw new DomainError('不能移入自己的子事项')
+        throw new DomainError('请选择同列表、同分区的父事项', 400, 'parentId')
+      if (seen.has(p.id)) throw new DomainError('不能移入自己的子事项', 400, 'parentId')
       if (p.repeat && ++repeats > 1)
         throw new DomainError('每条分支只能设置一个重复周期')
       seen.add(p.id)
@@ -467,8 +470,45 @@ export function execute(
 ): Workspace {
   if (cmd.action === 'batch') {
     if (!cmd.commands?.length) throw new DomainError('没有可执行的批量操作')
-    return cmd.commands.reduce((workspace, command) => execute(workspace, command), current)
+    const batch = startBatch(current)
+    for (const command of cmd.commands) batch.apply(command)
+    return batch.finish()
   }
+  return executeItem(current, cmd, undo)
+}
+
+export function startBatch(initial: Workspace) {
+  const deferred = new Set<string>()
+  let current = initial
+  return {
+    apply(command: Command) {
+      const next = executeItem(current, command, undefined, (task) => {
+        if (command.action === 'create' && command.completed) deferred.add(task.id)
+        return deferred.has(task.id)
+      })
+      current = next
+      return current
+    },
+    finish() {
+      if (!deferred.size) return current
+      const result = { ...current }
+      for (const id of deferred) {
+        const task = result[id]
+        if (task?.kind !== 'task' || !task.repeat || !progress(result, task).complete) continue
+        nextOccurrence(result, task)
+        indices.delete(result)
+      }
+      return result
+    },
+  }
+}
+
+function executeItem(
+  current: Workspace,
+  cmd: Command,
+  undo?: Delta[],
+  deferOccurrence?: (task: Task) => boolean,
+): Workspace {
   let w = { ...current }
   const row = w[cmd.id],
     v = { ...cmd.values }
@@ -476,6 +516,9 @@ export function execute(
     ['kind', 'id', 'inbox', 'done', 'anchor', 'previousId'].some((k) => k in v)
   )
     throw new DomainError('字段不可直接修改')
+  if (cmd.completed !== undefined && cmd.action !== 'toggle' &&
+      !(cmd.action === 'create' && cmd.kind === 'task'))
+    throw new DomainError('只有创建事项和 toggle 支持 completed', 400, 'completed')
   if (cmd.action === 'undo') {
     if (!undo) throw new DomainError('找不到可撤销操作', 404)
     checkGuards(
@@ -521,7 +564,7 @@ export function execute(
         tags: [],
         priority: 'none',
         repeat: null,
-        done: false,
+        done: cmd.completed ?? false,
         anchor: null,
         previousId: null,
         ...common,
@@ -533,7 +576,7 @@ export function execute(
       })
     }
   } else {
-    if (!row) throw new DomainError('事项或列表已被移除', 404)
+    if (!row) throw new DomainError('事项或列表已被移除', 404, 'id')
     if (cmd.action === 'remove') {
       if (row.kind === 'list' && row.inbox)
         throw new DomainError('收件箱需要保留')
@@ -591,8 +634,9 @@ export function execute(
         throw new DomainError('此事项已有下一期，请在下一期执行跳过操作')
       nextOccurrence(w, row, true)
     } else if (cmd.action === 'toggle') {
-      if (row.kind !== 'task' || typeof cmd.completed !== 'boolean')
-        throw new DomainError('请选择事项完成状态')
+      if (row.kind !== 'task') throw new DomainError('只能设置事项的完成状态', 400, 'id')
+      if (typeof cmd.completed !== 'boolean')
+        throw new DomainError('请选择事项完成状态', 400, 'completed')
       const tree = subtree(w, row)
       for (const t of tree) w[t.id] = { ...t, done: cmd.completed }
     }
@@ -604,11 +648,13 @@ export function execute(
       (t): t is Task =>
         t.kind === 'task' &&
         !!t.repeat &&
-        current[t.id]?.kind === 'task' &&
-        !progress(current, current[t.id] as Task).complete &&
+        (current[t.id]?.kind === 'task'
+          ? !progress(current, current[t.id] as Task).complete
+          : cmd.action === 'create' && t.id === cmd.id && cmd.completed === true) &&
         progress(w, t).complete,
     )
     for (const t of completed) {
+      if (deferOccurrence?.(t)) continue
       nextOccurrence(w, t)
       indices.delete(w)
     }

@@ -5,7 +5,6 @@ import { z } from 'zod'
 import type { DB } from '../store.ts'
 import {
   changePreferences,
-  completionTimes,
   preferences,
   receipt,
   trashEntry,
@@ -15,24 +14,21 @@ import {
   commandSchema,
   dateSchema,
   DomainError,
-  execute,
   prioritySchema,
   subtree,
   today,
   zoneSchema,
 } from '../../shared/model.ts'
-import type { Delta, Task } from '../../shared/model.ts'
+import type { Delta } from '../../shared/model.ts'
 import { preferenceChange, type TaskTemplate } from '../../shared/preferences.ts'
 import {
-  computeRelativeOrder,
-  describe,
+  commitMcpMutation,
   deterministicId,
-  executeMutation,
   idSchema,
   resolveZone,
   toolResult,
-  valuesSchema,
 } from './helpers.ts'
+import { registerItemTools } from './items.ts'
 
 const templateItemInput = z
   .object({
@@ -56,195 +52,7 @@ export function registerWriteTools(
   uid: string,
   allowDelete: boolean,
 ) {
-  const singleActionSchema = allowDelete
-    ? z.enum(['create', 'edit', 'remove', 'toggle', 'skip'])
-    : z.enum(['create', 'edit', 'toggle', 'skip'])
-
-  server.registerTool(
-    'change_item',
-    {
-      description: allowDelete
-        ? 'Create, edit, remove, toggle or skip a task, list or section. Supply a stable operationId (UUID) for idempotent retries. For create, id may be omitted (derived deterministically from operationId when supplied). Task creation requires title and listId or parentId. Edit parentId/listId/sectionId to move (moving a subtask to another list or section requires setting parentId: null or a parentId in the destination). Use order or beforeId/afterId to sort. Null clears optional values. Toggle sets completed on the subtree. Skip advances a recurring task without completing it.'
-        : 'Create, edit, toggle or skip a task, list or section (delete is disabled for this token). Supply a stable operationId (UUID) for idempotent retries. For create, id may be omitted (derived deterministically from operationId when supplied). Task creation requires title and listId or parentId. Edit parentId/listId/sectionId to move (moving a subtask to another list or section requires setting parentId: null or a parentId in the destination). Use order or beforeId/afterId to sort. Null clears optional values. Toggle sets completed on the subtree. Skip advances a recurring task without completing it.',
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: allowDelete,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
-      inputSchema: {
-        operationId: idSchema.optional(),
-        baseCursor: z.number().int().nonnegative().optional(),
-        action: singleActionSchema,
-        kind: z.enum(['task', 'list', 'section']).default('task'),
-        id: idSchema.optional(),
-        completed: z.boolean().optional(),
-        beforeId: idSchema.optional(),
-        afterId: idSchema.optional(),
-        values: valuesSchema,
-      },
-    },
-    async ({ operationId, baseCursor, id: itemId, beforeId, afterId, ...input }) => {
-      const resolvedId =
-        itemId ??
-        (input.action === 'create'
-          ? deterministicId(operationId, 'change:0')
-          : undefined)
-      if (!resolvedId) throw new DomainError('请提供目标 ID')
-      let values = { ...input.values }
-      const current = workspace(db, uid)
-      if (
-        input.action === 'create' &&
-        input.kind === 'task' &&
-        values.zone === undefined
-      ) {
-        values = { ...values, zone: resolveZone(db, uid, current) }
-      }
-      if (beforeId || afterId) {
-        if (input.action !== 'create' && input.action !== 'edit') {
-          throw new DomainError('仅 create 或 edit 操作支持 beforeId/afterId')
-        }
-        const computedOrder = computeRelativeOrder(
-          current,
-          input.kind,
-          resolvedId,
-          values,
-          beforeId,
-          afterId,
-        )
-        if (computedOrder !== undefined) values.order = computedOrder
-      }
-      const command = commandSchema.parse({ ...input, values, id: resolvedId })
-      const { opId, res } = executeMutation(
-        db,
-        uid,
-        command,
-        operationId,
-        baseCursor,
-      )
-      const after = workspace(db, uid),
-        times = completionTimes(db, uid),
-        entity = after[resolvedId]
-      const nextOccurrence =
-        command.action === 'toggle' && command.completed === true
-          ? Object.values(after).find(
-              (e): e is Task =>
-                e.kind === 'task' && e.previousId === resolvedId,
-            )
-          : undefined
-      return toolResult({
-        ...res,
-        operationId: opId,
-        id: resolvedId,
-        ...(entity?.kind === 'task'
-          ? { task: describe(after, entity, true, times) }
-          : entity
-            ? { item: entity }
-            : {}),
-        ...(nextOccurrence ? { nextOccurrenceId: nextOccurrence.id } : {}),
-      })
-    },
-  )
-
-  server.registerTool(
-    'batch_items',
-    {
-      description: allowDelete
-        ? 'Atomically apply 1 to 500 item commands (create, edit, remove, toggle, skip) in a single transaction. Supply operationId for idempotent retries (omitted create IDs are derived deterministically from operationId). For hierarchical creates, supply client-generated UUIDs so child tasks can reference parentId. Moving a subtask across lists/sections requires parentId: null. Supports beforeId/afterId for relative ordering.'
-        : 'Atomically apply 1 to 500 item commands (create, edit, toggle, skip; delete disabled for this token) in a single transaction. Supply operationId for idempotent retries (omitted create IDs are derived deterministically from operationId). For hierarchical creates, supply client-generated UUIDs so child tasks can reference parentId. Moving a subtask across lists/sections requires parentId: null. Supports beforeId/afterId for relative ordering.',
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: allowDelete,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
-      inputSchema: {
-        operationId: idSchema.optional(),
-        baseCursor: z.number().int().nonnegative().optional(),
-        commands: z
-          .array(
-            z.object({
-              action: singleActionSchema,
-              kind: z.enum(['task', 'list', 'section']).default('task'),
-              id: idSchema.optional(),
-              completed: z.boolean().optional(),
-              beforeId: idSchema.optional(),
-              afterId: idSchema.optional(),
-              values: valuesSchema,
-            }),
-          )
-          .min(1)
-          .max(500),
-      },
-    },
-    async ({ operationId, baseCursor, commands }) => {
-      const needsZone = commands.some(
-        (cmd) =>
-          cmd.action === 'create' &&
-          cmd.kind === 'task' &&
-          cmd.values.zone === undefined,
-      )
-      const needsOrder = commands.some((cmd) => cmd.beforeId || cmd.afterId)
-      let sim = workspace(db, uid)
-      const defaultZone = needsZone ? resolveZone(db, uid, sim) : undefined
-      const resolvedCommands = commands.map((cmd, index) => {
-        const { beforeId, afterId, ...rest } = cmd
-        const resolvedId =
-          rest.id ??
-          (rest.action === 'create'
-            ? deterministicId(operationId, `batch:${index}`)
-            : undefined)
-        if (!resolvedId) throw new DomainError('请为非创建操作提供目标 ID')
-        const values =
-          rest.action === 'create' &&
-          rest.kind === 'task' &&
-          rest.values.zone === undefined &&
-          defaultZone
-            ? { ...rest.values, zone: defaultZone }
-            : { ...rest.values }
-        if (beforeId || afterId) {
-          if (rest.action !== 'create' && rest.action !== 'edit') {
-            throw new DomainError('仅 create 或 edit 操作支持 beforeId/afterId')
-          }
-          const computedOrder = computeRelativeOrder(
-            sim,
-            rest.kind,
-            resolvedId,
-            values,
-            beforeId,
-            afterId,
-          )
-          if (computedOrder !== undefined) values.order = computedOrder
-        }
-        const resolved = { ...rest, values, id: resolvedId }
-        if (needsOrder) {
-          sim = execute(sim, commandSchema.parse(resolved))
-        }
-        return resolved
-      })
-      const batchId = resolvedCommands[0].id
-      const command = commandSchema.parse({
-        action: 'batch',
-        id: batchId,
-        kind: 'task',
-        values: {},
-        commands: resolvedCommands,
-      })
-      const { opId, res } = executeMutation(
-        db,
-        uid,
-        command,
-        operationId,
-        baseCursor,
-      )
-      return toolResult({
-        ...res,
-        operationId: opId,
-        count: resolvedCommands.length,
-        ids: resolvedCommands.map((c) => c.id),
-      })
-    },
-  )
+  registerItemTools(server, db, uid, allowDelete)
 
   server.registerTool(
     'create_from_template',
@@ -267,20 +75,12 @@ export function registerWriteTools(
         zone: zoneSchema.optional(),
       },
     },
-    async ({
-      operationId,
-      baseCursor,
-      templateId,
-      listId,
-      sectionId,
-      startDate,
-      zone: requestedZone,
-    }) => {
+    async (request) => commitMcpMutation(db, uid, 'create_from_template', request, (w, _legacy, operationId) => {
+      const { templateId, listId, sectionId, startDate, zone: requestedZone } = request
       const tpl = (preferences(db, uid).templates ?? []).find(
         (t) => t.id === templateId,
       )
       if (!tpl) throw new DomainError('找不到指定模板', 404)
-      const w = workspace(db, uid)
       const zone = resolveZone(db, uid, w, requestedZone)
       const anchorDate = Temporal.PlainDate.from(startDate ?? today(zone))
       const ids = tpl.items.map((_, i) =>
@@ -315,21 +115,11 @@ export function registerWriteTools(
         values: {},
         commands,
       })
-      const { opId, res } = executeMutation(
-        db,
-        uid,
+      return {
         command,
-        operationId,
-        baseCursor,
-      )
-      return toolResult({
-        ...res,
-        operationId: opId,
-        rootId: ids[0],
-        ids,
-        count: ids.length,
-      })
-    },
+        build: () => ({ rootId: ids[0], ids, count: ids.length }),
+      }
+    }),
   )
 
   server.registerTool(
@@ -458,8 +248,9 @@ export function registerWriteTools(
         targetOpId: idSchema,
       },
     },
-    async ({ operationId, baseCursor, targetOpId }) => {
-      if (!trashEntry(db, uid, targetOpId))
+    async (request) => commitMcpMutation(db, uid, 'restore_trash', request, (_w, legacy) => {
+      const { targetOpId } = request
+      if (!legacy && !trashEntry(db, uid, targetOpId))
         throw new DomainError('找不到可恢复的删除记录', 404)
       const command = commandSchema.parse({
         action: 'undo',
@@ -468,19 +259,8 @@ export function registerWriteTools(
         kind: 'task',
         values: {},
       })
-      const { opId, res } = executeMutation(
-        db,
-        uid,
-        command,
-        operationId,
-        baseCursor,
-      )
-      return toolResult({
-        ...res,
-        operationId: opId,
-        restoredOpId: targetOpId,
-      })
-    },
+      return { command, build: () => ({ restoredOpId: targetOpId }) }
+    }),
   )
 
   server.registerTool(
@@ -501,7 +281,8 @@ export function registerWriteTools(
         targetOpId: idSchema,
       },
     },
-    async ({ operationId, baseCursor, targetOpId }) => {
+    async (request) => {
+      const { targetOpId } = request
       if (!allowDelete) {
         const target = receipt(db, uid, targetOpId)
         if (!target) throw new DomainError('找不到可撤销操作', 404)
@@ -520,18 +301,10 @@ export function registerWriteTools(
         kind: 'task',
         values: {},
       })
-      const { opId, res } = executeMutation(
-        db,
-        uid,
+      return commitMcpMutation(db, uid, 'undo_operation', request, () => ({
         command,
-        operationId,
-        baseCursor,
-      )
-      return toolResult({
-        ...res,
-        operationId: opId,
-        undoneOpId: targetOpId,
-      })
+        build: () => ({ undoneOpId: targetOpId }),
+      }))
     },
   )
 }

@@ -107,6 +107,52 @@ docker compose ps
 
 写入重试请沿用同一个操作 ID（未指定 `id` 时服务端会按操作 ID 确定性派生，避免重复创建）。应用连接会记录最近使用时间，并可随时在设置中单独撤销。
 
+### Codex 配置与连接诊断
+
+在 `~/.codex/config.toml` 中添加以下配置，将地址替换为实际的 MCP 端点。
+
+```toml
+[mcp_servers.mintodo]
+url = "https://todo.example.com/mcp"
+bearer_token_env_var = "MINTODO_TOKEN"
+```
+
+这里填写环境变量名 `MINTODO_TOKEN`，并在启动 Codex 的环境中为它设置应用令牌值。更新环境变量后，请重启 Codex 并开启新会话。[Codex MCP 配置说明](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+
+在装好项目依赖的目录中，将 `MINTODO_MCP_URL` 设为 MCP 端点地址，并设置同一个 `MINTODO_TOKEN`，即可运行只读诊断。
+
+```powershell
+pnpm mcp:check
+```
+
+诊断会检查网络、应用令牌、MCP 初始化、工具发现和只读调用。输出包含工具名称与可用权限，省略令牌和事项内容。
+
+### 常用工具参数
+
+- 总结待办可用 `search_tasks` 的 `{"view":"open","detail":"compact"}`。它包含无日期事项，父事项按叶子进度判断完成。用 `nextOffset` 翻页，直到它为 `null`。分页期间如 `cursor` 变化，可从第一页重查。`agenda` 和 `get_subtree` 同样支持 `detail: "compact"`。
+- `lists` 的 `{"format":"grouped"}` 将分区放在所属清单下。清单计数包含各分区的父项和子项。`order` 是排序权重。将事项排在同级对象前可用 `{"action":"edit","id":"<事项 UUID>","beforeId":"<同级对象 UUID>"}`，排到其后则用 `afterId`。
+- `search_tasks` 和 `agenda` 均支持按 `listId`、`sectionId`、`tag` 包含筛选，以及通过 `excludeListIds`、`excludeSectionIds`、`excludeTags` 排除。任一排除条件命中即排除该事项，日程清单计数也采用这些条件。
+- 创建事项可传顶层 `completed: true`。有子项时按叶子事项计算父项的完成状态，完整的已完成重复子树会生成下一期。`toggle` 必须提供 `completed`，会设置整个子树的完成状态。
+- `due`、`time` 和 `zone` 表示事项本地日历时间。`remindAt` 接受 UTC 或明确的偏移量，例如 `2026-12-19T13:30:00+08:00`。完整结果中的 `remindAt` 为 UTC，`remindAtLocal` 为事项时区下的时间。
+- 编辑时 `tags` 替换整组标签，`addTags` 和 `removeTags` 可以在保留其他标签的情况下增量更新。替换和增量更新不能用于同一条命令。
+
+`batch_items` 示例。正式使用时请将示例中的 `operationId` 替换为本次操作专用的 UUID。临时名称只能引用前序创建命令，同一字段可以改用正式 UUID。
+
+```json
+{
+  "operationId": "c238b480-2d7e-4b1a-8991-e1a9c06bf36a",
+  "resultDetail": "summary",
+  "commands": [
+    { "action": "create", "kind": "list", "ref": "research", "values": { "title": "科研计划" } },
+    { "action": "create", "kind": "section", "ref": "tests", "values": { "listRef": "research", "title": "实验阶段" } },
+    { "action": "create", "ref": "parent", "values": { "listRef": "research", "sectionRef": "tests", "title": "完成性能测试" } },
+    { "action": "create", "completed": true, "values": { "parentRef": "parent", "title": "准备电解液" } }
+  ]
+}
+```
+
+批量回执中的 `refs` 将临时名称映射到正式 UUID。`summary` 提供逐条摘要，`full` 附带目标实体的完整信息。用同一个 `operationId` 和相同请求可在修订记录保留期间取回原回执。若携带 `baseCursor` 且当前工作区已更新，请先重新读取再提交。
+
 ## 备份、恢复与升级
 
 数据库、会话、推送密钥与投递记录均持久化在 `mintodo-data` 卷中。服务端默认保留最近 500 条修订历史用于增量同步与去重（回收站内未过期记录额外保留）；早于已裁剪版本的客户端同步会自动回退为全量快照。

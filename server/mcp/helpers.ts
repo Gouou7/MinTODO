@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Temporal } from '@js-temporal/polyfill'
 import { v5 } from 'uuid'
 import { z } from 'zod'
@@ -9,7 +9,9 @@ import {
   mutateAndNotify,
   preferences,
   receipt,
+  revisionResult,
   workspace,
+  workspaceBeforeRevision,
 } from '../store.ts'
 import type { CompletionTimes } from '../../shared/completions.ts'
 import {
@@ -23,15 +25,16 @@ import {
   prioritySchema,
   progress,
   repeatSchema,
+  tagsSchema,
   today,
   zoneSchema,
 } from '../../shared/model.ts'
-import type { Command, Entity, Task, Workspace } from '../../shared/model.ts'
+import type { Command, Delta, Entity, Guard, Task, Workspace } from '../../shared/model.ts'
 
 export const idSchema = z.string().uuid()
+const reminderFormat = '请提供带时区的 ISO 8601 时间，例如 2026-12-19T13:30:00+08:00 或 2026-12-19T05:30:00Z'
 
-export const valuesSchema = z
-  .object({
+export const itemValues = {
     title: z.string(),
     notes: z.string(),
     listId: idSchema,
@@ -39,17 +42,20 @@ export const valuesSchema = z
     parentId: idSchema.nullable(),
     order: z.number(),
     due: dateSchema.nullable().describe('YYYY-MM-DD'),
-    time: z.string().nullable().describe('HH:mm'),
-    zone: zoneSchema,
-    remindAt: z.string().datetime().nullable(),
+    time: z.string().nullable().describe('Local due time (HH:mm) in the task zone. Requires due.'),
+    zone: zoneSchema.describe('Time zone of the due date and time, such as Asia/Shanghai.'),
+    remindAt: z.string()
+      .datetime({ offset: true, message: reminderFormat })
+      .refine((value) => Number.isFinite(Date.parse(value)), reminderFormat)
+      .nullable()
+      .describe('Absolute reminder instant in ISO 8601 with Z or an offset (+08:00); null clears it.'),
     location: z.string(),
-    tags: z.array(z.string()),
+    tags: z.array(z.string()).describe('Replace the entire tag list. Use [] to clear it.'),
+    addTags: tagsSchema.describe('Add tags to an existing task without replacing its tags.'),
+    removeTags: tagsSchema.describe('Remove selected tags from an existing task.'),
     priority: prioritySchema,
     repeat: repeatSchema.nullable(),
-  })
-  .partial()
-  .strict()
-  .default({})
+}
 
 export const readOnlyAnnotations = {
   readOnlyHint: true,
@@ -124,6 +130,9 @@ export function describe(
     section = t.sectionId ? w[t.sectionId] : null
   const base = {
     ...t,
+    remindAtLocal: t.remindAt
+      ? Temporal.Instant.from(t.remindAt).toZonedDateTimeISO(t.zone).toString({ smallestUnit: 'millisecond' })
+      : null,
     done: summary.complete,
     completedAt: summary.complete ? (times?.[t.id] ?? null) : null,
     progress: summary,
@@ -138,14 +147,54 @@ export function describe(
   return base
 }
 
-export function summarizeLists(w: Workspace) {
+export const detailSchema = z.enum(['full', 'compact']).default('full')
+export type TaskDetail = z.infer<typeof detailSchema>
+
+export function describeForRead(w: Workspace, task: Task, detail: TaskDetail, includeNotes: boolean, times?: CompletionTimes) {
+  if (detail === 'full') return describe(w, task, includeNotes, times)
+  const { id, title, listId, sectionId, due, time, zone, priority, tags } = task
+  const { complete: done, percent } = progress(w, task)
+  return {
+    id, title,
+    listTitle: w[listId]?.title ?? null,
+    sectionTitle: sectionId ? w[sectionId]?.title ?? null : null,
+    path: ancestors(w, task).map((parent) => parent.title),
+    done, percent, due, time, zone, priority, tags,
+  }
+}
+
+export const taskFilterShape = {
+  listId: idSchema.optional(),
+  sectionId: idSchema.optional(),
+  tag: z.string().optional(),
+  excludeListIds: z.array(idSchema).optional(),
+  excludeSectionIds: z.array(idSchema).optional(),
+  excludeTags: z.array(z.string()).optional(),
+}
+const taskFilterSchema = z.object(taskFilterShape)
+type TaskFilter = z.infer<typeof taskFilterSchema>
+
+export function taskMatcher(filter: TaskFilter = {}) {
+  const lists = new Set(filter.excludeListIds)
+  const sections = new Set(filter.excludeSectionIds)
+  const tags = new Set(filter.excludeTags)
+  return (task: Task) =>
+    (!filter.listId || task.listId === filter.listId) &&
+    (!filter.sectionId || task.sectionId === filter.sectionId) &&
+    (!filter.tag || task.tags.includes(filter.tag)) &&
+    !lists.has(task.listId) &&
+    (!task.sectionId || !sections.has(task.sectionId)) &&
+    !task.tags.some((tag) => tags.has(tag))
+}
+
+export function summarizeLists(w: Workspace, matches?: (task: Task) => boolean) {
   const openByList = new Map<string, number>()
   const totalByList = new Map<string, number>()
   const openBySection = new Map<string, number>()
   const totalBySection = new Map<string, number>()
 
   for (const e of Object.values(w)) {
-    if (e.kind !== 'task') continue
+    if (e.kind !== 'task' || (matches && !matches(e))) continue
     const done = progress(w, e).complete
     totalByList.set(e.listId, (totalByList.get(e.listId) ?? 0) + 1)
     if (!done) openByList.set(e.listId, (openByList.get(e.listId) ?? 0) + 1)
@@ -183,33 +232,36 @@ export function buildAgenda(
   requestedZone: string | undefined,
   days: number,
   includeNotes: boolean,
+  detail: TaskDetail = 'full',
+  filter: TaskFilter = {},
 ) {
   const w = workspace(db, uid)
-  const times = completionTimes(db, uid)
+  const matches = taskMatcher(filter)
   const zone = resolveZone(db, uid, w, requestedZone)
   const now = today(zone)
   const end = Temporal.PlainDate.from(now).add({ days }).toString()
-  const overdue: ReturnType<typeof describe>[] = []
-  const dueToday: ReturnType<typeof describe>[] = []
-  const upcoming: ReturnType<typeof describe>[] = []
+  const overdue: Task[] = []
+  const dueToday: Task[] = []
+  const upcoming: Task[] = []
 
   for (const e of entries(w)) {
-    if (e.kind !== 'task') continue
+    if (e.kind !== 'task' || !matches(e)) continue
     const summary = progress(w, e)
     if (summary.complete) continue
     const date = calendarDue(e, zone)
     if (!date) continue
     if (isOverdue(e, zone, now)) {
-      overdue.push(describe(w, e, includeNotes, times))
+      overdue.push(e)
     } else if (date === now) {
-      dueToday.push(describe(w, e, includeNotes, times))
+      dueToday.push(e)
     } else if (date > now && date <= end) {
-      upcoming.push(describe(w, e, includeNotes, times))
+      upcoming.push(e)
     }
   }
 
-  const lists = summarizeLists(w)
+  const lists = summarizeLists(w, matches)
     .filter((e) => e.kind === 'list')
+    .filter((e) => (!filter.listId || e.id === filter.listId) && !filter.excludeListIds?.includes(e.id))
     .map((e) => ({
       id: e.id,
       title: e.title,
@@ -217,13 +269,14 @@ export function buildAgenda(
       totalTaskCount: e.totalTaskCount,
     }))
 
+  const format = (task: Task) => describeForRead(w, task, detail, includeNotes)
   return {
     zone,
     today: now,
     cursor: head(db, uid),
-    overdue,
-    dueToday,
-    upcoming,
+    overdue: overdue.map(format),
+    dueToday: dueToday.map(format),
+    upcoming: upcoming.map(format),
     lists,
   }
 }
@@ -235,6 +288,7 @@ export function computeRelativeOrder(
   values: Record<string, unknown>,
   beforeId?: string,
   afterId?: string,
+  legacy = false,
 ): number | undefined {
   if (!beforeId && !afterId) return undefined
   if (beforeId && afterId) {
@@ -286,7 +340,7 @@ export function computeRelativeOrder(
         ? parentEntity.listId
         : ((values.listId as string | undefined) ??
           (existing?.kind === 'task' ? existing.listId : anchorTask.listId))
-    const effSectionId =
+    let effSectionId =
       parentEntity?.kind === 'task'
         ? parentEntity.sectionId
         : 'sectionId' in values
@@ -294,6 +348,11 @@ export function computeRelativeOrder(
           : existing?.kind === 'task'
             ? existing.sectionId
             : anchorTask.sectionId
+    if (!legacy && parentEntity?.kind !== 'task' &&
+        (effSectionId === null || (!('sectionId' in values) &&
+          (existing?.kind !== 'task' || existing.listId !== effListId)))) {
+      effSectionId = entries(w).find((e) => e.kind === 'section' && e.listId === effListId)?.id ?? null
+    }
     if (
       effListId !== anchorTask.listId ||
       effSectionId !== anchorTask.sectionId ||
@@ -329,43 +388,43 @@ export function computeRelativeOrder(
     : mid
 }
 
-export function executeMutation(
+function sortJsonKeys(_key: string, value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+}
+
+export function commitMcpMutation<T extends { operationId?: string; baseCursor?: number }>(
   db: DB,
   uid: string,
-  command: Command,
-  operationId: string | undefined,
-  baseCursor: number | undefined,
+  tool: string,
+  request: T,
+  resolve: (state: Workspace, legacy: boolean, operationId: string) => {
+    command: Command
+    guards?: Guard[]
+    build: (state: Workspace, times: CompletionTimes, changes: Delta[]) => Record<string, unknown>
+  },
 ) {
-  const opId = operationId ?? randomUUID()
-  const cursor = head(db, uid)
-  const saved = receipt(db, uid, opId)
+  const { operationId: requestedId, baseCursor, ...args } = request
+  const operationId = requestedId ?? randomUUID()
+  const signature = createHash('sha256').update(JSON.stringify({ tool, ...args }, sortJsonKeys)).digest('hex')
+  const saved = requestedId && receipt(db, uid, requestedId)
   if (saved) {
-    return {
-      opId,
-      res: mutateAndNotify(db, uid, {
-        opId,
-        base: cursor,
-        guards: [],
-        command,
-      }),
-    }
+    const response = revisionResult(String(saved.request), signature)
+    if (response) return toolResult({ cursor: Number(saved.seq), operationId, ...response })
   }
-  if (baseCursor !== undefined && baseCursor !== cursor)
-    throw new DomainError('工作区已更新，请重新读取后提交', 409)
-  if (command.action === 'undo') {
-    return {
-      opId,
-      res: mutateAndNotify(db, uid, {
-        opId,
-        base: cursor,
-        guards: [],
-        command,
-      }),
-    }
+  const cursor = head(db, uid)
+  if (!saved && baseCursor !== undefined && baseCursor !== cursor)
+    throw new DomainError('工作区已更新，请重新读取后提交', 409, 'baseCursor')
+  const current = workspace(db, uid)
+  const initial = saved ? workspaceBeforeRevision(db, uid, Number(saved.seq), current) ?? current : current
+  const { command, guards, build } = resolve(initial, Boolean(saved), operationId)
+  const mutation = {
+    opId: operationId,
+    base: cursor,
+    guards: saved || command.action === 'undo' ? [] : (guards ?? prepare(current, command, cursor).mutation.guards),
+    command,
   }
-  const { mutation } = prepare(workspace(db, uid), command, cursor)
-  return {
-    opId,
-    res: mutateAndNotify(db, uid, { ...mutation, opId }),
-  }
+  const result = mutateAndNotify(db, uid, mutation, { signature, build })
+  const response = result.response ?? build(current, completionTimes(db, uid), [])
+  return toolResult({ cursor: result.cursor, operationId, ...response })
 }
