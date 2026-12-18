@@ -1,5 +1,5 @@
 import { Dialog, DialogTitle, DialogContent, DialogClose } from './ui/dialog'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AlertTriangle, Trash2, X } from 'lucide-react'
 import { Button } from './ui/button'
 import { MOTION, motionDuration } from '../lib/motion'
@@ -417,6 +417,46 @@ export function DangerConfirmModal({
     </Modal>
   )
 }
+export function useRetainedText(value: string, delay = MOTION.short): string {
+  const [cached, setCached] = useState(value)
+  useEffect(() => {
+    if (value) {
+      setCached(value)
+      return
+    }
+    if (!cached) return
+    const timer = window.setTimeout(() => setCached(''), delay)
+    return () => window.clearTimeout(timer)
+  }, [value, cached, delay])
+  return value || cached
+}
+
+export function CollapseReveal({
+  open,
+  position = 'top',
+  gap = 16,
+  children,
+}: {
+  open: boolean
+  position?: 'top' | 'flow'
+  gap?: number
+  children: ReactNode
+}) {
+  return (
+    <div
+      className={
+        'collapse-reveal' +
+        (position === 'flow' ? ' is-flow' : '') +
+        (open ? ' is-open' : '')
+      }
+      style={{ '--collapse-gap': `${gap}px` } as CSSProperties}
+      aria-hidden={!open || undefined}
+    >
+      <div className="collapse-reveal-inner">{children}</div>
+    </div>
+  )
+}
+
 export const localZone =
   Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 export function message(e: unknown) {

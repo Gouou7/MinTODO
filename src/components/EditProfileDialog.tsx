@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { api, derivedSecret, type User } from '../cache'
-import { message, Modal } from './Common'
+import { CollapseReveal, message, Modal, useRetainedText } from './Common'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { UserAvatar } from './UserAvatar'
@@ -42,6 +42,7 @@ export function EditProfileDialog({
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const displayedError = useRetainedText(error)
   const fileInput = useRef<HTMLInputElement>(null)
   const newUsername = username.trim()
   const newDisplayName = displayName.trim()
@@ -142,7 +143,13 @@ export function EditProfileDialog({
             <span className="settings-help">保存后使用新用户名登录。</span>
           </label>
         )}
-        {error && <p className="error" role="alert">{error}</p>}
+        <CollapseReveal open={Boolean(error)} position="flow" gap={16}>
+          {displayedError && (
+            <p className="error" role={error ? 'alert' : undefined}>
+              {displayedError}
+            </p>
+          )}
+        </CollapseReveal>
         <div className="profile-edit-actions profile-edit-footer">
           <Button type="button" variant="secondary" onClick={close}>取消</Button>
           <Button type="submit" disabled={busy || !changed}>保存</Button>

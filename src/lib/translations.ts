@@ -192,6 +192,14 @@ const EN: Record<string, string> = {
   '申请持久存储': 'Request persistence',
   '已登录设备': 'Signed-in Devices',
   '当前设备': 'This device',
+  '已退出登录': 'Signed out',
+  '退出登出': 'Sign out',
+  '移除': 'Remove',
+  '退出设备「{device}」的登录？': 'Sign out of "{device}"?',
+  '该设备的登录状态将立即失效，重新登录后可恢复云端同步。':
+    'This device will be signed out immediately. Sign in again to resume cloud sync.',
+  '若该设备存在未同步的本地更改，退出后将无法自动上传':
+    'Any unsynced local changes on that device will not upload automatically after signing out',
   '已记住设备 · 支持离线缓存': 'Remembered · Offline cache ready',
   '临时会话': 'Temporary session',
 

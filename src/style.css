@@ -2209,6 +2209,42 @@
   transform: none;
 }
 
+.collapse-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-bottom: calc(var(--collapse-gap, 16px) * -1);
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--d-short) var(--ease-out),
+    margin-bottom var(--d-short) var(--ease-out);
+}
+.collapse-reveal.is-flow {
+  margin-bottom: 0;
+  margin-top: calc(var(--collapse-gap, 16px) * -1);
+  transition:
+    grid-template-rows var(--d-short) var(--ease-out),
+    margin-top var(--d-short) var(--ease-out);
+}
+.collapse-reveal.is-open {
+  grid-template-rows: 1fr;
+  margin-top: 0;
+  margin-bottom: 0;
+  pointer-events: auto;
+}
+.collapse-reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity var(--d-short) var(--ease-out),
+    transform var(--d-short) var(--ease-out);
+}
+.collapse-reveal.is-open > .collapse-reveal-inner {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 /* Row inline actions */
 .row-actions {
   display: inline-flex;
@@ -3987,6 +4023,8 @@
   }
   .collapsible,
   .collapsible-inner,
+  .collapse-reveal,
+  .collapse-reveal-inner,
   .task-node,
   .disclosure svg,
   .main {
@@ -3997,7 +4035,8 @@
   .workspace .details-column {
     transition: none;
   }
-  .collapsible-inner {
+  .collapsible-inner,
+  .collapse-reveal-inner {
     transform: none;
   }
   .modal[data-state='open'],

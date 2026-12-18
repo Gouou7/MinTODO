@@ -56,11 +56,13 @@ import {
 } from '../shared/backup'
 import {
   Brand,
+  CollapseReveal,
   DangerConfirmContent,
   Modal,
   applyTheme,
   getTheme,
   message,
+  useRetainedText,
   type Theme,
 } from './components/Common'
 import { Button } from './components/ui/button'
@@ -202,6 +204,10 @@ export function Settings({
   } | null>(null)
   const [archiveDays, setArchiveDays] = useState<number | null>(null)
   const { preference: language, setPreference: setLanguage, t } = useLanguage()
+  const displayedNotice = useRetainedText(notice)
+  const displayedError = useRetainedText(error)
+  const displayedRecovery = useRetainedText(newRecovery)
+  const displayedSecret = useRetainedText(secret)
 
   const call = useCallback(
     <T = any,>(p: string, m = 'GET', b?: unknown) => api<T>(p, m, b, user.id),
@@ -537,16 +543,26 @@ export function Settings({
 
           <ScrollArea label={t('设置内容')} className="scroll-area-fill settings-scroll-area" viewportProps={{ className: 'settings-content' }}>
             <div className="settings-page view-transition" key={tab}>
-              {notice && (
-                <div className="settings-banner is-info" role="status">
-                  {t(notice)}
-                </div>
-              )}
-              {error && (
-                <div className="settings-banner is-error" role="alert">
-                  {t(error)}
-                </div>
-              )}
+              <CollapseReveal open={Boolean(notice)} position="top" gap={16}>
+                {displayedNotice && (
+                  <div
+                    className="settings-banner is-info"
+                    role={notice ? 'status' : undefined}
+                  >
+                    {t(displayedNotice)}
+                  </div>
+                )}
+              </CollapseReveal>
+              <CollapseReveal open={Boolean(error)} position="top" gap={16}>
+                {displayedError && (
+                  <div
+                    className="settings-banner is-error"
+                    role={error ? 'alert' : undefined}
+                  >
+                    {t(displayedError)}
+                  </div>
+                )}
+              </CollapseReveal>
 
               {tab === '通用' && (
                 <>
@@ -865,26 +881,28 @@ export function Settings({
                         </div>
                       </form>
                     )}
-                    {newRecovery && (
-                      <div className="activation-result">
-                        <div>
-                          <strong>新恢复密钥仅显示一次，请妥善保存</strong>
-                          <code>{newRecovery}</code>
+                    <CollapseReveal open={Boolean(newRecovery)} position="flow" gap={14}>
+                      {displayedRecovery && (
+                        <div className="activation-result">
+                          <div>
+                            <strong>新恢复密钥仅显示一次，请妥善保存</strong>
+                            <code>{displayedRecovery}</code>
+                          </div>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            onClick={() => void copyText('recovery', displayedRecovery)}
+                          >
+                            {copiedKey === 'recovery' ? (
+                              <Check size={13} />
+                            ) : (
+                              <Copy size={13} />
+                            )}
+                            {copiedKey === 'recovery' ? '已复制' : '复制'}
+                          </Button>
                         </div>
-                        <Button
-                          size="small"
-                          variant="secondary"
-                          onClick={() => void copyText('recovery', newRecovery)}
-                        >
-                          {copiedKey === 'recovery' ? (
-                            <Check size={13} />
-                          ) : (
-                            <Copy size={13} />
-                          )}
-                          {copiedKey === 'recovery' ? '已复制' : '复制'}
-                        </Button>
-                      </div>
-                    )}
+                      )}
+                    </CollapseReveal>
                   </section>
 
                   <section className="settings-card">
@@ -1260,27 +1278,83 @@ export function Settings({
                             </div>
                             {!isCurrent && (
                               <div className="settings-list-actions">
-                                <Button
-                                  size="small"
-                                  variant="danger"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    run(async () => {
-                                      await call(
-                                        '/account/devices/' + d.id,
-                                        'DELETE',
-                                      )
-                                      await loadDevicesAndTokens()
-                                    })
-                                  }
-                                >
-                                  {isLoggedOut ? (
+                                {isLoggedOut ? (
+                                  <Button
+                                    size="small"
+                                    variant="secondary"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      run(async () => {
+                                        await call(
+                                          '/account/devices/' + d.id,
+                                          'DELETE',
+                                        )
+                                        await loadDevicesAndTokens()
+                                      })
+                                    }
+                                  >
                                     <Trash2 size={14} />
-                                  ) : (
-                                    <LogOut size={14} />
-                                  )}
-                                  {isLoggedOut ? '立即移除' : '撤销'}
-                                </Button>
+                                    {t('移除')}
+                                  </Button>
+                                ) : (
+                                  <AlertDialog>
+                                    <AlertDialogTrigger asChild>
+                                      <Button
+                                        type="button"
+                                        size="small"
+                                        variant="danger"
+                                        disabled={busy}
+                                      >
+                                        <LogOut size={14} />
+                                        {t('退出登出')}
+                                      </Button>
+                                    </AlertDialogTrigger>
+                                    <AlertDialogContent className="confirm-dialog-modal">
+                                      <DangerConfirmContent
+                                        icon={<LogOut size={18} />}
+                                        titleNode={
+                                          <AlertDialogTitle className="confirm-dialog-title">
+                                            {t('退出设备「{device}」的登录？', {
+                                              device: summary,
+                                            })}
+                                          </AlertDialogTitle>
+                                        }
+                                        descriptionNode={
+                                          <AlertDialogDescription className="confirm-dialog-desc">
+                                            {t(
+                                              '该设备的登录状态将立即失效，重新登录后可恢复云端同步。',
+                                            )}
+                                          </AlertDialogDescription>
+                                        }
+                                        banner={t(
+                                          '若该设备存在未同步的本地更改，退出后将无法自动上传',
+                                        )}
+                                        footer={
+                                          <>
+                                            <AlertDialogCancel className="confirm-dialog-cancel">
+                                              {t('取消')}
+                                            </AlertDialogCancel>
+                                            <AlertDialogAction
+                                              className="confirm-dialog-submit"
+                                              variant="dangerSolid"
+                                              onClick={() =>
+                                                void run(async () => {
+                                                  await call(
+                                                    '/account/devices/' + d.id,
+                                                    'DELETE',
+                                                  )
+                                                  await loadDevicesAndTokens()
+                                                })
+                                              }
+                                            >
+                                              {t('确认退出')}
+                                            </AlertDialogAction>
+                                          </>
+                                        }
+                                      />
+                                    </AlertDialogContent>
+                                  </AlertDialog>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1396,35 +1470,37 @@ export function Settings({
                       </form>
                     )}
 
-                    {secret && (
-                      <div className="activation-result">
-                        <div>
-                          <strong>
-                            请立即保存令牌「{secretTarget}」，仅显示一次
-                          </strong>
-                          <code>
-                            {secretScope === 'calendar'
-                              ? `${location.origin}/api/calendar.ics?token=${secret}`
-                              : secret}
-                          </code>
+                    <CollapseReveal open={Boolean(secret)} position="flow" gap={14}>
+                      {displayedSecret && (
+                        <div className="activation-result">
+                          <div>
+                            <strong>
+                              请立即保存令牌「{secretTarget}」，仅显示一次
+                            </strong>
+                            <code>
+                              {secretScope === 'calendar'
+                                ? `${location.origin}/api/calendar.ics?token=${displayedSecret}`
+                                : displayedSecret}
+                            </code>
+                          </div>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            onClick={() =>
+                              void copyText(
+                                'token',
+                                secretScope === 'calendar'
+                                  ? `${location.origin}/api/calendar.ics?token=${displayedSecret}`
+                                  : displayedSecret,
+                              )
+                            }
+                          >
+                            {copiedKey === 'token' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'token' ? '已复制' : '复制'}
+                          </Button>
                         </div>
-                        <Button
-                          size="small"
-                          variant="secondary"
-                          onClick={() =>
-                            void copyText(
-                              'token',
-                              secretScope === 'calendar'
-                                ? `${location.origin}/api/calendar.ics?token=${secret}`
-                                : secret,
-                            )
-                          }
-                        >
-                          {copiedKey === 'token' ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedKey === 'token' ? '已复制' : '复制'}
-                        </Button>
-                      </div>
-                    )}
+                      )}
+                    </CollapseReveal>
                   </section>
 
                   <section className="settings-card">
@@ -1558,24 +1634,26 @@ export function Settings({
                       </div>
                     </form>
 
-                    {secret && (
-                      <div className="activation-result">
-                        <div>
-                          <strong>
-                            激活码仅显示一次，请发送给用户 @{secretTarget}
-                          </strong>
-                          <code>{secret}</code>
+                    <CollapseReveal open={Boolean(secret)} position="flow" gap={14}>
+                      {displayedSecret && (
+                        <div className="activation-result">
+                          <div>
+                            <strong>
+                              激活码仅显示一次，请发送给用户 @{secretTarget}
+                            </strong>
+                            <code>{displayedSecret}</code>
+                          </div>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            onClick={() => void copyText('invite', displayedSecret)}
+                          >
+                            {copiedKey === 'invite' ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === 'invite' ? '已复制' : '复制'}
+                          </Button>
                         </div>
-                        <Button
-                          size="small"
-                          variant="secondary"
-                          onClick={() => void copyText('invite', secret)}
-                        >
-                          {copiedKey === 'invite' ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedKey === 'invite' ? '已复制' : '复制'}
-                        </Button>
-                      </div>
-                    )}
+                      )}
+                    </CollapseReveal>
 
                     {adminInvites.length > 0 && (
                       <div className="settings-list">
@@ -2091,8 +2169,19 @@ export function Settings({
               </label>
             </div>
 
-            {pendingImport.mode === 'merge' && pendingImport.localConflict && (
-              <div className="confirm-dialog-banner" role="alert">
+            <CollapseReveal
+              open={pendingImport.mode === 'merge' && pendingImport.localConflict}
+              position="flow"
+              gap={14}
+            >
+              <div
+                className="confirm-dialog-banner"
+                role={
+                  pendingImport.mode === 'merge' && pendingImport.localConflict
+                    ? 'alert'
+                    : undefined
+                }
+              >
                 <AlertTriangle size={15} />
                 <span>
                   {t(
@@ -2100,11 +2189,18 @@ export function Settings({
                   )}
                 </span>
               </div>
-            )}
+            </CollapseReveal>
 
-            {pendingImport.mode === 'replace' && (
-              <>
-                <div className="confirm-dialog-banner" role="alert">
+            <CollapseReveal
+              open={pendingImport.mode === 'replace'}
+              position="flow"
+              gap={14}
+            >
+              <div className="import-preview">
+                <div
+                  className="confirm-dialog-banner"
+                  role={pendingImport.mode === 'replace' ? 'alert' : undefined}
+                >
                   <AlertTriangle size={15} />
                   <span>
                     {pendingImport.localPending > 0 || pendingImport.localConflict
@@ -2132,8 +2228,8 @@ export function Settings({
                     <span>{t('覆盖前先自动下载一份当前账号的 JSON 备份')}</span>
                   </label>
                 )}
-              </>
-            )}
+              </div>
+            </CollapseReveal>
 
             <div className="confirm-dialog-actions">
               <Button
