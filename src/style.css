@@ -2258,6 +2258,8 @@
   animation: row-in var(--d-short) var(--ease-out);
   background: var(--surface-row-active);
   padding-inline-end: 10px;
+  touch-action: pan-y;
+  will-change: transform;
 }
 .draft-ring {
   color: var(--muted);
@@ -3584,6 +3586,9 @@
     pointer-events: auto;
     transition-delay: 0s;
   }
+  .workspace[data-swiping-back='drawer'] .details-column {
+    transition: none;
+  }
 }
 @media (max-width: 760px) {
   .modal.settings-modal {
@@ -3679,6 +3684,34 @@
   .workspace .main { z-index: 1; }
   .workspace[data-page='home'] .main { transform: translateX(100%); }
   .workspace[data-page='detail'] .main { transform: translateX(-18%); }
+
+  .workspace[data-swiping-back] .sidebar-column,
+  .workspace[data-swiping-back] .main,
+  .workspace[data-swiping-back] .details-column {
+    transition: none;
+  }
+  .workspace[data-swiping-back='list'] .sidebar-column,
+  .workspace[data-swiping-back='detail'] .main {
+    visibility: visible;
+  }
+  .workspace[data-swiping-back='subdetail'] .details-clip {
+    position: relative;
+  }
+  .details-underlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    transform: translateX(-18%);
+    pointer-events: none;
+    will-change: transform;
+  }
+  .workspace[data-swiping-back='subdetail'] .details-clip > .details {
+    position: relative;
+    z-index: 1;
+    will-change: transform;
+  }
 
   .sidebar {
     width: 100%;

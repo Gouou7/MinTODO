@@ -1,30 +1,36 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Target } from '../Details'
 
-type Page =
+export type WorkspacePage =
   | { kind: 'home' }
   | { kind: 'list'; view: string }
   | { kind: 'detail'; view: string; target: Target }
 
-type Entry = { owner: string; depth: number; page: Page }
-type PopHandler = (page: Page) => void
-type Guard = (page: Page) => ((proceed: () => void) => void) | undefined
+type Entry = { owner: string; depth: number; page: WorkspacePage; prev?: WorkspacePage }
+type PopHandler = (page: WorkspacePage) => void
+type Guard = (page: WorkspacePage) => ((proceed: () => void) => void) | undefined
 
 export function useWorkspaceHistory(onPop: PopHandler, getGuard: Guard) {
-  const [page, setPage] = useState<Page>({ kind: 'home' })
+  const [page, setPage] = useState<WorkspacePage>({ kind: 'home' })
+  const [previousPage, setPreviousPage] = useState<WorkspacePage | null>(null)
   const current = useRef<Entry | null>(null)
   const pending = useRef<(() => void) | null>(null)
   const approved = useRef<number | null>(null)
   const handlers = useRef({ onPop, getGuard })
   handlers.current = { onPop, getGuard }
 
-  function push(next: Page) {
+  function applyEntry(entry: Entry) {
+    current.current = entry
+    setPage(entry.page)
+    setPreviousPage(entry.prev ?? null)
+  }
+
+  function push(next: WorkspacePage) {
     const previous = current.current
     if (!previous) return
-    const entry = { ...previous, depth: previous.depth + 1, page: next }
+    const entry: Entry = { owner: previous.owner, depth: previous.depth + 1, page: next, prev: previous.page }
     history.pushState({ ...history.state, mintodoPage: entry }, '')
-    current.current = entry
-    setPage(next)
+    applyEntry(entry)
   }
 
   useEffect(() => {
@@ -41,9 +47,8 @@ export function useWorkspaceHistory(onPop: PopHandler, getGuard: Guard) {
         // Give a revisited entry a home state before pushing new pages from it.
         pending.current = null
         approved.current = null
-        current.current = root
         history.replaceState({ ...history.state, mintodoPage: root }, '')
-        setPage(root.page)
+        applyEntry(root)
         if (previous.depth > 0) handlers.current.onPop(root.page)
         return
       }
@@ -51,8 +56,7 @@ export function useWorkspaceHistory(onPop: PopHandler, getGuard: Guard) {
       const after = pending.current
       if (after) {
         pending.current = null
-        current.current = next
-        setPage(next.page)
+        applyEntry(next)
         after()
         return
       }
@@ -78,8 +82,7 @@ export function useWorkspaceHistory(onPop: PopHandler, getGuard: Guard) {
         history.go(-delta)
         return
       }
-      current.current = next
-      setPage(next.page)
+      applyEntry(next)
       handlers.current.onPop(next.page)
     }
 
@@ -115,11 +118,16 @@ export function useWorkspaceHistory(onPop: PopHandler, getGuard: Guard) {
     push({ kind: 'detail', view: active.view, target })
   }
 
-  function back(to?: 'home' | 'list') {
+  function back(to?: 'home' | 'list', expectedDepth?: number) {
     const depth = current.current?.depth ?? 0
+    if (expectedDepth !== undefined && depth !== expectedDepth) return
     const destination = to === 'home' ? 0 : to === 'list' ? 1 : depth - 1
     if (destination >= 0 && destination < depth && !pending.current) history.go(destination - depth)
   }
 
-  return { page, openList, openDetail, back }
+  function depth() {
+    return current.current?.depth ?? 0
+  }
+
+  return { page, previousPage, depth, openList, openDetail, back }
 }

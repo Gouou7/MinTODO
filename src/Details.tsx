@@ -98,27 +98,12 @@ type DetailsProps = {
   onAddSubtasks?: (task: Task, lines: string[]) => Promise<boolean>
 }
 export default function Details(props: DetailsProps) {
-  const touch = useRef<{ x: number; y: number } | null>(null)
   return (
     <aside
       id="workspace-details"
       className="details"
       aria-label="事项详情"
       inert={props.closing || undefined}
-      onTouchStart={e => {
-        if (props.back) return
-        const point = e.touches[0]
-        touch.current = point && point.clientX < 25 ? { x: point.clientX, y: point.clientY } : null
-      }}
-      onTouchEnd={e => {
-        const start = touch.current
-        touch.current = null
-        const point = e.changedTouches[0]
-        if (start && point && point.clientX - start.x > 70 && Math.abs(point.clientY - start.y) < 40) {
-          if (props.guardRef?.current) props.guardRef.current(props.close)
-          else props.close()
-        }
-      }}
     >
       <DetailsBody key={props.target.id} {...props} />
     </aside>

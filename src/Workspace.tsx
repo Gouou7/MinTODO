@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import type { ClipboardEvent, CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { PaneResizeHandle } from './components/PaneResizeHandle'
 import { ScrollArea } from './components/ScrollArea'
 import { useLanguage } from './lib/i18n'
@@ -114,6 +114,7 @@ import { Input as TextInput } from './components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './components/ui/popover'
 import { dropBatchCommand, hitDropTarget, type DragSource } from './lib/workspaceDrop'
 import { useWorkspaceDrag } from './lib/useWorkspaceDrag'
+import { useSwipeBack } from './lib/useSwipeBack'
 import { useWorkspaceHistory } from './lib/useWorkspaceHistory'
 import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, type TaskAction } from './components/TaskActions'
@@ -236,7 +237,9 @@ export function WorkspaceView({
   const searchRef = useRef<HTMLInputElement>(null),
     workspaceRef = useRef<HTMLDivElement>(null),
     draftKey = useRef(0),
+    draftRowRef = useRef<HTMLDivElement>(null),
     draftInputRef = useRef<HTMLInputElement>(null),
+    relocatingDraftRef = useRef(false),
     mainRef = useRef<HTMLDivElement>(null),
     canvasRef = useRef<HTMLDivElement>(null),
     viewHeadingRef = useRef<HTMLHeadingElement>(null),
@@ -247,16 +250,12 @@ export function WorkspaceView({
     detailCloseTimerRef = useRef<number | null>(null),
     flipBeforeRef = useRef<Map<string, number> | null>(null),
     undoToastIdRef = useRef<string | number | null>(null),
-    edgeTouchRef = useRef<{ x: number; y: number } | null>(null),
     submittingDraftRef = useRef(false),
     draftCommitRef = useRef<Promise<boolean> | null>(null),
     markedAnchor = useRef<string | null>(null),
     detailsGuard = useRef<((action: () => void) => void) | null>(null),
-    touchRow = useRef<{ id: string; x: number; y: number } | null>(null),
-    longPressCleanup = useRef<(() => void) | null>(null),
-    suppressLongPressClick = useRef(0),
+    suppressSwipeClick = useRef(0),
     rowClick = useRef<number | null>(null),
-    lastSwipe = useRef<string | null>(null),
     restoreScroll = useRef(new Map<string, number>())
 
   const observedView = useRef<{ id: string; workspace: Workspace; retained: ReadonlyMap<string, Task> } | null>(null)
@@ -443,56 +442,24 @@ export function WorkspaceView({
   }
   useEffect(() => {
     const suppressClick = (event: MouseEvent) => {
-      if (performance.now() > suppressLongPressClick.current || event.detail === 0) return
+      if (performance.now() > suppressSwipeClick.current || event.detail === 0) return
       event.preventDefault()
       event.stopImmediatePropagation()
     }
     window.addEventListener('click', suppressClick, true)
     return () => {
-      longPressCleanup.current?.()
       window.removeEventListener('click', suppressClick, true)
     }
   }, [])
-  function cancelTouchLongPress() {
-    longPressCleanup.current?.()
-    longPressCleanup.current = null
-  }
-  function startTouchLongPress(target: MenuTarget, event: ReactPointerEvent<HTMLElement>) {
+  function startTouchLongPress(target: MenuTarget, event: ReactPointerEvent<HTMLElement>, source: DragSource | null = null) {
     if (event.pointerType !== 'touch' || !event.isPrimary) return
-    const source = event.target instanceof Element ? event.target : null
-    if (source?.closest('input, textarea, select, [contenteditable="true"]')) return
-    cancelTouchLongPress()
-    const pointerId = event.pointerId
+    const origin = event.target instanceof Element ? event.target : null
     const startX = event.clientX
     const startY = event.clientY
-    const focus = source?.closest<HTMLElement>('button, [tabindex]') ?? event.currentTarget.querySelector('button')
-    const cleanup = () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('pointermove', onMove, true)
-      window.removeEventListener('pointerup', onEnd, true)
-      window.removeEventListener('pointercancel', onEnd, true)
-      window.removeEventListener('scroll', onCancel, true)
-      if (longPressCleanup.current === cleanup) longPressCleanup.current = null
-    }
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerId !== pointerId) return
-      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) cleanup()
-    }
-    const onEnd = (e: PointerEvent) => {
-      if (e.pointerId === pointerId) cleanup()
-    }
-    const onCancel = () => cleanup()
-    const timer = window.setTimeout(() => {
-      cleanup()
-      touchRow.current = null
-      suppressLongPressClick.current = performance.now() + 600
+    const focus = origin?.closest<HTMLElement>('button, [tabindex]') ?? event.currentTarget.querySelector('button')
+    drag.startTouchHold(source, event, () => {
       setObjectMenu({ ...target, anchor: { x: startX, y: startY, align: 'start', focus } })
-    }, 450)
-    window.addEventListener('pointermove', onMove, true)
-    window.addEventListener('pointerup', onEnd, true)
-    window.addEventListener('pointercancel', onEnd, true)
-    window.addEventListener('scroll', onCancel, true)
-    longPressCleanup.current = cleanup
+    })
   }
   function openObjectMenuFromButton(target: MenuTarget, button: HTMLElement) {
     const { right, bottom } = button.getBoundingClientRect()
@@ -934,6 +901,7 @@ export function WorkspaceView({
   }
 
   function blurDraft(e: FocusEvent<HTMLElement>) {
+    if (relocatingDraftRef.current) return
     if (!draft || (e.relatedTarget as HTMLElement | null)?.closest?.('[data-draft-focus]')) return
     if (draft.title.trim()) void commitDraft(false)
     else setDraft(current => current?.key === draft.key ? null : current)
@@ -1106,6 +1074,161 @@ export function WorkspaceView({
     [all, w, flat, currentRetained, view, completedMode, captureForFlip],
   )
 
+  function canIndentDraft() {
+    if (!draft || flat) return false
+    const sibs = visible.filter(t =>
+      t.listId === draft.listId && t.parentId === draft.parentId && t.sectionId === draft.sectionId)
+    return !!(draft.afterId ? sibs.find(t => t.id === draft.afterId) : sibs.at(-1))
+  }
+
+  function canOutdentDraft() {
+    if (!draft || flat || !draft.parentId) return false
+    return w[draft.parentId]?.kind === 'task'
+  }
+
+  function shiftDraftLevel(outdent: boolean, syncFocus = false): boolean {
+    if (!draft || flat) return false
+    let nextDraft: DraftState | null = null
+    if (outdent) {
+      if (!draft.parentId) return false
+      const parent = w[draft.parentId]
+      if (parent?.kind !== 'task') return false
+      nextDraft = { ...draft, parentId: parent.parentId, afterId: parent.id }
+    } else {
+      // Indent draft under the last visible sibling in the same container.
+      const sibs = visible.filter(t =>
+        t.listId === draft.listId && t.parentId === draft.parentId && t.sectionId === draft.sectionId)
+      const prevSib = draft.afterId ? sibs.find(t => t.id === draft.afterId) : sibs.at(-1)
+      if (!prevSib) return false
+      reveal([prevSib.id])
+      nextDraft = { ...draft, parentId: prevSib.id, afterId: undefined }
+    }
+    const input = draftInputRef.current
+    const selStart = input?.selectionStart ?? null
+    const selEnd = input?.selectionEnd ?? null
+    relocatingDraftRef.current = true
+    try {
+      if (syncFocus) {
+        flushSync(() => setDraft(nextDraft))
+        const nextInput = draftInputRef.current
+        if (nextInput) {
+          nextInput.focus({ preventScroll: true })
+          if (selStart !== null && selEnd !== null) {
+            try { nextInput.setSelectionRange(selStart, selEnd) } catch { /* Selection unsupported on input type */ }
+          }
+        }
+      } else {
+        setDraft(nextDraft)
+      }
+    } finally {
+      requestAnimationFrame(() => { relocatingDraftRef.current = false })
+    }
+    return true
+  }
+
+  const draftSwipeHandlersRef = useRef({ canIndentDraft, canOutdentDraft, shiftDraftLevel })
+  draftSwipeHandlersRef.current = { canIndentDraft, canOutdentDraft, shiftDraftLevel }
+
+  useEffect(() => {
+    const el = draftRowRef.current
+    if (!draft || !el) return
+    let touchId: number | null = null
+    let startX = 0
+    let startY = 0
+    let dx = 0
+    let locked = false
+    let rejected = false
+
+    const findTouch = (list: TouchList) => {
+      if (touchId === null) return null
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].identifier === touchId) return list[i]
+      }
+      return null
+    }
+    const clearVisual = () => {
+      el.style.transition = ''
+      el.style.transform = ''
+    }
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return
+      const touch = e.touches[0]
+      touchId = touch.identifier
+      startX = touch.clientX
+      startY = touch.clientY
+      dx = 0
+      locked = false
+      rejected = false
+    }
+    const onTouchMove = (e: TouchEvent) => {
+      if (rejected) return
+      const touch = findTouch(e.touches)
+      if (!touch) return
+      const curDx = touch.clientX - startX
+      const curDy = touch.clientY - startY
+      if (!locked) {
+        if (Math.hypot(curDx, curDy) < 10) return
+        if (Math.abs(curDy) >= Math.abs(curDx) * 0.85) {
+          rejected = true
+          return
+        }
+        locked = true
+      }
+      if (e.cancelable) e.preventDefault()
+      dx = curDx
+      const allowed = dx > 0
+        ? draftSwipeHandlersRef.current.canIndentDraft()
+        : draftSwipeHandlersRef.current.canOutdentDraft()
+      const visualX = allowed
+        ? Math.max(-28, Math.min(28, dx * 0.55))
+        : Math.max(-12, Math.min(12, dx * 0.22))
+      el.style.transition = 'none'
+      el.style.transform = `translate3d(${visualX.toFixed(1)}px, 0, 0)`
+    }
+    const finish = (cancelled: boolean, e?: TouchEvent) => {
+      if (e && touchId !== null && !findTouch(e.changedTouches)) return
+      const wasLocked = locked
+      const finalDx = dx
+      touchId = null
+      locked = false
+      rejected = false
+      dx = 0
+      if (!cancelled && wasLocked) {
+        if (finalDx >= 36) {
+          clearVisual()
+          if (draftSwipeHandlersRef.current.shiftDraftLevel(false, true)) {
+            try { navigator.vibrate?.(8) } catch { /* Optional haptic */ }
+          }
+          return
+        }
+        if (finalDx <= -36) {
+          clearVisual()
+          if (draftSwipeHandlersRef.current.shiftDraftLevel(true, true)) {
+            try { navigator.vibrate?.(8) } catch { /* Optional haptic */ }
+          }
+          return
+        }
+      }
+      el.style.transition = 'transform 160ms var(--ease-out)'
+      el.style.transform = 'translate3d(0, 0, 0)'
+      window.setTimeout(clearVisual, 180)
+    }
+    const onTouchEnd = (e: TouchEvent) => finish(false, e)
+    const onTouchCancel = (e: TouchEvent) => finish(true, e)
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: false })
+    el.addEventListener('touchend', onTouchEnd, { passive: true })
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true })
+    return () => {
+      clearVisual()
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+      el.removeEventListener('touchend', onTouchEnd)
+      el.removeEventListener('touchcancel', onTouchCancel)
+    }
+  }, [draft?.key, draft?.parentId, draft?.afterId])
+
   function handleDraftKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter') {
@@ -1125,20 +1248,7 @@ export function WorkspaceView({
     }
     if (e.key === 'Tab' && draft) {
       e.preventDefault()
-      if (e.shiftKey) {
-        if (!draft.parentId) return
-        const parent = w[draft.parentId]
-        if (parent?.kind === 'task')
-          setDraft({ ...draft, parentId: parent.parentId, afterId: parent.id })
-      } else {
-        // Indent draft under the last visible sibling in the same container.
-        const sibs = visible.filter(t =>
-          t.listId === draft.listId && t.parentId === draft.parentId && t.sectionId === draft.sectionId)
-        const prevSib = draft.afterId ? sibs.find(t => t.id === draft.afterId) : sibs.at(-1)
-        if (!prevSib) return
-        reveal([prevSib.id])
-        setDraft({ ...draft, parentId: prevSib.id, afterId: undefined })
-      }
+      shiftDraftLevel(e.shiftKey)
     }
   }
 
@@ -1199,7 +1309,8 @@ export function WorkspaceView({
   const menuSection = objectMenu?.kind === 'section' && menuEntity?.kind === 'section' ? menuEntity : undefined
   const menuSmart = objectMenu?.kind === 'smart' ? preferences.smartLists?.find(item => item.id === objectMenu.id) : undefined
   const menuTitle = (menuList ?? menuTask ?? menuSection ?? menuSmart)?.title
-  const modalOpen = manage || settingsTab || palette || help || taskAction || smartEditor || templateList || removingSmart || menuTitle
+  const dialogOpen = Boolean(manage || settingsTab || palette || help || taskAction || smartEditor || templateList || removingSmart)
+  const modalOpen = dialogOpen || Boolean(menuTitle)
   function dismissWorkspaceOverlay() {
     if (manage) return () => setManage(null)
     if (settingsTab) return () => setSettingsTab(null)
@@ -1215,7 +1326,7 @@ export function WorkspaceView({
   const drag = useWorkspaceDrag({
     canDrag(source) {
       const item = w[source.id]
-      if (!item || modalOpen) return false
+      if (!item || dialogOpen) return false
       if (item.kind === 'task') return canDragTasks && !onHome && visibleIds.has(item.id) &&
         displayW[item.id] === item && rename?.id !== item.id
       return item.kind === 'section' ? !flat && !onHome : !item.inbox
@@ -1273,7 +1384,7 @@ export function WorkspaceView({
         data-drag-origin={dragPreview?.source.id === section?.id && !!section ? '' : undefined}
         {...(section ? objectMenuHandlers({ kind: 'section', id: section.id }) : {})}
         onPointerDown={section ? e => {
-          startTouchLongPress({ kind: 'section', id: section.id }, e)
+          startTouchLongPress({ kind: 'section', id: section.id }, e, section)
           drag.start(section, e)
         } : undefined}>
         <h2><button className="group-toggle" data-drag-surface={section ? '' : undefined}
@@ -1575,7 +1686,16 @@ export function WorkspaceView({
     return (
       <Popover open={chips.length > 0}>
         <PopoverAnchor asChild>
-          <div className="task-row draft-row" style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}>
+          <div
+            ref={draftRowRef}
+            data-draft-row
+            data-draft-focus
+            className="task-row draft-row"
+            style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}
+            onPointerDown={e => {
+              if (e.target !== draftInputRef.current) e.preventDefault()
+            }}
+          >
             <span className="progress-ring draft-ring" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="20" height="20">
                 <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
@@ -1678,29 +1798,9 @@ export function WorkspaceView({
             style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}
             {...objectMenuHandlers({ kind: 'task', id: t.id })}
             onPointerDown={e => {
-              lastSwipe.current = null
-              const target = e.target as Element
-              if (e.pointerType === 'touch' && e.isPrimary && e.clientX > 20 &&
-                  !target.closest('input, [data-no-drag], button:not(.task-label)')) {
-                touchRow.current = { id: t.id, x: e.clientX, y: e.clientY }
-              }
-              startTouchLongPress({ kind: 'task', id: t.id }, e)
+              startTouchLongPress({ kind: 'task', id: t.id }, e, t)
               drag.start(t, e)
             }}
-            onPointerUp={e => {
-              const touch = touchRow.current
-              touchRow.current = null
-              if (!touch || e.pointerType !== 'touch' || touch.id !== t.id || drag.dragging()) return
-              const dx = e.clientX - touch.x
-              if (Math.abs(dx) < 65 || Math.abs(e.clientY - touch.y) > 28) return
-              lastSwipe.current = t.id
-              if (dx > 0 && !p.complete) void handleToggleTask(t, true)
-              if (dx < 0) {
-                const focus = e.currentTarget.querySelector<HTMLElement>('button')
-                setObjectMenu({ kind: 'task', id: t.id, anchor: { x: e.clientX, y: e.clientY, align: 'end', focus } })
-              }
-            }}
-            onPointerCancel={() => { touchRow.current = null }}
           >
             {marked.size > 0 && (
               <button
@@ -1742,7 +1842,6 @@ export function WorkspaceView({
               }} /> :
               <div className="task-copy">
                 <button className="task-label" data-drag-surface title={t.title} onClick={e => {
-                  if (lastSwipe.current === t.id) { lastSwipe.current = null; return }
                   if (e.ctrlKey || e.metaKey || e.shiftKey || marked.size > 0) { selectTask(t.id, e.shiftKey); return }
                   if (e.detail === 0 || isMobileViewport) { open(t); return }
                   if (rowClick.current !== null) window.clearTimeout(rowClick.current)
@@ -1850,6 +1949,30 @@ export function WorkspaceView({
   const lastViewedTask = lastViewedTaskId ? w[lastViewedTaskId] : undefined
   const narrowPage = detailOpen ? 'detail' : onHome ? 'home' : 'list'
   const mainInert = isMobileViewport && narrowPage !== 'list'
+  const swipeBack = useSwipeBack({
+    rootRef: workspaceRef,
+    getMode() {
+      if (isMobileViewport) {
+        if (narrowPage === 'detail') {
+          return navigation.previousPage?.kind === 'detail' ? 'subdetail' : 'detail'
+        }
+        return narrowPage === 'list' ? 'list' : null
+      }
+      return !dockDetails && detailOpen ? 'drawer' : null
+    },
+    getDepth: () => navigation.depth(),
+    isBlocked: () => modalOpen || drag.dragging() || drag.holdingMenu(),
+    onTrackStart: () => drag.cancelTouchHold(),
+    onSuppressClick: () => { suppressSwipeClick.current = performance.now() + 350 },
+    onCommit(mode, expectedDepth) {
+      if (mode === 'drawer') {
+        if (detailsGuard.current) detailsGuard.current(closeDetail)
+        else closeDetail()
+        return
+      }
+      navigation.back(undefined, expectedDepth)
+    },
+  })
   const pendingCount = (data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)
   const hasUnsavedChanges = pendingCount > 0 || Boolean(draft?.title.trim())
 
@@ -1978,24 +2101,6 @@ export function WorkspaceView({
       }
       data-page={narrowPage}
       style={{ '--left-pane-width': `${leftWidth}px`, '--right-pane-width': `${rightWidth}px` } as CSSProperties}
-      onTouchStart={(e) => {
-        const touch = e.touches[0]
-        const target = e.target as Element
-        edgeTouchRef.current = isMobileViewport && !onHome && !modalOpen &&
-          e.touches.length === 1 && touch.clientX <= 20 &&
-          !target.closest('input, textarea, select, [contenteditable], button:not(.task-label)')
-          ? { x: touch.clientX, y: touch.clientY } : null
-      }}
-      onTouchEnd={(e) => {
-        const start = edgeTouchRef.current
-        edgeTouchRef.current = null
-        const touch = e.changedTouches[0]
-        if (start && touch && !modalOpen && touch.clientX - start.x > 70 && Math.abs(touch.clientY - start.y) < 36) {
-          suppressLongPressClick.current = performance.now() + 350
-          navigation.back()
-        }
-      }}
-      onTouchCancel={() => { edgeTouchRef.current = null }}
     >
       <div className="sidebar-column">
       <div className="sidebar-clip">
@@ -2082,7 +2187,7 @@ export function WorkspaceView({
               data-drag-origin={dragPreview?.source.id === l.id ? '' : undefined}
               {...objectMenuHandlers({ kind: 'list', id: l.id })}
               onPointerDown={e => {
-                startTouchLongPress({ kind: 'list', id: l.id }, e)
+                startTouchLongPress({ kind: 'list', id: l.id }, e, l.inbox ? null : l)
                 drag.start(l, e)
               }}
               key={l.id}
@@ -2422,7 +2527,7 @@ export function WorkspaceView({
                       data-drag-origin={section && dragPreview?.source.id === section.id ? '' : undefined}
                       {...(section ? objectMenuHandlers({ kind: 'section', id: section.id }) : {})}
                       onPointerDown={section ? e => {
-                        startTouchLongPress({ kind: 'section', id: section.id }, e)
+                        startTouchLongPress({ kind: 'section', id: section.id }, e, section)
                         drag.start(section, e)
                       } : undefined}>
                       <h2>
@@ -2504,8 +2609,12 @@ export function WorkspaceView({
           {dropLine && <div className="drag-drop-line"
             style={{ left: dropLine.x, top: dropLine.y, width: dropLine.width }} />}
           <div className="drag-preview" style={{
-            left: Math.max(8, Math.min(dragPreview.point.x + 12, window.innerWidth - 208)),
-            top: Math.max(8, Math.min(dragPreview.point.y + 12, window.innerHeight - 48)),
+            left: dragPreview.touch
+              ? Math.max(8, Math.min(dragPreview.point.x - 60, window.innerWidth - 208))
+              : Math.max(8, Math.min(dragPreview.point.x + 12, window.innerWidth - 208)),
+            top: dragPreview.touch
+              ? Math.max(8, dragPreview.point.y - 48)
+              : Math.max(8, Math.min(dragPreview.point.y + 12, window.innerHeight - 48)),
           }}>
             {dragPreview.source.kind === 'task' && marked.has(dragPreview.source.id) && selectedTasks.length > 1
               ? `${dragPreview.source.title} 等 ${selectedTasks.length} 项`
@@ -2672,6 +2781,19 @@ export function WorkspaceView({
       </Modal>}
       <div className="details-column">
       <div className="details-clip">
+      {swipeBack.activeMode === 'subdetail' && navigation.previousPage?.kind === 'detail' && (
+        <div className="details-underlay" inert aria-hidden="true">
+          <Details
+            w={w}
+            target={navigation.previousPage.target}
+            dispatch={dispatch}
+            notice=""
+            offline={offline}
+            close={() => {}}
+            open={() => {}}
+          />
+        </div>
+      )}
       {detailActive && detail && (
         <Details
           w={w}

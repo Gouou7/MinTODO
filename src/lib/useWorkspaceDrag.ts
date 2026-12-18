@@ -2,15 +2,16 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import type { DragSource, DropTarget } from './workspaceDrop'
 
 type Point = { x: number; y: number }
-type Preview = { source: DragSource; point: Point; target: DropTarget | null }
+type Preview = { source: DragSource; point: Point; target: DropTarget | null; touch: boolean }
 type Session = {
-  source: DragSource
+  source: DragSource | null
   element: HTMLElement
   pointerId: number
   touch: boolean
   start: Point
   point: Point
   ringX: number
+  menuHeld: boolean
   active: boolean
   dispose: () => void
 }
@@ -22,6 +23,9 @@ type Options = {
   onStart: () => void
   onEnd: () => void
 }
+
+const TOUCH_HOLD_MS = 450
+const TOUCH_MOVE_SLOP = 10
 
 function scrollAt(point: Point) {
   const area = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>('[data-drag-scroll]')
@@ -60,36 +64,49 @@ export function useWorkspaceDrag(options: Options) {
     }
   }, [])
 
-  function start(source: DragSource, event: ReactPointerEvent<HTMLElement>) {
-    if (session.current || !latest.current.canDrag(source) || !event.isPrimary || event.button !== 0 ||
-        event.pointerType === 'touch' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
-    const target = event.target as Element
-    if (target.closest('input, textarea, select, [contenteditable], a, [data-no-drag], button:not([data-drag-surface])')) return
-
+  function beginSession(
+    source: DragSource | null,
+    event: ReactPointerEvent<HTMLElement>,
+    touch: boolean,
+    onLongPressMenu?: () => void,
+  ) {
+    if (session.current) {
+      if (touch && !session.current.active) session.current.dispose()
+      else return
+    }
     const element = event.currentTarget
     const start = { x: event.clientX, y: event.clientY }
     const ring = element.querySelector('.progress-ring')?.getBoundingClientRect()
     let hold = 0, frame = 0, hoverTimer = 0
     let hovered: string | undefined
     const current: Session = {
-      source, element, pointerId: event.pointerId, touch: false,
-      start, point: start, ringX: ring ? ring.left + ring.width / 2 : start.x, active: false, dispose,
+      source,
+      element,
+      pointerId: event.pointerId,
+      touch,
+      start,
+      point: start,
+      ringX: ring ? ring.left + ring.width / 2 : start.x,
+      menuHeld: false,
+      active: false,
+      dispose,
     }
     session.current = current
 
     function resolve() {
+      if (!current.source) return null
       const { x } = current.point
-      return latest.current.resolve(source, current.point, current.ringX + x - current.start.x)
+      return latest.current.resolve(current.source, current.point, current.ringX + x - current.start.x)
     }
     function queueFrame() {
       if (!frame) frame = requestAnimationFrame(update)
     }
     function update() {
       frame = 0
-      if (!latest.current.canDrag(source) || !element.isConnected) { finish(); return }
+      if (!current.source || !latest.current.canDrag(current.source) || !element.isConnected) { finish(); return }
       const scrolling = scrollAt(current.point)
       const target = resolve()
-      const id = source.kind === 'task' && target?.destination.kind === 'inside' ? target.destination.id : undefined
+      const id = current.source.kind === 'task' && target?.destination.kind === 'inside' ? target.destination.id : undefined
       if (id !== hovered) {
         window.clearTimeout(hoverTimer)
         hovered = id
@@ -98,31 +115,62 @@ export function useWorkspaceDrag(options: Options) {
           queueFrame()
         }, 600)
       }
-      setPreview({ source, point: current.point, target })
+      setPreview({ source: current.source, point: current.point, target, touch: current.touch })
       if (scrolling) queueFrame()
     }
     function activate() {
-      if (!latest.current.canDrag(source) || !element.isConnected) { finish(); return }
+      if (!current.source || !latest.current.canDrag(current.source) || !element.isConnected) { finish(); return }
       current.active = true
       latest.current.onStart()
       // Capture only after activation and leave native vertical scrolling available while waiting.
       try { element.setPointerCapture(current.pointerId) } catch { /* Pointer may already have ended. */ }
       queueFrame()
     }
+    function triggerLongPress() {
+      hold = 0
+      if (!element.isConnected) { dispose(); return }
+      current.menuHeld = true
+      suppressed.current = { until: performance.now() + 650, pointerId: current.pointerId }
+      try { navigator.vibrate?.(10) } catch { /* Optional haptic feedback. */ }
+      onLongPressMenu?.()
+      // If this item cannot be dragged (e.g. inbox, smart list, or flat view task),
+      // stop listening so releasing the finger simply leaves the menu interactive.
+      if (!current.source || !latest.current.canDrag(current.source)) {
+        dispose()
+        return
+      }
+      // Once menu is shown and item is draggable, keep pointer alive until release or drag movement;
+      // stop cancelling on scroll since touchmove now prevents native scrolling.
+      window.removeEventListener('scroll', onScrollCancel, true)
+    }
     function move(event: PointerEvent) {
       if (event.pointerId !== current.pointerId) return
       current.point = { x: event.clientX, y: event.clientY }
       if (current.active) { queueFrame(); return }
       const distance = Math.hypot(event.clientX - start.x, event.clientY - start.y)
-      if (current.touch && distance > 8) finish()
-      if (!current.touch && distance > 5) activate()
+      if (current.touch) {
+        if (!current.menuHeld) {
+          if (distance > TOUCH_MOVE_SLOP) finish()
+        } else if (distance > TOUCH_MOVE_SLOP) {
+          activate()
+        }
+      } else if (distance > 5) {
+        activate()
+      }
     }
     function up(event: PointerEvent) {
       if (event.pointerId !== current.pointerId) return
       current.point = { x: event.clientX, y: event.clientY }
-      const target = current.active && latest.current.canDrag(source) && resolve()
+      if (current.touch && current.menuHeld && !current.active) {
+        // Finger lifted after long-press without sliding: keep context menu open and suppress tap click.
+        suppressed.current = { until: performance.now() + 650, pointerId: current.pointerId }
+        dispose()
+        return
+      }
+      const target = current.active && current.source && latest.current.canDrag(current.source) && resolve()
+      const src = current.source
       finish()
-      if (target) latest.current.commit(source, target)
+      if (target && src) latest.current.commit(src, target)
     }
     function cancel(event: PointerEvent) {
       if (event.pointerId === current.pointerId) finish()
@@ -137,7 +185,11 @@ export function useWorkspaceDrag(options: Options) {
       finish()
     }
     function touchmove(event: TouchEvent) {
-      if (current.active && event.cancelable) event.preventDefault()
+      // Lock native scroll as soon as long-press menu is shown on a draggable item or drag is active.
+      if ((current.active || current.menuHeld) && event.cancelable) event.preventDefault()
+    }
+    function onScrollCancel() {
+      if (!current.menuHeld && !current.active) dispose()
     }
     function dispose() {
       window.clearTimeout(hold)
@@ -150,9 +202,10 @@ export function useWorkspaceDrag(options: Options) {
       window.removeEventListener('touchmove', touchmove, true)
       window.removeEventListener('keydown', keydown, true)
       window.removeEventListener('blur', finish)
+      window.removeEventListener('scroll', onScrollCancel, true)
       element.ownerDocument.removeEventListener('scroll', queueIfActive, true)
       if (current.active && element.hasPointerCapture(current.pointerId)) element.releasePointerCapture(current.pointerId)
-      session.current = null
+      if (session.current === current) session.current = null
     }
     function queueIfActive() {
       if (current.active) queueFrame()
@@ -173,15 +226,48 @@ export function useWorkspaceDrag(options: Options) {
     window.addEventListener('blur', finish)
     element.ownerDocument.addEventListener('scroll', queueIfActive, true)
     if (current.touch) {
+      window.addEventListener('scroll', onScrollCancel, true)
       window.addEventListener('touchmove', touchmove, { capture: true, passive: false })
-      hold = window.setTimeout(activate, 350)
+      hold = window.setTimeout(triggerLongPress, TOUCH_HOLD_MS)
+    }
+  }
+
+  function start(source: DragSource, event: ReactPointerEvent<HTMLElement>) {
+    if (session.current || !latest.current.canDrag(source) || !event.isPrimary || event.button !== 0 ||
+        event.pointerType === 'touch' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
+    const target = event.target as Element
+    if (target.closest('input, textarea, select, [contenteditable], a, [data-no-drag], button:not([data-drag-surface])')) return
+    beginSession(source, event, false)
+  }
+
+  function startTouchHold(
+    source: DragSource | null,
+    event: ReactPointerEvent<HTMLElement>,
+    onLongPressMenu: () => void,
+  ) {
+    if (event.pointerType !== 'touch' || !event.isPrimary) return
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return
+    const canDragTarget =
+      source !== null &&
+      !target?.closest('a, [data-no-drag], button:not([data-drag-surface])')
+    beginSession(canDragTarget ? source : null, event, true, onLongPressMenu)
+  }
+
+  function cancelTouchHold() {
+    const current = session.current
+    if (current && current.touch && !current.active) {
+      current.dispose()
     }
   }
 
   return {
     start,
+    startTouchHold,
+    cancelTouchHold,
     preview,
     dragging: () => !!session.current?.active || (suppressed.current?.until ?? 0) > performance.now(),
     holdingTouch: () => !!session.current?.touch,
+    holdingMenu: () => !!session.current?.menuHeld,
   }
 }
