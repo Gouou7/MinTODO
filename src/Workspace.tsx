@@ -34,6 +34,7 @@ import {
   EyeOff,
   FileText,
   FolderClosed,
+  FolderInput,
   Hash,
   Inbox,
   Keyboard,
@@ -48,6 +49,7 @@ import {
   Plus,
   RefreshCw,
   Repeat,
+  RotateCcw,
   Search,
   Settings as SettingsIcon,
   Tag,
@@ -120,7 +122,7 @@ import { parseTaskInput, reschedule, textLines } from './lib/taskInput'
 import { SmartListDialog, TaskActionDialog, type TaskAction } from './components/TaskActions'
 import { LIST_ICON_OPTIONS, getListIcon } from './lib/listIcons'
 import type { ListIcon } from '../shared/model'
-import { ListMenuItems, SectionMenuItems, SmartListMenuItems, TaskMenuItems, WorkspaceActionMenu, type ListSort, type MenuAnchor } from './components/WorkspaceMenus'
+import { BatchTaskMenuItems, ListMenuItems, SectionMenuItems, SmartListMenuItems, TaskMenuItems, WorkspaceActionMenu, type ListSort, type MenuAnchor } from './components/WorkspaceMenus'
 import { SidebarAccountSwitcher } from './components/AccountSwitcher'
 import { UserAvatar } from './components/UserAvatar'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
@@ -161,6 +163,78 @@ type DraftState = {
   ignoredTokens: Set<string>
   key: number
 }
+type CopiedTaskItem = {
+  title: string
+  notes: string
+  tags: string[]
+  priority?: Task['priority']
+  due: string | null
+  time: string | null
+  location: string
+  repeat: Task['repeat']
+  parentIndex: number | null
+}
+type CopiedTaskTree = CopiedTaskItem[]
+
+const IS_APPLE_PLATFORM =
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad|iPod/i.test(
+    (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ||
+      navigator.platform ||
+      navigator.userAgent,
+  )
+const MOD_KEY = IS_APPLE_PLATFORM ? '⌘' : 'Ctrl'
+const ALT_KEY = IS_APPLE_PLATFORM ? '⌥' : 'Alt'
+const SHIFT_KEY = IS_APPLE_PLATFORM ? '⇧' : 'Shift'
+const DELETE_KEY = IS_APPLE_PLATFORM ? '⌫' : 'Delete'
+
+type ShortcutToken = string | { sep: '+' | '/' }
+const SHORTCUT_GROUPS: { title: string; items: { label: string; keys: ShortcutToken[] }[] }[] = [
+  {
+    title: '选择与导航',
+    items: [
+      { label: '移动选择状态', keys: ['↑', { sep: '/' }, '↓'] },
+      { label: '设为焦点并打开详情', keys: ['Enter'] },
+      { label: '多选 / 区间多选', keys: [MOD_KEY, { sep: '/' }, SHIFT_KEY, { sep: '+' }, '点击'] },
+      { label: '折叠 / 展开子任务', keys: ['←', { sep: '/' }, '→'] },
+      { label: '退出多选 / 关闭', keys: ['Esc'] },
+    ],
+  },
+  {
+    title: '创建与编辑',
+    items: [
+      { label: '在选择项下方新建', keys: ['N'] },
+      { label: '切换完成状态', keys: ['Space'] },
+      { label: '添加子任务', keys: [MOD_KEY, { sep: '+' }, 'Enter'] },
+      { label: '重命名', keys: ['F2'] },
+      { label: '复制 / 粘贴', keys: [MOD_KEY, { sep: '+' }, 'C', { sep: '/' }, 'V'] },
+      { label: '制作副本', keys: [MOD_KEY, { sep: '+' }, 'D'] },
+      { label: '删除事项', keys: [DELETE_KEY] },
+    ],
+  },
+  {
+    title: '整理与排期',
+    items: [
+      { label: '缩进 / 提升层级', keys: ['Tab', { sep: '/' }, SHIFT_KEY, { sep: '+' }, 'Tab'] },
+      { label: '手动上下排序', keys: [ALT_KEY, { sep: '+' }, '↑', { sep: '/' }, '↓'] },
+      { label: '改期 / 移动', keys: ['D', { sep: '/' }, 'M'] },
+      {
+        label: '打开上下文菜单',
+        keys: IS_APPLE_PLATFORM ? ['右键'] : [SHIFT_KEY, { sep: '+' }, 'F10'],
+      },
+    ],
+  },
+  {
+    title: '全局操作',
+    items: [
+      { label: '命令面板', keys: [MOD_KEY, { sep: '+' }, 'K'] },
+      { label: '搜索当前视图', keys: ['/'] },
+      { label: '撤销', keys: [MOD_KEY, { sep: '+' }, 'Z'] },
+      { label: '快捷键帮助', keys: ['?'] },
+    ],
+  },
+]
+
 function isEditableElement(el: HTMLElement | null) {
   return (
     !!el &&
@@ -203,7 +277,10 @@ export function WorkspaceView({
   const [templateListId, setTemplateListId] = useState<string | null>(null)
   const [removingSmart, setRemovingSmart] = useState<SmartList | null>(null)
   const [taskAction, setTaskAction] = useState<TaskAction | null>(null)
+  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null)
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [marked, setMarked] = useState<Set<string>>(new Set())
+  const [copiedTrees, setCopiedTrees] = useState<CopiedTaskTree[]>([])
   const [rename, setRename] = useState<{ id: string; title: string } | null>(null)
   const [listSorts, setListSorts] = useState<Record<string, ListSort>>({})
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
@@ -257,7 +334,6 @@ export function WorkspaceView({
     markedAnchor = useRef<string | null>(null),
     detailsGuard = useRef<((action: () => void) => void) | null>(null),
     suppressSwipeClick = useRef(0),
-    rowClick = useRef<number | null>(null),
     restoreScroll = useRef(new Map<string, number>())
 
   const observedView = useRef<{ id: string; workspace: Workspace; retained: ReadonlyMap<string, Task> } | null>(null)
@@ -325,7 +401,6 @@ export function WorkspaceView({
         window.clearTimeout(detailCloseTimerRef.current)
       if (settingsCloseTimerRef.current !== null)
         window.clearTimeout(settingsCloseTimerRef.current)
-      if (rowClick.current !== null) window.clearTimeout(rowClick.current)
     }
   }, [])
 
@@ -455,6 +530,12 @@ export function WorkspaceView({
       window.removeEventListener('click', suppressClick, true)
     }
   }, [])
+  function prepareContextMenu(target: MenuTarget) {
+    if (target.kind === 'task' && marked.size > 0 && !marked.has(target.id)) {
+      setMarked(new Set())
+      markedAnchor.current = null
+    }
+  }
   function startTouchLongPress(target: MenuTarget, event: ReactPointerEvent<HTMLElement>, source: DragSource | null = null) {
     if (event.pointerType !== 'touch' || !event.isPrimary) return
     const origin = event.target instanceof Element ? event.target : null
@@ -462,10 +543,12 @@ export function WorkspaceView({
     const startY = event.clientY
     const focus = origin?.closest<HTMLElement>('button, [tabindex]') ?? event.currentTarget.querySelector('button')
     drag.startTouchHold(source, event, () => {
+      prepareContextMenu(target)
       setObjectMenu({ ...target, anchor: { x: startX, y: startY, align: 'start', focus } })
     })
   }
   function openObjectMenuFromButton(target: MenuTarget, button: HTMLElement) {
+    prepareContextMenu(target)
     const { right, bottom } = button.getBoundingClientRect()
     setObjectMenu({ ...target, anchor: { x: right, y: bottom, align: 'end', focus: button } })
   }
@@ -481,6 +564,7 @@ export function WorkspaceView({
         event.stopPropagation()
         const pointer = event.nativeEvent
         if (drag.dragging() || drag.holdingTouch() || ('pointerType' in pointer && pointer.pointerType === 'touch')) return
+        prepareContextMenu(target)
         const focus = source?.closest<HTMLElement>('button, [tabindex]') ?? event.currentTarget.querySelector('button')
         setObjectMenu({ ...target, anchor: { x: event.clientX, y: event.clientY, align: 'start', focus } })
       },
@@ -608,10 +692,11 @@ export function WorkspaceView({
     if (mainRef.current) restoreScroll.current.set(view, mainRef.current.scrollTop)
     setView(v)
     if (!isMobileViewport && motionDuration(150, 0) > 0) mainRef.current?.animate([{ opacity: .82 }, { opacity: 1 }], 150)
-    if (rowClick.current !== null) { window.clearTimeout(rowClick.current); rowClick.current = null }
     requestAnimationFrame(() => {
       if (mainRef.current) mainRef.current.scrollTop = restoreScroll.current.get(v) ?? 0
     })
+    setFocusedTaskId(null)
+    setSelectedTaskId(null)
     setMarked(new Set())
     markedAnchor.current = null
     setRename(null)
@@ -639,7 +724,12 @@ export function WorkspaceView({
       lastFocusedTaskRef.current = next.id
     }
     navigation.openDetail(next)
-    if (!next.fresh) setLastViewedTaskId(next.id)
+    if (!next.fresh) {
+      setLastViewedTaskId(next.id)
+      setFocusedTaskId(next.id)
+      setSelectedTaskId(null)
+      markedAnchor.current = next.id
+    }
     setDetail(next)
   }
 
@@ -685,6 +775,7 @@ export function WorkspaceView({
       }
       setDetailClosing(false)
       setLastViewedTaskId(page.target.id)
+      if (!page.target.fresh) setFocusedTaskId(page.target.id)
       setDetail(page.target)
     } else if (page.kind === 'detail') navigation.back('list')
     else if (detail) closeDetail()
@@ -1380,10 +1471,6 @@ export function WorkspaceView({
     },
     onStart() {
       setObjectMenu(null)
-      if (rowClick.current !== null) {
-        window.clearTimeout(rowClick.current)
-        rowClick.current = null
-      }
     },
     onEnd() {
       setDragExpanded(new Set())
@@ -1439,31 +1526,120 @@ export function WorkspaceView({
       <Collapsible open={!closed}>{items}</Collapsible>
     </section>
   }
-  const selectedTasks = visible.filter(t => marked.has(t.id) &&
+  const markedVisibleTasks = visible.filter(t => marked.has(t.id))
+  const selectedTasks = markedVisibleTasks.filter(t =>
     !ancestors(w, t).some(parent => marked.has(parent.id)))
+  const allMarkedComplete = markedVisibleTasks.length > 0 && markedVisibleTasks.every(t => stats.get(t.id)?.complete)
+  const allMarkedPinned = markedVisibleTasks.length > 0 && markedVisibleTasks.every(t => pinned.has(t.id))
+  const allVisibleMarked = visible.length > 0 && visible.every(t => marked.has(t.id))
+  const multiSelect = marked.size > 0
   const dragSourcesFor = (source: DragSource): DragSource[] =>
     source.kind === 'task' && marked.has(source.id) && selectedTasks.length > 1
       ? selectedTasks
       : [source]
-  function selectTask(id: string, range: boolean) {
-    const ids = Array.from(canvasRef.current?.querySelectorAll<HTMLElement>('[data-task-row]') ?? [])
-      .filter(row => !row.closest('[inert]')).map(row => row.dataset.taskRow!)
-    setMarked(previous => {
-      const next = new Set(previous)
-      if (range && markedAnchor.current) {
-        const start = ids.indexOf(markedAnchor.current), end = ids.indexOf(id)
+  function visibleRowIds() {
+    return Array.from(canvasRef.current?.querySelectorAll<HTMLElement>('[data-task-row]') ?? [])
+      .filter(row => !row.closest('[inert]'))
+      .map(row => row.dataset.taskRow!)
+  }
+  function exitMultiSelect(keepSelection = true) {
+    if (!marked.size) return
+    const anchor = markedAnchor.current
+    setMarked(new Set())
+    if (keepSelection && anchor && visibleIds.has(anchor) && anchor !== focusedTaskId) {
+      setSelectedTaskId(anchor)
+    }
+  }
+  function selectTask(id: string, opts: { range?: boolean; ctrl?: boolean; fromBox?: boolean } = {}) {
+    const ids = visibleRowIds()
+    const currentAnchor = markedAnchor.current ?? selectedTaskId ?? focusedTaskId
+    setSelectedTaskId(null)
+    if (opts.range) {
+      const anchor = currentAnchor && ids.includes(currentAnchor) ? currentAnchor : null
+      if (anchor) {
+        const start = ids.indexOf(anchor), end = ids.indexOf(id)
         if (start >= 0 && end >= 0) {
-          ids.slice(Math.min(start, end), Math.max(start, end) + 1).forEach(value => next.add(value))
-          return next
+          const rangeIds = ids.slice(Math.min(start, end), Math.max(start, end) + 1)
+          setMarked(previous => {
+            const next = opts.ctrl ? new Set(previous) : new Set<string>()
+            rangeIds.forEach(value => next.add(value))
+            return next
+          })
+          markedAnchor.current = anchor
+          return
         }
       }
+      setMarked(new Set([id]))
+      markedAnchor.current = id
+      return
+    }
+    if (opts.ctrl && marked.size === 0) {
+      const next = new Set<string>()
+      if (currentAnchor && currentAnchor !== id && visibleIds.has(currentAnchor)) {
+        next.add(currentAnchor)
+      }
+      next.add(id)
+      setMarked(next)
+      markedAnchor.current = id
+      return
+    }
+    setMarked(previous => {
+      const next = new Set(previous)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       if (next.size === 0) markedAnchor.current = null
+      else markedAnchor.current = id
       return next
     })
-    if (!range) markedAnchor.current = id
   }
+  function toggleSelectAllVisible() {
+    const allIds = visible.map(t => t.id)
+    const allMarked = allIds.length > 0 && allIds.every(id => marked.has(id))
+    setMarked(allMarked ? new Set() : new Set(allIds))
+    if (allMarked) markedAnchor.current = null
+    else if (allIds.length) markedAnchor.current = allIds[0]
+  }
+  async function toggleBatchComplete() {
+    if (!selectedTasks.length) return
+    const nextCompleted = !allMarkedComplete
+    if (await dispatchBatch(selectedTasks.map(t => ({ action: 'toggle', completed: nextCompleted, id: t.id })))) {
+      showUndoToast((nextCompleted ? '已完成 ' : '已重开 ') + markedVisibleTasks.length + ' 项')
+      setMarked(new Set())
+      markedAnchor.current = null
+    }
+  }
+  function toggleBatchPin() {
+    if (!markedVisibleTasks.length) return
+    const nextPinned = !allMarkedPinned
+    for (const task of markedVisibleTasks) {
+      if (pinned.has(task.id) !== nextPinned) {
+        updatePreferences({ pinned: [task.id, nextPinned] })
+      }
+    }
+  }
+  function focusTask(t: Task) {
+    setFocusedTaskId(t.id)
+    setSelectedTaskId(null)
+    markedAnchor.current = t.id
+    open(t)
+  }
+  useEffect(() => {
+    if (focusedTaskId && w[focusedTaskId]?.kind !== 'task') setFocusedTaskId(null)
+    if (selectedTaskId && w[selectedTaskId]?.kind !== 'task') setSelectedTaskId(null)
+    if (marked.size > 0) {
+      let stale = false
+      for (const id of marked) {
+        if (w[id]?.kind !== 'task') { stale = true; break }
+      }
+      if (stale) {
+        setMarked(previous => {
+          const next = new Set([...previous].filter(id => w[id]?.kind === 'task'))
+          if (next.size === 0) markedAnchor.current = null
+          return next
+        })
+      }
+    }
+  }, [w, focusedTaskId, selectedTaskId, marked])
   function editTitle(task: Task) {
     setRename({ id: task.id, title: task.title })
     setObjectMenu(null)
@@ -1479,10 +1655,15 @@ export function WorkspaceView({
   function actionFor(action: TaskAction['kind'], tasks: Task[]) {
     if (tasks.length) setTaskAction({ kind: action, tasks })
   }
-  async function removeTasks(tasks: Task[]) {
+  async function removeTasks(tasks: Task[], nextSelectedId?: string | null) {
     if (await dispatchBatch(tasks.map(t => ({ action: 'remove', id: t.id })))) {
       showUndoToast('已删除 ' + tasks.length + ' 项', '撤销删除')
       setMarked(new Set())
+      markedAnchor.current = null
+      if (nextSelectedId !== undefined) {
+        setSelectedTaskId(nextSelectedId)
+        markedAnchor.current = nextSelectedId
+      }
       return true
     }
     return false
@@ -1506,10 +1687,162 @@ export function WorkspaceView({
     setMarked(new Set())
     return true
   }
-  function requestDelete(items: Task[]) {
+  function requestDelete(items: Task[], nextSelectedId?: string | null) {
     if (items.length > 1 || items.some(t => children(w, t.id).length))
       actionFor('remove', items)
-    else if (items.length) void removeTasks(items)
+    else if (items.length) void removeTasks(items, nextSelectedId)
+  }
+  function snapshotTaskTrees(roots: Task[]): CopiedTaskTree[] {
+    const rootSet = new Set(roots.map(r => r.id))
+    const deduped = roots.filter(t => !ancestors(w, t).some(parent => rootSet.has(parent.id)))
+    return deduped.map(root => {
+      const tree = subtree(w, root)
+      const ids = new Map(tree.map((item, i) => [item.id, i]))
+      return tree.map(item => ({
+        title: item.title,
+        notes: item.notes,
+        tags: [...item.tags],
+        priority: item.priority,
+        due: item.due,
+        time: item.time,
+        location: item.location,
+        repeat: item.repeat,
+        parentIndex: item.id === root.id ? null : (ids.get(item.parentId!) ?? null),
+      }))
+    })
+  }
+  function buildPasteCommands(
+    trees: CopiedTaskTree[],
+    target: { listId: string; sectionId: string | null; parentId: string | null; afterId?: string },
+  ): { commands: Input[]; rootIds: string[] } {
+    if (!trees.length) return { commands: [], rootIds: [] }
+    const resolvedSectionId =
+      target.parentId !== null
+        ? target.sectionId
+        : target.sectionId ??
+          (all
+            .filter((e): e is Section => e.kind === 'section' && e.listId === target.listId)
+            .sort((a, b) => a.order - b.order)[0]?.id ??
+            defaultSectionId(target.listId))
+    const after = target.afterId ? w[target.afterId] : null
+    const nextSibling =
+      after?.kind === 'task'
+        ? all
+            .filter(
+              (row): row is Task =>
+                row.kind === 'task' &&
+                row.order > after.order &&
+                row.parentId === target.parentId &&
+                row.listId === target.listId &&
+                row.sectionId === resolvedSectionId,
+            )
+            .sort((a, b) => a.order - b.order)[0]
+        : undefined
+    const commands: Input[] = []
+    const rootIds: string[] = []
+    trees.forEach((tree, treeIndex) => {
+      const ids = tree.map(() => crypto.randomUUID())
+      const rootOrder =
+        after?.kind === 'task'
+          ? after.order + ((nextSibling ? nextSibling.order - after.order : 1000) * (treeIndex + 1)) / (trees.length + 1)
+          : undefined
+      tree.forEach((item, i) => {
+        if (item.parentIndex === null) rootIds.push(ids[i])
+        commands.push({
+          action: 'create',
+          id: ids[i],
+          values: {
+            title: item.title,
+            notes: item.notes,
+            tags: [...item.tags],
+            ...(item.priority && item.priority !== 'none' ? { priority: item.priority } : {}),
+            due: item.due,
+            time: item.time,
+            location: item.location,
+            repeat: item.repeat,
+            zone: localZone,
+            listId: target.listId,
+            sectionId: resolvedSectionId,
+            parentId: item.parentIndex === null ? target.parentId : ids[item.parentIndex],
+            ...(item.parentIndex === null && rootOrder !== undefined ? { order: rootOrder } : {}),
+          },
+        })
+      })
+    })
+    return { commands, rootIds }
+  }
+  function copyTasks(roots: Task[]) {
+    if (!roots.length) return
+    const trees = snapshotTaskTrees(roots)
+    if (!trees.length) return
+    setCopiedTrees(trees)
+    const plain = trees.map(tree => tree[0].title).join('\n')
+    try {
+      void navigator.clipboard?.writeText(plain)
+    } catch {
+      // Clipboard write is optional; in-app clipboard still works.
+    }
+    toast.success(trees.length > 1 ? `已复制 ${trees.length} 项` : '已复制事项')
+  }
+  async function pasteTasks(target: { listId: string; sectionId: string | null; parentId: string | null; afterId?: string }) {
+    if (!copiedTrees.length) return
+    const { commands, rootIds } = buildPasteCommands(copiedTrees, target)
+    if (!commands.length) return
+    if (commands.length > 500) {
+      setFeedback('每次最多粘贴 500 个事项')
+      return
+    }
+    if (await dispatchBatch(commands)) {
+      rootIds.forEach(id => markEntering(id))
+      if (target.parentId) reveal([...ancestors(w, w[target.parentId] as Task).map(a => a.id), target.parentId])
+      toast.success(copiedTrees.length > 1 ? `已粘贴 ${copiedTrees.length} 项` : '已粘贴事项')
+    }
+  }
+  async function duplicateTasks(roots: Task[]) {
+    if (!roots.length) return
+    const rootSet = new Set(roots.map(r => r.id))
+    const deduped = roots.filter(t => !ancestors(w, t).some(parent => rootSet.has(parent.id)))
+    if (!deduped.length) return
+    const allCommands: Input[] = []
+    const allRootIds: string[] = []
+    const sameContainer = deduped.every(
+      t => t.listId === deduped[0].listId && t.sectionId === deduped[0].sectionId && t.parentId === deduped[0].parentId,
+    )
+    if (sameContainer) {
+      const last = deduped[deduped.length - 1]
+      const { commands, rootIds } = buildPasteCommands(snapshotTaskTrees(deduped), {
+        listId: last.listId,
+        sectionId: last.sectionId,
+        parentId: last.parentId,
+        afterId: last.id,
+      })
+      allCommands.push(...commands)
+      allRootIds.push(...rootIds)
+    } else {
+      for (const root of deduped) {
+        const { commands, rootIds } = buildPasteCommands(snapshotTaskTrees([root]), {
+          listId: root.listId,
+          sectionId: root.sectionId,
+          parentId: root.parentId,
+          afterId: root.id,
+        })
+        allCommands.push(...commands)
+        allRootIds.push(...rootIds)
+      }
+    }
+    if (!allCommands.length) return
+    if (allCommands.length > 500) {
+      setFeedback('每次最多制作 500 个事项的副本')
+      return
+    }
+    if (await dispatchBatch(allCommands)) {
+      allRootIds.forEach(id => markEntering(id))
+      if (marked.size > 0) {
+        setMarked(new Set())
+        markedAnchor.current = null
+      }
+      toast.success(deduped.length > 1 ? `已制作 ${deduped.length} 个副本` : '已制作副本')
+    }
   }
   function saveTemplate(task: Task) {
     const tree = subtree(w, task)
@@ -1593,11 +1926,16 @@ export function WorkspaceView({
         return
       }
       if (modalOpen) return
-      const focusRow = el?.closest<HTMLElement>('[data-task-row]')
-      const focusItem = focusRow?.dataset.taskRow ? w[focusRow.dataset.taskRow] : null
-      if (!editing && !detail && (e.metaKey || e.ctrlKey) && e.key === 'Enter' && focusItem?.kind === 'task' && !flat) {
+      const inDetails = Boolean(el?.closest('.details'))
+      const domRowId = el?.closest<HTMLElement>('[data-task-row]')?.dataset.taskRow ?? null
+      const activeId = selectedTaskId ?? focusedTaskId ?? domRowId
+      const activeEntity = activeId && visibleIds.has(activeId) ? w[activeId] : null
+      const activeTask = activeEntity?.kind === 'task' ? activeEntity : null
+      const listShortcutsBlocked = editing || manage || settingsTab || inDetails || (isMobileViewport && narrowPage === 'detail')
+
+      if (!listShortcutsBlocked && (e.metaKey || e.ctrlKey) && e.key === 'Enter' && activeTask && !flat) {
         e.preventDefault()
-        openInlineDraft(focusItem.sectionId, focusItem.id, focusItem.listId)
+        openInlineDraft(activeTask.sectionId, activeTask.id, activeTask.listId)
         return
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
@@ -1607,6 +1945,43 @@ export function WorkspaceView({
         }
         return
       }
+      if (!listShortcutsBlocked && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'c' && !window.getSelection()?.toString()) {
+          const targets = multiSelect ? selectedTasks : activeTask ? [activeTask] : []
+          if (targets.length) {
+            e.preventDefault()
+            copyTasks(targets)
+          }
+          return
+        }
+        if (key === 'v' && copiedTrees.length > 0 && view !== 'done') {
+          if (activeTask && !flat) {
+            e.preventDefault()
+            void pasteTasks({
+              listId: activeTask.listId,
+              sectionId: activeTask.sectionId,
+              parentId: activeTask.parentId,
+              afterId: activeTask.id,
+            })
+            return
+          }
+          const destList = selected ?? inbox
+          if (destList) {
+            e.preventDefault()
+            void pasteTasks({ listId: destList.id, sectionId: null, parentId: null })
+            return
+          }
+        }
+        if (key === 'd' && view !== 'done') {
+          const targets = multiSelect ? selectedTasks : activeTask ? [activeTask] : []
+          if (targets.length) {
+            e.preventDefault()
+            void duplicateTasks(targets)
+          }
+          return
+        }
+      }
 
       if (e.key === 'Escape') {
         if (mobileSettingsPage && !document.querySelector('[role="alertdialog"], [role="dialog"]')) {
@@ -1614,17 +1989,18 @@ export function WorkspaceView({
           closeSettings()
           return
         }
-        if (manage || settingsTab || detail) return
+        if (manage || settingsTab) return
         if (draft) {
           e.preventDefault()
           setDraft(null)
           return
         }
         if (marked.size) {
-          setMarked(new Set())
-          markedAnchor.current = null
+          e.preventDefault()
+          exitMultiSelect(true)
           return
         }
+        if (detail && (!dockDetails || inDetails)) return
         if (showFilters) {
           e.preventDefault()
           setShowFilters(false)
@@ -1637,16 +2013,13 @@ export function WorkspaceView({
         return
       }
 
-      if (editing || manage || settingsTab) return
+      if (listShortcutsBlocked) return
 
-      // Alt + Up/Down reorders focused task row.
+      // Alt + Up/Down reorders active task row.
       if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-        const rowEl = el?.closest<HTMLElement>('[data-task-row]')
-        const taskId = rowEl?.dataset.taskRow
-        const t = taskId ? w[taskId] : null
-        if (t?.kind === 'task') {
+        if (activeTask) {
           e.preventDefault()
-          void shift(t, e.key === 'ArrowUp' ? -1 : 1)
+          void shift(activeTask, e.key === 'ArrowUp' ? -1 : 1)
         }
         return
       }
@@ -1659,64 +2032,100 @@ export function WorkspaceView({
         focusSearch()
         return
       }
+
+      const onForeignControl = Boolean(
+        el && el.closest('button, a, [role="button"]') && !el.closest('[data-task-row] .task-label'),
+      )
+
       if (e.key.toLowerCase() === 'n' && (onHome || view !== 'done')) {
         e.preventDefault()
         if (onHome) quickAddFromHome()
+        else if (activeTask && !flat) openInlineDraft(activeTask.sectionId, activeTask.parentId, activeTask.listId, activeTask.id)
         else openDefaultDraft()
         return
       }
 
-      if (detail) return
-
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const labels = Array.from(
-          canvasRef.current?.querySelectorAll<HTMLButtonElement>(
-            '[data-task-row] .task-label',
-          ) ?? [],
-        )
-        const available = labels.filter(label => !label.closest('[inert]'))
-        if (!available.length) return
+        const ids = visibleRowIds()
+        if (!ids.length) return
         e.preventDefault()
-        const idx = available.indexOf(document.activeElement as HTMLButtonElement)
+        const currentId = selectedTaskId ?? focusedTaskId
+        const idx = currentId ? ids.indexOf(currentId) : -1
         const nextIdx =
           idx < 0
             ? e.key === 'ArrowDown'
               ? 0
-              : available.length - 1
-            : (idx + (e.key === 'ArrowDown' ? 1 : -1) + available.length) %
-              available.length
-        available[nextIdx]?.focus()
+              : ids.length - 1
+            : (idx + (e.key === 'ArrowDown' ? 1 : -1) + ids.length) % ids.length
+        const nextId = ids[nextIdx]
+        setSelectedTaskId(nextId)
+        markedAnchor.current = nextId
+        if (document.activeElement instanceof HTMLElement && document.activeElement.closest('[data-task-row]')) {
+          document.activeElement.blur()
+        }
+        requestAnimationFrame(() => {
+          canvasRef.current?.querySelector<HTMLElement>(`[data-task-row="${nextId}"]`)?.scrollIntoView({ block: 'nearest' })
+        })
         return
       }
 
-      const rowEl = el?.closest<HTMLElement>('[data-task-row]')
-      const taskId = rowEl?.dataset.taskRow
-      const focusedTask = taskId ? w[taskId] : null
-      if (focusedTask?.kind === 'task') {
-        if (e.key === 'F2') { e.preventDefault(); editTitle(focusedTask); return }
-        if (e.key.toLowerCase() === 'd') { e.preventDefault(); actionFor('date', [focusedTask]); return }
-        if (e.key.toLowerCase() === 'm') { e.preventDefault(); actionFor('move', [focusedTask]); return }
-        if (e.key === 'Enter' && !flat && el?.classList.contains('task-label')) {
+      if ((e.key === 'Delete' || (IS_APPLE_PLATFORM && e.key === 'Backspace')) && !onForeignControl) {
+        if (marked.size > 0 && selectedTasks.length > 0) {
           e.preventDefault()
-          openInlineDraft(focusedTask.sectionId, focusedTask.parentId, focusedTask.listId, focusedTask.id)
+          requestDelete(selectedTasks)
           return
         }
-        if (e.key === 'Tab' && !flat && el?.classList.contains('task-label') && (e.shiftKey ? !!focusedTask.parentId : visible.some(t => t.order < focusedTask.order && t.parentId === focusedTask.parentId && t.listId === focusedTask.listId && t.sectionId === focusedTask.sectionId))) {
+        if (activeTask) {
           e.preventDefault()
-          void indentExistingTask(focusedTask, e.shiftKey)
+          const ids = visibleRowIds()
+          const idx = ids.indexOf(activeTask.id)
+          const nextId = ids[idx + 1] ?? ids[idx - 1] ?? null
+          requestDelete([activeTask], nextId)
           return
         }
-        if (e.key === ' ' && el?.classList.contains('task-label')) {
+      }
+
+      if (e.key === ' ' && !onForeignControl) {
+        if (marked.size > 0 && selectedTasks.length > 0) {
           e.preventDefault()
-          const p = stats.get(focusedTask.id)
-          if (p) void handleToggleTask(focusedTask, !p.complete)
+          void toggleBatchComplete()
+          return
+        }
+        if (activeTask) {
+          e.preventDefault()
+          const p = stats.get(activeTask.id)
+          if (p) void handleToggleTask(activeTask, !p.complete)
+          return
+        }
+      }
+
+      if (activeTask) {
+        if (e.key === 'F2') { e.preventDefault(); editTitle(activeTask); return }
+        if (e.key.toLowerCase() === 'd') {
+          e.preventDefault()
+          actionFor('date', marked.size > 0 ? markedVisibleTasks : [activeTask])
+          return
+        }
+        if (e.key.toLowerCase() === 'm') {
+          e.preventDefault()
+          actionFor('move', marked.size > 0 ? selectedTasks : [activeTask])
+          return
+        }
+        if (e.key === 'Enter' && !onForeignControl) {
+          e.preventDefault()
+          focusTask(activeTask)
+          return
+        }
+        if (e.key === 'Tab' && !flat && !onForeignControl && (e.shiftKey ? !!activeTask.parentId : visible.some(t => t.order < activeTask.order && t.parentId === activeTask.parentId && t.listId === activeTask.listId && t.sectionId === activeTask.sectionId))) {
+          e.preventDefault()
+          void indentExistingTask(activeTask, e.shiftKey)
           return
         }
         if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !flat) {
-          const subs = children(w, focusedTask.id)
+          const subs = children(w, activeTask.id)
           if (subs.length > 0) {
             e.preventDefault()
-            changeCollapsed([focusedTask.id], e.key === 'ArrowLeft')
+            changeCollapsed([activeTask.id], e.key === 'ArrowLeft')
           }
         }
       }
@@ -1834,10 +2243,11 @@ export function WorkspaceView({
             className={
               'task-row' +
               (p.complete ? ' is-complete' : '') +
-              (detail?.id === t.id ? ' is-selected' : '') +
+              (focusedTaskId === t.id ? ' is-focused' : '') +
+              (selectedTaskId === t.id ? ' is-selected' : '') +
               (marked.has(t.id) ? ' is-marked' : '')
             }
-            aria-selected={marked.size > 0 ? marked.has(t.id) : undefined}
+            aria-selected={multiSelect ? marked.has(t.id) : (selectedTaskId === t.id || focusedTaskId === t.id || undefined)}
             data-drop-inside={insideTarget === t.id ? '' : undefined}
             data-draggable={canDragTasks && rename?.id !== t.id ? '' : undefined}
             style={{ '--task-depth': Math.min(depth, 6) } as React.CSSProperties}
@@ -1847,36 +2257,40 @@ export function WorkspaceView({
               drag.start(t, e)
             }}
           >
-            {marked.size > 0 && (
+            <span className={'task-lead-slot' + (multiSelect ? ' is-multi' : '')}>
+              <Ring
+                percent={p.percent}
+                complete={p.complete}
+                hasSubtasks={children(w, t.id).length > 0}
+                hidden={multiSelect}
+                label={
+                  t.title +
+                  '，' +
+                  p.done +
+                  '/' +
+                  p.total +
+                  '，' +
+                  (p.complete ? '重开' : '完成')
+                }
+                onClick={() => void handleToggleTask(t, !p.complete)}
+              />
               <button
                 type="button"
                 className={'task-select-box' + (marked.has(t.id) ? ' is-checked' : '')}
                 aria-label={(marked.has(t.id) ? '取消选择 ' : '选择 ') + t.title}
                 aria-pressed={marked.has(t.id)}
+                aria-hidden={!multiSelect || undefined}
+                tabIndex={multiSelect ? 0 : -1}
                 data-no-drag
                 onClick={e => {
                   e.stopPropagation()
-                  selectTask(t.id, e.shiftKey)
+                  if (!multiSelect) return
+                  selectTask(t.id, { range: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, fromBox: true })
                 }}
               >
-                {marked.has(t.id) && <Check strokeWidth={2.8} />}
+                <Check strokeWidth={2.6} />
               </button>
-            )}
-            <Ring
-              percent={p.percent}
-              complete={p.complete}
-              hasSubtasks={children(w, t.id).length > 0}
-              label={
-                t.title +
-                '，' +
-                p.done +
-                '/' +
-                p.total +
-                '，' +
-                (p.complete ? '重开' : '完成')
-              }
-              onClick={() => void handleToggleTask(t, !p.complete)}
-            />
+            </span>
             {rename?.id === t.id ? <input autoFocus className="row-rename" aria-label="任务标题"
               value={rename.title} maxLength={500} onChange={e => setRename({ id: t.id, title: e.target.value })}
               onBlur={e => void commitTitle(t.id, e.currentTarget.value)}
@@ -1887,14 +2301,17 @@ export function WorkspaceView({
               }} /> :
               <div className="task-copy">
                 <button className="task-label" data-drag-surface title={t.title} onClick={e => {
-                  if (e.ctrlKey || e.metaKey || e.shiftKey || marked.size > 0) { selectTask(t.id, e.shiftKey); return }
-                  if (e.detail === 0 || isMobileViewport) { open(t); return }
-                  if (rowClick.current !== null) window.clearTimeout(rowClick.current)
-                  rowClick.current = window.setTimeout(() => { rowClick.current = null; open(t) }, 230)
+                  if (e.shiftKey) { selectTask(t.id, { range: true, ctrl: e.ctrlKey || e.metaKey }); return }
+                  if (e.ctrlKey || e.metaKey) { selectTask(t.id, { ctrl: true }); return }
+                  if (multiSelect) {
+                    if (isMobileViewport) { selectTask(t.id, { fromBox: true }); return }
+                    setMarked(new Set())
+                    focusTask(t)
+                    return
+                  }
+                  focusTask(t)
                 }} onDoubleClick={e => {
-                  if (e.ctrlKey || e.metaKey || e.shiftKey || marked.size > 0) return
-                  if (rowClick.current !== null) window.clearTimeout(rowClick.current)
-                  rowClick.current = null
+                  if (e.ctrlKey || e.metaKey || e.shiftKey || multiSelect) return
                   editTitle(t)
                 }}>
                   <span className="task-name">{t.title}</span>
@@ -2207,7 +2624,7 @@ export function WorkspaceView({
         >
           <Search size={15} aria-hidden="true" />
           <span><span className="desktop-only">{t('搜索或命令…')}</span><span className="mobile-only">{t('搜索任务、列表或命令…')}</span></span>
-          <kbd className="desktop-only">Ctrl K</kbd>
+          <kbd className="desktop-only">{MOD_KEY} K</kbd>
         </button>
         <ScrollArea label="工作区导航" className="scroll-area-fill" viewportProps={{ className: 'nav-scroll', 'data-drag-scroll': true }}>
         <div className="nav-group nav-block">
@@ -2521,26 +2938,6 @@ export function WorkspaceView({
               ))}
             </div>
           )}
-          {marked.size > 0 && <div className="batch-actions" role="toolbar" aria-label="批量操作">
-            <strong>已选 {selectedTasks.length} 项</strong>
-            <Button size="small" variant="outline" onClick={async () => {
-              if (await dispatchBatch(selectedTasks.map(t => ({ action: 'toggle', completed: true, id: t.id })))) {
-                showUndoToast('已完成 ' + selectedTasks.length + ' 项')
-                setMarked(new Set())
-              }
-            }}>完成</Button>
-            <Button size="small" variant="outline" onClick={() => actionFor('date', selectedTasks)}>改期</Button>
-            <Button size="small" variant="outline" onClick={() => actionFor('move', selectedTasks)}>移动</Button>
-            <Button size="small" variant="outline" onClick={() => actionFor('tag', selectedTasks)}>标签</Button>
-            <Button size="small" variant="ghost" onClick={() => requestDelete(selectedTasks)}>删除</Button>
-            <Button size="small" variant="outline" onClick={() => {
-              const allIds = visible.map(t => t.id)
-              const allMarked = allIds.length > 0 && allIds.every(id => marked.has(id))
-              setMarked(allMarked ? new Set() : new Set(allIds))
-              if (allMarked) markedAnchor.current = null
-            }}>{visible.length > 0 && visible.every(t => marked.has(t.id)) ? '全不选' : '全选'}</Button>
-            <Button size="small" variant="ghost" onClick={() => { setMarked(new Set()); markedAnchor.current = null }}>取消选择</Button>
-          </div>}
           <div
             className="view-transition-stage view-transition"
             key={view + '|' + tag + '|' + (query.trim() ? 'q' : '')}
@@ -2672,6 +3069,51 @@ export function WorkspaceView({
           </div>
         </div>
         </ScrollArea>
+        {multiSelect && (
+          <div className="batch-actions-dock" role="toolbar" aria-label="批量操作">
+            <span className="batch-count">已选 {markedVisibleTasks.length} 项</span>
+            <button type="button" className="batch-text-btn" onClick={toggleSelectAllVisible}>
+              {allVisibleMarked ? '全不选' : '全选'}
+            </button>
+            <span className="batch-divider" aria-hidden="true" />
+            <div className="batch-btn-group">
+              <button type="button" className="batch-pill-btn" onClick={() => void toggleBatchComplete()}>
+                {allMarkedComplete ? <RotateCcw /> : <Check />}
+                <span>{allMarkedComplete ? '重开' : '完成'}</span>
+              </button>
+              <button type="button" className="batch-pill-btn" onClick={() => actionFor('date', markedVisibleTasks)}>
+                <CalendarDays />
+                <span>改期</span>
+              </button>
+              <button type="button" className="batch-pill-btn" onClick={() => actionFor('move', selectedTasks)}>
+                <FolderInput />
+                <span>移动</span>
+              </button>
+              <button type="button" className="batch-pill-btn" onClick={() => actionFor('tag', markedVisibleTasks)}>
+                <Tag />
+                <span>标签</span>
+              </button>
+            </div>
+            <span className="batch-divider" aria-hidden="true" />
+            <button type="button" className="batch-pill-btn is-danger" onClick={() => requestDelete(selectedTasks)}>
+              <Trash2 />
+              <span>删除</span>
+            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className="batch-close-btn"
+                  aria-label="退出多选"
+                  onClick={() => exitMultiSelect(true)}
+                >
+                  <X />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>退出多选 (Esc)</TooltipContent>
+            </Tooltip>
+          </div>
+        )}
       </main>
       {dragPreview && createPortal(
         <div className="drag-overlay" aria-hidden="true">
@@ -2754,17 +3196,30 @@ export function WorkspaceView({
           </CommandList>
         </Command>
       </Modal>}
-      {help && <Modal title="快捷键" close={() => setHelp(false)}>
-        <dl className="shortcut-list">
-          {[
-            ['N / /', '快速添加 / 搜索'], ['Ctrl / ⌘ + K', '命令面板'],
-            ['↑ / ↓', '在任务间移动焦点'], ['← / →', '折叠 / 展开子任务'],
-            ['Space', '完成或重开'], ['Enter', '在当前任务后添加同级任务'],
-            ['Ctrl / ⌘ + Enter', '添加子任务'], ['F2', '重命名'], ['Shift + F10 / 菜单键', '打开列表或事项菜单'],
-            ['Tab / Shift + Tab', '任务缩进 / 提升层级'], ['Alt + ↑ / ↓', '手动排序'],
-            ['D / M', '改期 / 移动'], ['Ctrl / ⌘ + Z', '撤销'], ['Esc', '取消或关闭'],
-          ].map(([key, label]) => <Fragment key={key}><dt><kbd>{key}</kbd></dt><dd>{label}</dd></Fragment>)}
-        </dl>
+      {help && <Modal title="快捷键" className="shortcuts-modal" close={() => setHelp(false)}>
+        <div className="shortcut-groups">
+          {SHORTCUT_GROUPS.map(group => (
+            <section className="shortcut-group" key={group.title}>
+              <h3 className="shortcut-group-title">{group.title}</h3>
+              <dl className="shortcut-list">
+                {group.items.map(item => (
+                  <div className="shortcut-row" key={item.label}>
+                    <dd>{item.label}</dd>
+                    <dt>
+                      <span className="shortcut-keys">
+                        {item.keys.map((token, idx) =>
+                          typeof token === 'string'
+                            ? <kbd key={idx}>{token}</kbd>
+                            : <span className="shortcut-sep" key={idx} aria-hidden="true">{token.sep}</span>,
+                        )}
+                      </span>
+                    </dt>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
       </Modal>}
       {taskAction && <TaskActionDialog action={taskAction} today={now} workspace={w}
         close={() => setTaskAction(null)} apply={applyTaskAction} />}
@@ -2773,11 +3228,14 @@ export function WorkspaceView({
           {menuList && <ListMenuItems
             sort={listSorts[menuList.id] ?? 'manual'}
             icon={menuList.icon}
+            canPaste={copiedTrees.length > 0}
+            pasteCount={copiedTrees.length}
             onSort={sort => pick(menuList.id, () => setListSorts(previous => ({ ...previous, [menuList.id]: sort })))}
             onFold={closed => pick(menuList.id, () => {
               const branches = tasks.filter(task => task.listId === menuList.id && children(w, task.id).length > 0)
               changeCollapsed(branches.map(task => task.id), closed)
             })}
+            onPaste={() => void pasteTasks({ listId: menuList.id, sectionId: null, parentId: null })}
             onTemplate={() => setTemplateListId(menuList.id)}
             onIcon={menuList.inbox ? undefined : nextIcon => {
               void dispatch({ action: 'edit', kind: 'list', id: menuList.id, values: { icon: nextIcon } })
@@ -2785,35 +3243,75 @@ export function WorkspaceView({
             onRename={menuList.inbox ? undefined : () => setManage({ kind: 'list', row: menuList, intent: 'rename' })}
             onDelete={menuList.inbox ? undefined : () => setManage({ kind: 'list', row: menuList, intent: 'delete' })}
           />}
-          {menuTask && <TaskMenuItems
-            selected={marked.has(menuTask.id)} pinned={pinned.has(menuTask.id)}
-            onOpen={() => open(menuTask)}
-            onAdd={view !== 'done' ? () => {
-              const add = () => openInlineDraft(menuTask.sectionId, menuTask.id, menuTask.listId)
-              if (!flat) add()
-              else pick(menuTask.listId, () => {
-                setQuery('')
-                setTag('')
-                add()
-              })
-            } : undefined}
-            onDate={() => actionFor('date', [menuTask])}
-            onMove={() => actionFor('move', [menuTask])}
-            onSelect={() => selectTask(menuTask.id, false)}
-            onPin={() => updatePreferences({ pinned: [menuTask.id, !pinned.has(menuTask.id)] })}
-            onSaveTemplate={() => saveTemplate(menuTask)}
-            onSkip={menuTask.repeat && !stats.get(menuTask.id)?.complete ? async () => {
-              if (await dispatch({ action: 'skip', id: menuTask.id })) showUndoToast('已跳过本次', '撤销跳过')
-            } : undefined}
-            onCatchUp={menuTask.repeat && menuTask.due && !stats.get(menuTask.id)?.complete && isOverdue(menuTask, localZone, now) ? async () => {
-              const nextDue = catchUpDue(menuTask, now)
-              if (nextDue && nextDue !== menuTask.due && await dispatch({ action: 'edit', id: menuTask.id, values: reschedule(menuTask, nextDue) }))
-                showUndoToast('已追平至 ' + nextDue, '撤销追平')
-            } : undefined}
-            onDelete={() => requestDelete([menuTask])}
-            confirmDelete={children(w, menuTask.id).length > 0}
-          />}
+          {menuTask && (multiSelect && marked.has(menuTask.id) ? (
+            <BatchTaskMenuItems
+              count={markedVisibleTasks.length}
+              allComplete={allMarkedComplete}
+              allPinned={allMarkedPinned}
+              allSelected={allVisibleMarked}
+              canPaste={copiedTrees.length > 0}
+              pasteCount={copiedTrees.length}
+              onToggleComplete={() => void toggleBatchComplete()}
+              onDate={() => actionFor('date', markedVisibleTasks)}
+              onMove={() => actionFor('move', selectedTasks)}
+              onTag={() => actionFor('tag', markedVisibleTasks)}
+              onCopy={() => copyTasks(selectedTasks)}
+              onPaste={view !== 'done' ? () => void pasteTasks({
+                listId: menuTask.listId,
+                sectionId: menuTask.sectionId,
+                parentId: menuTask.parentId,
+                afterId: menuTask.id,
+              }) : undefined}
+              onDuplicate={view !== 'done' ? () => void duplicateTasks(selectedTasks) : undefined}
+              onTogglePin={toggleBatchPin}
+              onToggleSelectAll={toggleSelectAllVisible}
+              onExit={() => exitMultiSelect(true)}
+              onDelete={() => requestDelete(selectedTasks)}
+            />
+          ) : (
+            <TaskMenuItems
+              selected={marked.has(menuTask.id)} pinned={pinned.has(menuTask.id)}
+              canPaste={copiedTrees.length > 0}
+              pasteCount={copiedTrees.length}
+              onOpen={() => focusTask(menuTask)}
+              onAdd={view !== 'done' ? () => {
+                const add = () => openInlineDraft(menuTask.sectionId, menuTask.id, menuTask.listId)
+                if (!flat) add()
+                else pick(menuTask.listId, () => {
+                  setQuery('')
+                  setTag('')
+                  add()
+                })
+              } : undefined}
+              onDate={() => actionFor('date', [menuTask])}
+              onMove={() => actionFor('move', [menuTask])}
+              onCopy={() => copyTasks([menuTask])}
+              onPaste={view !== 'done' ? () => void pasteTasks({
+                listId: menuTask.listId,
+                sectionId: menuTask.sectionId,
+                parentId: menuTask.parentId,
+                afterId: menuTask.id,
+              }) : undefined}
+              onDuplicate={view !== 'done' ? () => void duplicateTasks([menuTask]) : undefined}
+              onSelect={() => selectTask(menuTask.id, { fromBox: true })}
+              onPin={() => updatePreferences({ pinned: [menuTask.id, !pinned.has(menuTask.id)] })}
+              onSaveTemplate={() => saveTemplate(menuTask)}
+              onSkip={menuTask.repeat && !stats.get(menuTask.id)?.complete ? async () => {
+                if (await dispatch({ action: 'skip', id: menuTask.id })) showUndoToast('已跳过本次', '撤销跳过')
+              } : undefined}
+              onCatchUp={menuTask.repeat && menuTask.due && !stats.get(menuTask.id)?.complete && isOverdue(menuTask, localZone, now) ? async () => {
+                const nextDue = catchUpDue(menuTask, now)
+                if (nextDue && nextDue !== menuTask.due && await dispatch({ action: 'edit', id: menuTask.id, values: reschedule(menuTask, nextDue) }))
+                  showUndoToast('已追平至 ' + nextDue, '撤销追平')
+              } : undefined}
+              onDelete={() => requestDelete([menuTask])}
+              confirmDelete={children(w, menuTask.id).length > 0}
+            />
+          ))}
           {menuSection && <SectionMenuItems
+            canPaste={copiedTrees.length > 0}
+            pasteCount={copiedTrees.length}
+            onPaste={() => void pasteTasks({ listId: menuSection.listId, sectionId: menuSection.id, parentId: null })}
             onRename={() => setManage({ kind: 'section', row: menuSection, intent: 'rename' })}
             onDelete={() => setManage({ kind: 'section', row: menuSection, intent: 'delete' })}
           />}

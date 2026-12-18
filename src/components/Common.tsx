@@ -87,6 +87,7 @@ export function Ring({
   onClick,
   label,
   large = false,
+  hidden = false,
 }: {
   percent: number
   complete?: boolean
@@ -94,6 +95,7 @@ export function Ring({
   onClick?: () => void
   label: string
   large?: boolean
+  hidden?: boolean
 }) {
   const fill = complete
     ? 100
@@ -120,13 +122,16 @@ export function Ring({
       className={
         'progress-ring' +
         (large ? ' large-ring' : '') +
+        (hidden ? ' is-hidden' : '') +
         (phase === 'pop' ? ' is-popping' : '') +
         (phase === 'reopen' ? ' is-reopening' : '')
       }
       aria-label={label}
       title={label}
+      aria-hidden={hidden || undefined}
+      tabIndex={hidden ? -1 : undefined}
       aria-pressed={complete ? 'true' : fill > 0 ? 'mixed' : 'false'}
-      onClick={onClick}
+      onClick={hidden ? undefined : onClick}
     >
       <svg
         viewBox="0 0 24 24"

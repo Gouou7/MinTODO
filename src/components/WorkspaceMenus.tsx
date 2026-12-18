@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react'
 import {
-  ArrowUpDown, CalendarDays, ChevronsDown, ChevronsUp, FolderInput, LayoutTemplate,
-  ListPlus, Pencil, Pin, Shapes, SkipForward, SlidersHorizontal, SquareCheck, Trash2,
+  ArrowUpDown, CalendarDays, Check, ChevronsDown, ChevronsUp, ClipboardPaste, Copy, CopyPlus,
+  FolderInput, LayoutTemplate, ListPlus, Pencil, Pin, RotateCcw, Shapes, SkipForward,
+  SlidersHorizontal, SquareCheck, Tag, Trash2, X,
 } from 'lucide-react'
 import type { ListIcon } from '../../shared/model'
 import { LIST_ICON_OPTIONS } from '../lib/listIcons'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from './ui/dropdown-menu'
@@ -49,11 +50,14 @@ export function WorkspaceActionMenu({ anchor, title, close, children }: {
   )
 }
 
-export function ListMenuItems({ sort, icon, onSort, onFold, onTemplate, onIcon, onRename, onDelete }: {
+export function ListMenuItems({ sort, icon, canPaste, pasteCount = 0, onSort, onFold, onPaste, onTemplate, onIcon, onRename, onDelete }: {
   sort: ListSort
   icon?: ListIcon
+  canPaste?: boolean
+  pasteCount?: number
   onSort: (sort: ListSort) => void
   onFold: (closed: boolean) => void
+  onPaste?: () => void
   onTemplate: () => void
   onIcon?: (icon: ListIcon) => void
   onRename?: () => void
@@ -79,6 +83,11 @@ export function ListMenuItems({ sort, icon, onSort, onFold, onTemplate, onIcon, 
     </DropdownMenuGroup>
     <DropdownMenuSeparator />
     <DropdownMenuGroup>
+      {onPaste && (
+        <DropdownMenuItem disabled={!canPaste} onSelect={onPaste}>
+          <ClipboardPaste />{pasteCount > 1 ? `粘贴 (${pasteCount})` : '粘贴'}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onSelect={onTemplate}><LayoutTemplate />从模板新建…</DropdownMenuItem>
     </DropdownMenuGroup>
     {(onIcon || (onRename && onDelete)) && <>
@@ -119,14 +128,19 @@ export function ListMenuItems({ sort, icon, onSort, onFold, onTemplate, onIcon, 
   </>
 }
 
-export function TaskMenuItems({ selected, pinned, onOpen, onAdd, onDate, onMove,
-  onSelect, onPin, onSaveTemplate, onSkip, onCatchUp, onDelete, confirmDelete }: {
+export function TaskMenuItems({ selected, pinned, canPaste, pasteCount = 0, onOpen, onAdd, onDate, onMove,
+  onCopy, onPaste, onDuplicate, onSelect, onPin, onSaveTemplate, onSkip, onCatchUp, onDelete, confirmDelete }: {
   selected: boolean
   pinned: boolean
+  canPaste?: boolean
+  pasteCount?: number
   onOpen: () => void
   onAdd?: () => void
   onDate: () => void
   onMove: () => void
+  onCopy: () => void
+  onPaste?: () => void
+  onDuplicate?: () => void
   onSelect: () => void
   onPin: () => void
   onSaveTemplate: () => void
@@ -144,6 +158,16 @@ export function TaskMenuItems({ selected, pinned, onOpen, onAdd, onDate, onMove,
     </DropdownMenuGroup>
     <DropdownMenuSeparator />
     <DropdownMenuGroup>
+      <DropdownMenuItem onSelect={onCopy}><Copy />复制</DropdownMenuItem>
+      {onPaste && (
+        <DropdownMenuItem disabled={!canPaste} onSelect={onPaste}>
+          <ClipboardPaste />{pasteCount > 1 ? `粘贴 (${pasteCount})` : '粘贴'}
+        </DropdownMenuItem>
+      )}
+      {onDuplicate && <DropdownMenuItem onSelect={onDuplicate}><CopyPlus />制作副本</DropdownMenuItem>}
+    </DropdownMenuGroup>
+    <DropdownMenuSeparator />
+    <DropdownMenuGroup>
       <DropdownMenuItem onSelect={onSelect}><SquareCheck />{selected ? '取消选择' : '选择事项'}</DropdownMenuItem>
       <DropdownMenuItem onSelect={onPin}><Pin />{pinned ? '取消置顶' : '置顶'}</DropdownMenuItem>
       <DropdownMenuItem onSelect={onSaveTemplate}><LayoutTemplate />保存为模板</DropdownMenuItem>
@@ -153,6 +177,85 @@ export function TaskMenuItems({ selected, pinned, onOpen, onAdd, onDate, onMove,
     <DropdownMenuSeparator />
     <DropdownMenuGroup>
       <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />{confirmDelete ? '删除事项…' : '删除事项'}</DropdownMenuItem>
+    </DropdownMenuGroup>
+  </>
+}
+
+export function BatchTaskMenuItems({
+  count,
+  allComplete,
+  allPinned,
+  allSelected,
+  canPaste,
+  pasteCount = 0,
+  onToggleComplete,
+  onDate,
+  onMove,
+  onTag,
+  onCopy,
+  onPaste,
+  onDuplicate,
+  onTogglePin,
+  onToggleSelectAll,
+  onExit,
+  onDelete,
+}: {
+  count: number
+  allComplete: boolean
+  allPinned: boolean
+  allSelected: boolean
+  canPaste?: boolean
+  pasteCount?: number
+  onToggleComplete: () => void
+  onDate: () => void
+  onMove: () => void
+  onTag: () => void
+  onCopy: () => void
+  onPaste?: () => void
+  onDuplicate?: () => void
+  onTogglePin: () => void
+  onToggleSelectAll: () => void
+  onExit: () => void
+  onDelete: () => void
+}) {
+  return <>
+    <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground">
+      已选 {count} 项
+    </DropdownMenuLabel>
+    <DropdownMenuGroup>
+      <DropdownMenuItem onSelect={onToggleComplete}>
+        {allComplete ? <RotateCcw /> : <Check />}
+        {allComplete ? `重开 ${count} 项` : `完成 ${count} 项`}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={onDate}><CalendarDays />改期…</DropdownMenuItem>
+      <DropdownMenuItem onSelect={onMove}><FolderInput />移动…</DropdownMenuItem>
+      <DropdownMenuItem onSelect={onTag}><Tag />添加标签…</DropdownMenuItem>
+      <DropdownMenuItem onSelect={onTogglePin}>
+        <Pin />{allPinned ? '取消置顶所选项' : '置顶所选项'}
+      </DropdownMenuItem>
+    </DropdownMenuGroup>
+    <DropdownMenuSeparator />
+    <DropdownMenuGroup>
+      <DropdownMenuItem onSelect={onCopy}><Copy />复制 {count} 项</DropdownMenuItem>
+      {onPaste && (
+        <DropdownMenuItem disabled={!canPaste} onSelect={onPaste}>
+          <ClipboardPaste />{pasteCount > 1 ? `粘贴 (${pasteCount})` : '粘贴'}
+        </DropdownMenuItem>
+      )}
+      {onDuplicate && <DropdownMenuItem onSelect={onDuplicate}><CopyPlus />制作副本</DropdownMenuItem>}
+    </DropdownMenuGroup>
+    <DropdownMenuSeparator />
+    <DropdownMenuGroup>
+      <DropdownMenuItem onSelect={onToggleSelectAll}>
+        <SquareCheck />{allSelected ? '取消全选' : '全选当前视图'}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={onExit}><X />退出多选 (Esc)</DropdownMenuItem>
+    </DropdownMenuGroup>
+    <DropdownMenuSeparator />
+    <DropdownMenuGroup>
+      <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+        <Trash2 />删除 {count} 项…
+      </DropdownMenuItem>
     </DropdownMenuGroup>
   </>
 }
@@ -169,9 +272,20 @@ export function SmartListMenuItems({ onEdit, onRemove }: { onEdit: () => void; o
   </>
 }
 
-export function SectionMenuItems({ onRename, onDelete }: { onRename: () => void; onDelete?: () => void }) {
+export function SectionMenuItems({ canPaste, pasteCount = 0, onPaste, onRename, onDelete }: {
+  canPaste?: boolean
+  pasteCount?: number
+  onPaste?: () => void
+  onRename: () => void
+  onDelete?: () => void
+}) {
   return <>
     <DropdownMenuGroup>
+      {onPaste && (
+        <DropdownMenuItem disabled={!canPaste} onSelect={onPaste}>
+          <ClipboardPaste />{pasteCount > 1 ? `粘贴 (${pasteCount})` : '粘贴'}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onSelect={onRename}><Pencil />重命名分区</DropdownMenuItem>
     </DropdownMenuGroup>
     {onDelete && <>
