@@ -186,51 +186,34 @@ const IS_APPLE_PLATFORM =
 const MOD_KEY = IS_APPLE_PLATFORM ? '⌘' : 'Ctrl'
 const ALT_KEY = IS_APPLE_PLATFORM ? '⌥' : 'Alt'
 const SHIFT_KEY = IS_APPLE_PLATFORM ? '⇧' : 'Shift'
-const DELETE_KEY = IS_APPLE_PLATFORM ? '⌫' : 'Delete'
 
 type ShortcutToken = string | { sep: '+' | '/' }
 const SHORTCUT_GROUPS: { title: string; items: { label: string; keys: ShortcutToken[] }[] }[] = [
   {
-    title: '选择与导航',
+    title: '导航与操作',
     items: [
-      { label: '移动选择状态', keys: ['↑', { sep: '/' }, '↓'] },
-      { label: '设为焦点并打开详情', keys: ['Enter'] },
-      { label: '多选 / 区间多选', keys: [MOD_KEY, { sep: '/' }, SHIFT_KEY, { sep: '+' }, '点击'] },
-      { label: '折叠 / 展开子任务', keys: ['←', { sep: '/' }, '→'] },
-      { label: '退出多选 / 关闭', keys: ['Esc'] },
+      { label: '移动选择', keys: ['↑', '↓'] },
+      { label: '打开详情', keys: ['Enter'] },
+      { label: '完成 / 重开', keys: ['Space'] },
+      { label: '折叠 / 展开子任务', keys: ['←', '→'] },
     ],
   },
   {
-    title: '创建与编辑',
+    title: '创建与整理',
     items: [
-      { label: '在选择项下方新建', keys: ['N'] },
-      { label: '切换完成状态', keys: ['Space'] },
-      { label: '添加子任务', keys: [MOD_KEY, { sep: '+' }, 'Enter'] },
+      { label: '新建任务', keys: ['N'] },
       { label: '重命名', keys: ['F2'] },
-      { label: '复制 / 粘贴', keys: [MOD_KEY, { sep: '+' }, 'C', { sep: '/' }, 'V'] },
       { label: '制作副本', keys: [MOD_KEY, { sep: '+' }, 'D'] },
-      { label: '删除事项', keys: [DELETE_KEY] },
-    ],
-  },
-  {
-    title: '整理与排期',
-    items: [
       { label: '缩进 / 提升层级', keys: ['Tab', { sep: '/' }, SHIFT_KEY, { sep: '+' }, 'Tab'] },
-      { label: '手动上下排序', keys: [ALT_KEY, { sep: '+' }, '↑', { sep: '/' }, '↓'] },
+      { label: '上下排序', keys: [ALT_KEY, { sep: '+' }, '↑', '↓'] },
       { label: '改期 / 移动', keys: ['D', { sep: '/' }, 'M'] },
-      {
-        label: '打开上下文菜单',
-        keys: IS_APPLE_PLATFORM ? ['右键'] : [SHIFT_KEY, { sep: '+' }, 'F10'],
-      },
     ],
   },
   {
-    title: '全局操作',
+    title: '搜索与命令',
     items: [
       { label: '命令面板', keys: [MOD_KEY, { sep: '+' }, 'K'] },
       { label: '搜索当前视图', keys: ['/'] },
-      { label: '撤销', keys: [MOD_KEY, { sep: '+' }, 'Z'] },
-      { label: '快捷键帮助', keys: ['?'] },
     ],
   },
 ]
@@ -547,11 +530,6 @@ export function WorkspaceView({
       setObjectMenu({ ...target, anchor: { x: startX, y: startY, align: 'start', focus } })
     })
   }
-  function openObjectMenuFromButton(target: MenuTarget, button: HTMLElement) {
-    prepareContextMenu(target)
-    const { right, bottom } = button.getBoundingClientRect()
-    setObjectMenu({ ...target, anchor: { x: right, y: bottom, align: 'end', focus: button } })
-  }
   function objectMenuHandlers(target: MenuTarget) {
     return {
       onPointerDown(event: ReactPointerEvent<HTMLElement>) {
@@ -567,13 +545,6 @@ export function WorkspaceView({
         prepareContextMenu(target)
         const focus = source?.closest<HTMLElement>('button, [tabindex]') ?? event.currentTarget.querySelector('button')
         setObjectMenu({ ...target, anchor: { x: event.clientX, y: event.clientY, align: 'start', focus } })
-      },
-      onKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
-        if (event.defaultPrevented || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) ||
-          isEditableElement(event.target as HTMLElement)) return
-        event.preventDefault()
-        event.stopPropagation()
-        openObjectMenuFromButton(target, event.target as HTMLElement)
       },
     }
   }
@@ -605,10 +576,16 @@ export function WorkspaceView({
       window.clearTimeout(detailCloseTimerRef.current)
       detailCloseTimerRef.current = null
     }
-    const focusId = lastFocusedTaskRef.current ?? detail?.id ?? null
+    const closedId = detail?.id ?? focusedTaskId ?? null
+    const focusId = lastFocusedTaskRef.current ?? closedId
     setDetailClosing(false)
     setDetail(null)
+    setFocusedTaskId(null)
     detailStackRef.current = []
+    if (restoreFocus && closedId) {
+      setSelectedTaskId(prev => prev ?? closedId)
+      markedAnchor.current = closedId
+    }
     if (restoreFocus && focusId) {
       requestAnimationFrame(() => {
         const active = document.activeElement
@@ -619,7 +596,7 @@ export function WorkspaceView({
         btn?.focus()
       })
     }
-  }, [detail?.id])
+  }, [detail?.id, focusedTaskId])
 
   const closeSettingsImmediate = useCallback(() => {
     if (settingsCloseTimerRef.current !== null) {
@@ -659,6 +636,10 @@ export function WorkspaceView({
 
   const closeDetail = useCallback(() => {
     if (!detail || detailClosing) return
+    const closedId = detail.id
+    setFocusedTaskId(null)
+    setSelectedTaskId(prev => prev ?? closedId)
+    markedAnchor.current = closedId
     const duration = motionDuration(MOTION.panel, 0)
     if (!duration) { closeDetailImmediate(); return }
     setDetailClosing(true)
@@ -1933,11 +1914,6 @@ export function WorkspaceView({
       const activeTask = activeEntity?.kind === 'task' ? activeEntity : null
       const listShortcutsBlocked = editing || manage || settingsTab || inDetails || (isMobileViewport && narrowPage === 'detail')
 
-      if (!listShortcutsBlocked && (e.metaKey || e.ctrlKey) && e.key === 'Enter' && activeTask && !flat) {
-        e.preventDefault()
-        openInlineDraft(activeTask.sectionId, activeTask.id, activeTask.listId)
-        return
-      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         if (!editing && data?.undo) {
           e.preventDefault()
@@ -3197,7 +3173,7 @@ export function WorkspaceView({
         </Command>
       </Modal>}
       {help && <Modal title="快捷键" className="shortcuts-modal" close={() => setHelp(false)}>
-        <div className="shortcut-groups">
+        <ScrollArea label="快捷键列表" viewportProps={{ className: 'shortcut-groups' }}>
           {SHORTCUT_GROUPS.map(group => (
             <section className="shortcut-group" key={group.title}>
               <h3 className="shortcut-group-title">{group.title}</h3>
@@ -3219,7 +3195,7 @@ export function WorkspaceView({
               </dl>
             </section>
           ))}
-        </div>
+        </ScrollArea>
       </Modal>}
       {taskAction && <TaskActionDialog action={taskAction} today={now} workspace={w}
         close={() => setTaskAction(null)} apply={applyTaskAction} />}

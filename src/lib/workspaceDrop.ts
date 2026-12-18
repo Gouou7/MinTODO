@@ -213,13 +213,50 @@ export function hitDropTarget(
   const row = hit.closest<HTMLElement>('[data-task-row]')
   const container = hit.closest<HTMLElement>('[data-drop-task]')
   if (source.kind === 'list') {
-    const collection = hit.closest<HTMLElement>('[data-sort-list]')
-    const id = collection?.dataset.sortList
+    const lists = Array.from(root.querySelectorAll<HTMLElement>('[data-sort-list]'))
+      .filter(el => !el.closest('[inert]') && el.getBoundingClientRect().height > 0)
+    let collection = hit.closest<HTMLElement>('[data-sort-list]')
+    let id = collection?.dataset.sortList
+    let before = false
+    if (collection && id) {
+      const rect = collection.getBoundingClientRect()
+      before = y < rect.top + rect.height / 2
+    } else {
+      const idx = lists.findIndex((el, i) => {
+        const next = lists[i + 1]
+        if (!next) return false
+        const b = el.getBoundingClientRect().bottom
+        const t = next.getBoundingClientRect().top
+        return y >= b && y <= t && t - b <= 16
+      })
+      if (idx >= 0) {
+        const prevEl = lists[idx], nextEl = lists[idx + 1]
+        if (allowed({ kind: 'relative', id: prevEl.dataset.sortList!, side: 'after' })) {
+          collection = prevEl
+          id = prevEl.dataset.sortList
+          before = false
+        } else {
+          collection = nextEl
+          id = nextEl.dataset.sortList
+          before = true
+        }
+      }
+    }
     if (!collection || !id) return null
     const rect = collection.getBoundingClientRect()
-    const before = y < rect.top + rect.height / 2
     const destination = { kind: 'relative', id, side: before ? 'before' : 'after' } as const
-    return allowed(destination) ? { destination, line: { x: rect.left + 8, y: before ? rect.top : rect.bottom, width: rect.width - 16 } } : null
+    if (!allowed(destination)) return null
+    const idx = lists.indexOf(collection)
+    const sibling = before ? (idx > 0 ? lists[idx - 1] : undefined) : lists[idx + 1]
+    const siblingRect = sibling?.getBoundingClientRect()
+    const lineY = before
+      ? (siblingRect && rect.top - siblingRect.bottom >= 0 && rect.top - siblingRect.bottom <= 16
+        ? (siblingRect.bottom + rect.top) / 2
+        : rect.top)
+      : (siblingRect && siblingRect.top - rect.bottom >= 0 && siblingRect.top - rect.bottom <= 16
+        ? (rect.bottom + siblingRect.top) / 2
+        : rect.bottom)
+    return { destination, line: { x: rect.left + 8, y: lineY, width: rect.width - 16 } }
   }
   if (source.kind === 'section') {
     const card = hit.closest<HTMLElement>('.task-section')

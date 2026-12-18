@@ -2,10 +2,11 @@
 
 import * as React from "react"
 import { cn } from "@/lib/utils"
+import { ScrollArea } from "@/components/ScrollArea"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 
-const menuSurface = "z-50 max-h-(--radix-dropdown-menu-content-available-height) origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-[14px] border-0 bg-popover p-1.5 text-popover-foreground shadow-[var(--floating-shadow)] data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+const menuSurface = "z-50 origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-[14px] border-0 bg-popover p-0 text-popover-foreground shadow-[var(--floating-shadow)] data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
 const menuRow = "relative flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
 
 function DropdownMenu({
@@ -36,8 +37,10 @@ function DropdownMenuTrigger({
 function DropdownMenuContent({
   className,
   sideOffset = 4,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+  const scrollLabel = typeof props["aria-label"] === "string" && props["aria-label"] ? props["aria-label"] : "菜单"
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
@@ -45,7 +48,16 @@ function DropdownMenuContent({
         sideOffset={sideOffset}
         className={cn(menuSurface, "min-w-[11rem]", className)}
         {...props}
-      />
+      >
+        <ScrollArea
+          label={scrollLabel}
+          viewportProps={{
+            className: "max-h-(--radix-dropdown-menu-content-available-height) overflow-x-hidden overflow-y-auto p-1.5",
+          }}
+        >
+          {children}
+        </ScrollArea>
+      </DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>
   )
 }
@@ -225,6 +237,7 @@ function DropdownMenuSubTrigger({
 
 function DropdownMenuSubContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
   return (
@@ -232,7 +245,16 @@ function DropdownMenuSubContent({
       data-slot="dropdown-menu-sub-content"
       className={cn(menuSurface, "min-w-[8rem]", className)}
       {...props}
-    />
+    >
+      <ScrollArea
+        label="子菜单"
+        viewportProps={{
+          className: "max-h-(--radix-dropdown-menu-content-available-height) overflow-x-hidden overflow-y-auto p-1.5",
+        }}
+      >
+        {children}
+      </ScrollArea>
+    </DropdownMenuPrimitive.SubContent>
   )
 }
 
