@@ -222,6 +222,7 @@ export function WorkspaceView({
     [detail, setDetail] = useState<Target | null>(null),
     [detailClosing, setDetailClosing] = useState(false),
     [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null),
+    [settingsClosing, setSettingsClosing] = useState(false),
     [manage, setManage] = useState<Collection | null>(null)
   const [query, setQuery] = useState(''),
     [tag, setTag] = useState(''),
@@ -248,6 +249,7 @@ export function WorkspaceView({
     lastFocusedTaskRef = useRef<string | null>(null),
     detailStackRef = useRef<Target[]>([]),
     detailCloseTimerRef = useRef<number | null>(null),
+    settingsCloseTimerRef = useRef<number | null>(null),
     flipBeforeRef = useRef<Map<string, number> | null>(null),
     undoToastIdRef = useRef<string | number | null>(null),
     submittingDraftRef = useRef(false),
@@ -321,6 +323,8 @@ export function WorkspaceView({
     return () => {
       if (detailCloseTimerRef.current !== null)
         window.clearTimeout(detailCloseTimerRef.current)
+      if (settingsCloseTimerRef.current !== null)
+        window.clearTimeout(settingsCloseTimerRef.current)
       if (rowClick.current !== null) window.clearTimeout(rowClick.current)
     }
   }, [])
@@ -532,6 +536,42 @@ export function WorkspaceView({
       })
     }
   }, [detail?.id])
+
+  const closeSettingsImmediate = useCallback(() => {
+    if (settingsCloseTimerRef.current !== null) {
+      window.clearTimeout(settingsCloseTimerRef.current)
+      settingsCloseTimerRef.current = null
+    }
+    setSettingsClosing(false)
+    setSettingsTab(null)
+  }, [])
+
+  const closeSettings = useCallback(() => {
+    if (!settingsTab || settingsClosing) return
+    if (!isMobileViewport) {
+      closeSettingsImmediate()
+      return
+    }
+    const duration = motionDuration(MOTION.panel, 0)
+    if (!duration) {
+      closeSettingsImmediate()
+      return
+    }
+    setSettingsClosing(true)
+    settingsCloseTimerRef.current = window.setTimeout(
+      () => closeSettingsImmediate(),
+      duration,
+    )
+  }, [settingsTab, settingsClosing, isMobileViewport, closeSettingsImmediate])
+
+  const openSettings = useCallback((tab: SettingsTab = '通用') => {
+    if (settingsCloseTimerRef.current !== null) {
+      window.clearTimeout(settingsCloseTimerRef.current)
+      settingsCloseTimerRef.current = null
+    }
+    setSettingsClosing(false)
+    setSettingsTab(tab)
+  }, [])
 
   const closeDetail = useCallback(() => {
     if (!detail || detailClosing) return
@@ -1569,6 +1609,11 @@ export function WorkspaceView({
       }
 
       if (e.key === 'Escape') {
+        if (mobileSettingsPage && !document.querySelector('[role="alertdialog"], [role="dialog"]')) {
+          e.preventDefault()
+          closeSettings()
+          return
+        }
         if (manage || settingsTab || detail) return
         if (draft) {
           e.preventDefault()
@@ -1947,12 +1992,15 @@ export function WorkspaceView({
   const leftWidth = Math.max(LEFT_PANE_MIN, Math.min(preferredLeft, leftLimit))
   const rightDragLimit = Math.max(RIGHT_PANE_MIN, dockDetails && sidebarOpen ? Math.min(rightLimit, paneRoom - leftWidth) : rightLimit)
   const lastViewedTask = lastViewedTaskId ? w[lastViewedTaskId] : undefined
+  const settingsOpen = Boolean(settingsTab) && !settingsClosing
+  const mobileSettingsPage = isMobileViewport && settingsOpen
   const narrowPage = detailOpen ? 'detail' : onHome ? 'home' : 'list'
-  const mainInert = isMobileViewport && narrowPage !== 'list'
+  const mainInert = isMobileViewport && (narrowPage !== 'list' || settingsOpen)
   const swipeBack = useSwipeBack({
     rootRef: workspaceRef,
     getMode() {
       if (isMobileViewport) {
+        if (settingsOpen) return 'settings'
         if (narrowPage === 'detail') {
           return navigation.previousPage?.kind === 'detail' ? 'subdetail' : 'detail'
         }
@@ -1961,10 +2009,27 @@ export function WorkspaceView({
       return !dockDetails && detailOpen ? 'drawer' : null
     },
     getDepth: () => navigation.depth(),
-    isBlocked: () => modalOpen || drag.dragging() || drag.holdingMenu(),
+    isBlocked: () =>
+      Boolean(
+        manage ||
+        palette ||
+        help ||
+        taskAction ||
+        smartEditor ||
+        templateList ||
+        removingSmart ||
+        menuTitle ||
+        (!isMobileViewport && settingsTab),
+      ) ||
+      drag.dragging() ||
+      drag.holdingMenu(),
     onTrackStart: () => drag.cancelTouchHold(),
     onSuppressClick: () => { suppressSwipeClick.current = performance.now() + 350 },
     onCommit(mode, expectedDepth) {
+      if (mode === 'settings') {
+        closeSettingsImmediate()
+        return
+      }
       if (mode === 'drawer') {
         if (detailsGuard.current) detailsGuard.current(closeDetail)
         else closeDetail()
@@ -2097,7 +2162,11 @@ export function WorkspaceView({
     <div
       ref={workspaceRef}
       className={
-        'workspace density-' + displayPrefs.density + (sidebarOpen ? '' : ' sidebar-collapsed') + (detailOpen ? ' with-details' : '')
+        'workspace density-' +
+        displayPrefs.density +
+        (sidebarOpen ? '' : ' sidebar-collapsed') +
+        (detailOpen ? ' with-details' : '') +
+        (mobileSettingsPage ? ' with-settings' : '')
       }
       data-page={narrowPage}
       style={{ '--left-pane-width': `${leftWidth}px`, '--right-pane-width': `${rightWidth}px` } as CSSProperties}
@@ -2108,7 +2177,7 @@ export function WorkspaceView({
         id="workspace-navigation"
         className="sidebar"
         aria-label="工作区导航"
-        inert={(isMobileViewport ? !onHome : !sidebarOpen) || undefined}
+        inert={(isMobileViewport ? (!onHome || settingsOpen) : !sidebarOpen) || undefined}
       >
         <div className="brand-row">
           <Brand />
@@ -2247,7 +2316,7 @@ export function WorkspaceView({
             />
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button size="icon" variant="ghost" aria-label="打开设置" onClick={() => setSettingsTab('通用')}>
+                <Button size="icon" variant="ghost" aria-label="打开设置" onClick={() => openSettings('通用')}>
                   <SettingsIcon />
                 </Button>
               </TooltipTrigger>
@@ -2635,7 +2704,7 @@ export function WorkspaceView({
                 ...(!onHome ? [['搜索当前视图', Search, focusSearch] as const] : []),
                 ['快捷键', Keyboard, () => setHelp(true)],
                 [focusMode ? '退出专注模式' : '专注模式', focusMode ? EyeOff : Eye, () => setFocusMode(value => !value)],
-                ['设置', SettingsIcon, () => setSettingsTab('通用')],
+                ['设置', SettingsIcon, () => openSettings('通用')],
               ] as const).map(([label, Icon, action]) => (
                 <CommandItem key={label} onSelect={() => { setPalette(false); action() }}>
                   <span className="command-item-main"><Icon size={15} /><span>{label}</span></span>
@@ -2801,7 +2870,7 @@ export function WorkspaceView({
           dispatch={dispatch}
           notice={feedback}
           offline={offline}
-          closing={detailClosing}
+          closing={detailClosing || mobileSettingsPage}
           close={navigation.page.kind === 'detail' ? () => navigation.back('list') : closeDetail}
           back={isMobileViewport ? () => navigation.back() : undefined}
           open={(next) => openTarget(next)}
@@ -2820,10 +2889,38 @@ export function WorkspaceView({
       {!isMobileViewport && detailOpen && <PaneResizeHandle side="right" workspace={workspaceRef} width={rightWidth}
         min={RIGHT_PANE_MIN} max={rightDragLimit} controls="workspace-details" onResize={width => resizePane('right', width)} />}
       </div>
-      {settingsTab && (
+      {isMobileViewport ? (
+        <div className="settings-column" inert={!settingsOpen || undefined}>
+          {settingsTab && (
+            <Suspense fallback={null}>
+              <LazySettings
+                user={user}
+                onProfileChange={onProfileChange}
+                initialTab={settingsTab}
+                close={closeSettings}
+                leave={leave}
+                preferences={preferences}
+                updatePreferences={updatePreferences}
+                display={displayPrefs}
+                setDisplay={setDisplay}
+                pageMode
+              />
+            </Suspense>
+          )}
+        </div>
+      ) : settingsTab && (
         <Suspense fallback={null}>
-          <LazySettings user={user} onProfileChange={onProfileChange} initialTab={settingsTab} close={() => setSettingsTab(null)} leave={leave}
-            preferences={preferences} updatePreferences={updatePreferences} display={displayPrefs} setDisplay={setDisplay} />
+          <LazySettings
+            user={user}
+            onProfileChange={onProfileChange}
+            initialTab={settingsTab}
+            close={closeSettingsImmediate}
+            leave={leave}
+            preferences={preferences}
+            updatePreferences={updatePreferences}
+            display={displayPrefs}
+            setDisplay={setDisplay}
+          />
         </Suspense>
       )}
       {manage && (

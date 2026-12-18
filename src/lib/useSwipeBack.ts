@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { prefersReducedMotion } from './motion'
 
-export type SwipeBackMode = 'list' | 'detail' | 'subdetail' | 'drawer'
+export type SwipeBackMode = 'list' | 'detail' | 'subdetail' | 'drawer' | 'settings'
 
 type Options = {
   rootRef: RefObject<HTMLElement | null>
@@ -85,6 +85,16 @@ function resolvePanels(root: HTMLElement, mode: SwipeBackMode): {
   if (mode === 'subdetail') {
     const front = root.querySelector<HTMLElement>('.details-column > .details-clip > .details')
     const back = root.querySelector<HTMLElement>('.details-underlay')
+    return { front, back, width: front?.getBoundingClientRect().width || window.innerWidth }
+  }
+  if (mode === 'settings') {
+    const front = root.querySelector<HTMLElement>('.settings-column')
+    const page = root.dataset.page
+    const back = page === 'detail'
+      ? root.querySelector<HTMLElement>('.details-column')
+      : page === 'list'
+        ? root.querySelector<HTMLElement>('.main')
+        : root.querySelector<HTMLElement>('.sidebar-column')
     return { front, back, width: front?.getBoundingClientRect().width || window.innerWidth }
   }
   // Tablet overlay drawer (680 < width <= 1160)
@@ -228,7 +238,7 @@ export function useSwipeBack(options: Options) {
 
       const target = event.target instanceof Element ? event.target : null
       if (nextMode === 'drawer' && !target?.closest('.details-column')) return
-      if (target?.closest('[data-draft-row], [data-no-swipe-back]')) return
+      if (target?.closest('[data-draft-row], [data-no-swipe-back], .settings-tabs')) return
       if (isFocusedTextControl(target)) return
       if (hasHorizontalScrollLeft(target, root!)) return
 
@@ -347,7 +357,7 @@ export function useSwipeBack(options: Options) {
           return
         }
         // Only commit if history depth hasn't already been popped by OS/browser.
-        if (committedMode === 'drawer' || latest.current.getDepth() === expectedDepth) {
+        if (committedMode === 'drawer' || committedMode === 'settings' || latest.current.getDepth() === expectedDepth) {
           latest.current.onCommit(committedMode, expectedDepth)
         }
         // Keep panel off-screen for one paint frame while React applies the new data-page,

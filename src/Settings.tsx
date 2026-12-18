@@ -5,6 +5,7 @@ import {
   BellOff,
   Check,
   ChevronDown,
+  ChevronLeft,
   Copy,
   Download,
   ExternalLink,
@@ -152,6 +153,7 @@ export function Settings({
   display,
   setDisplay,
   initialTab = '通用',
+  pageMode = false,
 }: {
   user: User
   onProfileChange: (user: User) => void
@@ -162,6 +164,7 @@ export function Settings({
   display: { density: string }
   setDisplay: (key: 'density', value: string) => void
   initialTab?: SettingsTab
+  pageMode?: boolean
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
   const [editingProfile, setEditingProfile] = useState(false)
@@ -480,15 +483,35 @@ export function Settings({
   const mcpUrl = `${location.origin}/mcp`
   const displayName = user.displayName || user.username
 
-  return (
-    <Modal title={t('设置')} close={close} bare className="settings-modal">
+  const content = (
+    <>
       <div className="settings-layout">
         <aside className="settings-sidebar">
           <div className="settings-title">
-            <SettingsIcon size={16} />
+            {pageMode ? (
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={t('返回')}
+                className="settings-back-btn"
+                onClick={close}
+              >
+                <ChevronLeft size={18} />
+              </Button>
+            ) : (
+              <SettingsIcon size={16} />
+            )}
             <span>{t('设置')}</span>
           </div>
-          <ScrollArea label={t('设置导航')} viewportProps={{ className: 'settings-tabs', role: 'navigation', 'aria-label': t('设置导航') }}>
+          <ScrollArea
+            label={t('设置导航')}
+            className="scroll-area-fill settings-nav-scroll"
+            viewportProps={{
+              className: 'settings-tabs',
+              role: 'navigation',
+              'aria-label': t('设置导航'),
+            }}
+          >
             {navItems.map(({ id, Icon }) => (
               <button
                 type="button"
@@ -507,18 +530,61 @@ export function Settings({
                 <span>{t(id)}</span>
               </button>
             ))}
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <button
+                  type="button"
+                  className="settings-logout-tab"
+                  disabled={busy}
+                >
+                  <LogOut size={15} />
+                  <span>{t('退出此设备')}</span>
+                </button>
+              </AlertDialogTrigger>
+              <AlertDialogContent className="confirm-dialog-modal">
+                <DangerConfirmContent
+                  icon={<LogOut size={18} />}
+                  titleNode={<AlertDialogTitle className="confirm-dialog-title">{t('退出此设备？')}</AlertDialogTitle>}
+                  descriptionNode={
+                    <AlertDialogDescription className="confirm-dialog-desc">
+                      {t('退出后将清除本机登录凭据，重新登录后可恢复全部云端数据。')}
+                    </AlertDialogDescription>
+                  }
+                  banner={t('若有未同步的本地更改，需先完成同步才可退出')}
+                  footer={
+                    <>
+                      <AlertDialogCancel className="confirm-dialog-cancel">{t('取消')}</AlertDialogCancel>
+                      <AlertDialogAction
+                        className="confirm-dialog-submit"
+                        onClick={() =>
+                          void run(async () => {
+                            if (await pendingCount(user.id))
+                              throw Error(t('请先同步或处理冲突，待同步内容仍保存在本机。'))
+                            await leave(true)
+                          })
+                        }
+                      >
+                        {t('确认退出')}
+                      </AlertDialogAction>
+                    </>
+                  }
+                />
+              </AlertDialogContent>
+            </AlertDialog>
           </ScrollArea>
         </aside>
 
-        <Button
-          size="icon"
-          variant="ghost"
-          aria-label={t('关闭')}
-          className="settings-close-btn"
-          onClick={close}
-        >
-          <X size={16} />
-        </Button>
+        {!pageMode && (
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={t('关闭')}
+            className="settings-close-btn"
+            onClick={close}
+          >
+            <X size={16} />
+          </Button>
+        )}
 
         <div className="settings-main">
           <header className="settings-header">
@@ -2020,46 +2086,6 @@ export function Settings({
             </div>
           </ScrollArea>
         </div>
-
-        <div className="settings-logout-section">
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant="danger" size="small" disabled={busy}>
-                <LogOut size={14} />
-                {t('退出此设备')}
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent className="confirm-dialog-modal">
-              <DangerConfirmContent
-                icon={<LogOut size={18} />}
-                titleNode={<AlertDialogTitle className="confirm-dialog-title">{t('退出此设备？')}</AlertDialogTitle>}
-                descriptionNode={
-                  <AlertDialogDescription className="confirm-dialog-desc">
-                    {t('退出后将清除本机登录凭据，重新登录后可恢复全部云端数据。')}
-                  </AlertDialogDescription>
-                }
-                banner={t('若有未同步的本地更改，需先完成同步才可退出')}
-                footer={
-                  <>
-                    <AlertDialogCancel className="confirm-dialog-cancel">{t('取消')}</AlertDialogCancel>
-                    <AlertDialogAction
-                      className="confirm-dialog-submit"
-                      onClick={() =>
-                        void run(async () => {
-                          if (await pendingCount(user.id))
-                            throw Error(t('请先同步或处理冲突，待同步内容仍保存在本机。'))
-                          await leave(true)
-                        })
-                      }
-                    >
-                      {t('确认退出')}
-                    </AlertDialogAction>
-                  </>
-                }
-              />
-            </AlertDialogContent>
-          </AlertDialog>
-        </div>
       </div>
       {editingProfile && (
         <EditProfileDialog
@@ -2257,6 +2283,20 @@ export function Settings({
           </div>
         </Modal>
       )}
+    </>
+  )
+
+  if (pageMode) {
+    return (
+      <section className="settings-page-shell" aria-label={t('设置')}>
+        {content}
+      </section>
+    )
+  }
+
+  return (
+    <Modal title={t('设置')} close={close} bare className="settings-modal">
+      {content}
     </Modal>
   )
 }
