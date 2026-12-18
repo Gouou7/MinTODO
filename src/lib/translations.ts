@@ -223,6 +223,13 @@ const EN: Record<string, string> = {
   '生成令牌': 'Generate token',
   '应用令牌': 'App Tokens',
   '暂无应用令牌': 'No app tokens yet',
+  '撤销 {name}': 'Revoke {name}',
+  '撤销应用令牌「{name}」？': 'Revoke app token "{name}"?',
+  '撤销后该令牌将立即失效，使用此令牌的外部应用或 Agent 将无法继续访问你的数据。':
+    'This token will stop working immediately, and any app or agent using it will lose access to your data.',
+  '此操作不可撤销 · 如需继续接入请重新创建令牌':
+    'This cannot be undone · Create a new token to reconnect',
+  '确认撤销': 'Revoke token',
   '回收站为空': 'Trash is empty',
   '删除的任务和列表会在回收站保留 30 天，到期后自动清理':
     'Deleted tasks and lists stay in Trash for 30 days before automatic cleanup.',

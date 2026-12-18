@@ -56,6 +56,7 @@ pnpm test          # 串行运行单元测试与服务测试
 - **串行测试约定**：`pnpm test` 使用 `node --test --test-concurrency=1`，不要并行运行测试文件，以免引发本地文件或 SQLite 资源竞争。
 - **日志约定**：服务端统一使用 `server/log.ts` 的 pino 实例（Fastify 通过 `loggerInstance` 共用），不要使用 `console.*`；模块日志带 `module` 字段，错误用 `{ err }` 传入以保留堆栈，不要记录密码、令牌、恢复密钥或任务内容。框架自带请求日志已关闭，由 `logRequest` 每请求输出一行；`hijack()` 的路由（SSE、MCP）不会触发 `onResponse`，需自行记录。`server/main.ts` 须先加载 `.env` 再动态导入 `log.ts`。测试中 `createApp(file, false)` 不输出日志。
 - **移动端触控手势仲裁与防冲突**：全页面右滑返回由 `src/lib/useSwipeBack.ts` 统一接管（覆盖移动端列表、详情、子详情、窄屏独立页面层 `.settings-column` 与平板详情抽屉），在 iOS 上避让左缘 `24px` 并结合 `useWorkspaceHistory` 栈深度校验与 `popstate` 监听防止双重返回；不要在已存在任务行上恢复左右滑操作，也不要将窄屏设置页计入阻断返回手势的弹窗状态。触屏长按菜单与拖拽由 `src/lib/useWorkspaceDrag.ts` 的二阶段状态机统一协调（`WorkspaceActionMenu` 保持 `modal={false}`，`drag.canDrag` 仅拦截 `dialogOpen` 而不拦截上下文菜单，`useSwipeBack` 仅在 `drag.holdingMenu()` / `drag.dragging()` 时阻断而非整个 `holdingTouch()` 期间）。行内草稿框 `.draft-row` 切换层级会触发 `<input>` 跨树重挂载，触屏缩进/提升须用 `flushSync` 同步恢复焦点并由 `relocatingDraftRef` 屏蔽 `blurDraft`，避免移动端软键盘收起或误提交。
+- **危险操作二次确认**：前端所有危险或不可逆操作（如删除任务/列表/分区/智能列表/用户、回收站永久删除、清理历史事项、覆盖导入、退出登录、撤销应用令牌等）均须经二次确认后才可执行，统一复用 `src/components/Common.tsx` 中的 `DangerConfirmContent` 配合 `AlertDialog`（或等效确认弹窗），不得点击危险按钮后直接触发破坏性请求。
 
 ## 其他要求
 

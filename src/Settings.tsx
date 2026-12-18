@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  Ban,
   Bell,
   BellOff,
   Check,
@@ -1580,62 +1581,106 @@ export function Settings({
                       <p className="settings-empty">暂无应用令牌</p>
                     ) : (
                       <div className="settings-list">
-                        {tokens.map((t) => (
-                          <div className="settings-list-row" key={t.id}>
+                        {tokens.map((token) => (
+                          <div className="settings-list-row" key={token.id}>
                             <span className="settings-list-icon">
                               <KeyRound size={17} />
                             </span>
                             <div className="settings-list-details">
                               <strong>
-                                <span>{t.name}</span>
+                                <span>{token.name}</span>
                                 <span
                                   className={
                                     'settings-pill' +
-                                    (t.scope !== 'read' ? ' is-accent' : '')
+                                    (token.scope !== 'read' ? ' is-accent' : '')
                                   }
                                 >
-                                  {t.scope === 'read'
+                                  {token.scope === 'read'
                                     ? '只读'
-                                    : t.scope === 'write_safe'
+                                    : token.scope === 'write_safe'
                                       ? '读写（禁删）'
-                                      : t.scope === 'calendar'
+                                      : token.scope === 'calendar'
                                         ? '日历订阅'
                                         : '完整读写'}
                                 </span>
                               </strong>
                               <small>
-                                {t.until
-                                  ? `有效期至 ${new Date(t.until).toLocaleDateString('zh-CN')}`
+                                {token.until
+                                  ? `有效期至 ${new Date(token.until).toLocaleDateString('zh-CN')}`
                                   : '长期有效'}
                                 {' · '}
-                                {t.lastUsedAt
-                                  ? `最近使用 ${new Date(t.lastUsedAt).toLocaleString('zh-CN')}`
+                                {token.lastUsedAt
+                                  ? `最近使用 ${new Date(token.lastUsedAt).toLocaleString('zh-CN')}`
                                   : '尚未使用'}
-                                {t.scope === 'write'
+                                {token.scope === 'write'
                                   ? ' · 读取 / 写入 / 批量 / 删除 / 撤销'
-                                  : t.scope === 'write_safe'
+                                  : token.scope === 'write_safe'
                                     ? ' · 读取 / 写入 / 批量 / 恢复（禁删）'
-                                    : t.scope === 'calendar'
+                                    : token.scope === 'calendar'
                                       ? ' · 仅 iCal (.ics) 日历订阅'
                                       : ' · 只读查询 / 日程 / 增量同步'}
                               </small>
                             </div>
                             <div className="settings-list-actions">
-                              <Button
-                                size="small"
-                                variant="danger"
-                                aria-label={'撤销 ' + t.name}
-                                disabled={busy}
-                                onClick={() =>
-                                  run(async () => {
-                                    await call('/account/tokens/' + t.id, 'DELETE')
-                                    setSecret('')
-                                    await loadDevicesAndTokens()
-                                  })
-                                }
-                              >
-                                撤销
-                              </Button>
+                              <AlertDialog>
+                                <AlertDialogTrigger asChild>
+                                  <Button
+                                    type="button"
+                                    size="small"
+                                    variant="danger"
+                                    aria-label={t('撤销 {name}', { name: token.name })}
+                                    disabled={busy}
+                                  >
+                                    <Ban size={14} />
+                                    {t('撤销')}
+                                  </Button>
+                                </AlertDialogTrigger>
+                                <AlertDialogContent className="confirm-dialog-modal">
+                                  <DangerConfirmContent
+                                    icon={<Ban size={18} />}
+                                    titleNode={
+                                      <AlertDialogTitle className="confirm-dialog-title">
+                                        {t('撤销应用令牌「{name}」？', {
+                                          name: token.name,
+                                        })}
+                                      </AlertDialogTitle>
+                                    }
+                                    descriptionNode={
+                                      <AlertDialogDescription className="confirm-dialog-desc">
+                                        {t(
+                                          '撤销后该令牌将立即失效，使用此令牌的外部应用或 Agent 将无法继续访问你的数据。',
+                                        )}
+                                      </AlertDialogDescription>
+                                    }
+                                    banner={t(
+                                      '此操作不可撤销 · 如需继续接入请重新创建令牌',
+                                    )}
+                                    footer={
+                                      <>
+                                        <AlertDialogCancel className="confirm-dialog-cancel">
+                                          {t('取消')}
+                                        </AlertDialogCancel>
+                                        <AlertDialogAction
+                                          className="confirm-dialog-submit"
+                                          variant="dangerSolid"
+                                          onClick={() =>
+                                            void run(async () => {
+                                              await call(
+                                                '/account/tokens/' + token.id,
+                                                'DELETE',
+                                              )
+                                              setSecret('')
+                                              await loadDevicesAndTokens()
+                                            })
+                                          }
+                                        >
+                                          {t('确认撤销')}
+                                        </AlertDialogAction>
+                                      </>
+                                    }
+                                  />
+                                </AlertDialogContent>
+                              </AlertDialog>
                             </div>
                           </div>
                         ))}
