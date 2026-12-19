@@ -21,7 +21,26 @@ const FLING_VELOCITY = 0.45 // px / ms
 const FLING_MIN_DISTANCE = 24
 const COMMIT_RATIO = 0.36
 const CANCEL_VELOCITY = -0.25 // px / ms
-const IOS_EDGE_GUARD = 24
+const IOS_EDGE_INTERCEPT = 30
+const EDGE_TAP_MAX_DURATION = 350
+const EDGE_TAP_SELECTOR =
+  'button, a[href], label, input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="button"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="tab"], [tabindex]'
+
+function dispatchEdgeTap(target: Element | null) {
+  const el = target?.closest<HTMLElement>(EDGE_TAP_SELECTOR)
+  if (!el || !el.isConnected) return
+  if ('disabled' in el && (el as HTMLButtonElement | HTMLInputElement).disabled) return
+  if (el.getAttribute('aria-disabled') === 'true') return
+  if (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement ||
+    el.isContentEditable
+  ) {
+    el.focus()
+  }
+  el.click()
+}
 
 function detectIOS(): boolean {
   if (typeof navigator === 'undefined') return false
@@ -127,6 +146,20 @@ export function useSwipeBack(options: Options) {
     let frame = 0
     let settleTimer = 0
     let cleanupTimer = 0
+    let edgeTouchId: number | null = null
+    let edgeStartX = 0
+    let edgeStartY = 0
+    let edgeStartTime = 0
+    let edgeMoved = false
+    let edgeBlockedAtStart = false
+    let edgeTapTarget: Element | null = null
+
+    function clearEdgeTap() {
+      edgeTouchId = null
+      edgeMoved = false
+      edgeBlockedAtStart = false
+      edgeTapTarget = null
+    }
 
     function clearTimers() {
       cancelAnimationFrame(frame)
@@ -153,6 +186,7 @@ export function useSwipeBack(options: Options) {
     function reset() {
       clearTimers()
       clearStyles()
+      clearEdgeTap()
       phase = 'idle'
       mode = null
       touchId = null
@@ -197,16 +231,21 @@ export function useSwipeBack(options: Options) {
       return (last.x - first.x) / dt
     }
 
-    function findTouch(list: TouchList): Touch | null {
-      if (touchId === null) return null
+    function findTouchById(list: TouchList, id: number | null): Touch | null {
+      if (id === null) return null
       for (let i = 0; i < list.length; i++) {
-        if (list[i].identifier === touchId) return list[i]
+        if (list[i].identifier === id) return list[i]
       }
       return null
     }
 
+    function findTouch(list: TouchList): Touch | null {
+      return findTouchById(list, touchId)
+    }
+
     function onTouchStart(event: TouchEvent) {
       if (event.touches.length !== 1) {
+        clearEdgeTap()
         if (phase === 'pending') reset()
         return
       }
@@ -214,6 +253,9 @@ export function useSwipeBack(options: Options) {
 
       // Mid-flight interruption: catch the panel while it is settling back or sliding out.
       if (phase === 'settling' && frontEl && mode && !cleanupTimer) {
+        if (isIOS && touch.clientX <= IOS_EDGE_INTERCEPT && event.cancelable) {
+          event.preventDefault()
+        }
         clearTimers()
         const currentX = Math.max(0, Math.min(width, readTranslateX(frontEl)))
         frontEl.style.transition = ''
@@ -228,13 +270,30 @@ export function useSwipeBack(options: Options) {
       }
 
       if (phase !== 'idle') return
-      if (latest.current.isBlocked()) return
+      const blocked = latest.current.isBlocked()
       const nextMode = latest.current.getMode()
-      if (!nextMode) return
+      const shouldInterceptIOSEdge =
+        isIOS &&
+        touch.clientX <= IOS_EDGE_INTERCEPT &&
+        nextMode !== 'drawer' &&
+        (nextMode !== null || latest.current.getDepth() > 0)
 
-      // On iOS Safari / standalone PWA, leave the leftmost strip to the OS interactive back gesture
-      // so we never double-slide or trigger a duplicate history.back().
-      if (isIOS && nextMode !== 'drawer' && touch.clientX <= IOS_EDGE_GUARD) return
+      // On iOS Safari / standalone PWA, preventDefault() on touchstart within the left edge strip
+      // suppresses the OS interactive edge-swipe back gesture so useSwipeBack owns the full screen
+      // uniformly — avoiding double animations, duplicate history pops, and overlay/settings conflicts.
+      if (shouldInterceptIOSEdge && event.cancelable) {
+        event.preventDefault()
+        edgeTouchId = touch.identifier
+        edgeStartX = touch.clientX
+        edgeStartY = touch.clientY
+        edgeStartTime = performance.now()
+        edgeMoved = false
+        edgeBlockedAtStart = blocked
+        edgeTapTarget = event.target instanceof Element ? event.target : null
+      }
+
+      if (blocked) return
+      if (!nextMode) return
 
       const target = event.target instanceof Element ? event.target : null
       if (nextMode === 'drawer' && !target?.closest('.details-column')) return
@@ -252,6 +311,12 @@ export function useSwipeBack(options: Options) {
     }
 
     function onTouchMove(event: TouchEvent) {
+      if (edgeTouchId !== null && !edgeMoved) {
+        const edgeTouch = findTouchById(event.touches, edgeTouchId)
+        if (edgeTouch && Math.hypot(edgeTouch.clientX - edgeStartX, edgeTouch.clientY - edgeStartY) >= LOCK_DISTANCE) {
+          edgeMoved = true
+        }
+      }
       if (phase !== 'pending' && phase !== 'tracking') return
       const touch = findTouch(event.touches)
       if (!touch) return
@@ -369,11 +434,26 @@ export function useSwipeBack(options: Options) {
     }
 
     function onTouchEnd(event: TouchEvent) {
-      if (touchId !== null && !findTouch(event.changedTouches)) return
-      finishGesture(false, event)
+      const endedEdgeTap = findTouchById(event.changedTouches, edgeTouchId) !== null
+      const tapTarget =
+        endedEdgeTap &&
+        !edgeMoved &&
+        phase !== 'tracking' &&
+        phase !== 'settling' &&
+        performance.now() - edgeStartTime < EDGE_TAP_MAX_DURATION &&
+        (edgeBlockedAtStart || !latest.current.isBlocked())
+          ? edgeTapTarget
+          : null
+      if (endedEdgeTap) clearEdgeTap()
+
+      if (touchId === null || findTouch(event.changedTouches)) {
+        finishGesture(false, event)
+      }
+      if (tapTarget) dispatchEdgeTap(tapTarget)
     }
 
     function onTouchCancel(event: TouchEvent) {
+      if (findTouchById(event.changedTouches, edgeTouchId)) clearEdgeTap()
       if (touchId !== null && !findTouch(event.changedTouches)) return
       finishGesture(true, event)
     }
@@ -386,7 +466,7 @@ export function useSwipeBack(options: Options) {
       }
     }
 
-    root.addEventListener('touchstart', onTouchStart, { passive: true })
+    root.addEventListener('touchstart', onTouchStart, { passive: !isIOS })
     root.addEventListener('touchmove', onTouchMove, { passive: false })
     root.addEventListener('touchend', onTouchEnd, { passive: true })
     root.addEventListener('touchcancel', onTouchCancel, { passive: true })
