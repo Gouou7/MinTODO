@@ -36,6 +36,22 @@
 .scroll-viewport::-webkit-scrollbar {
   display: none;
 }
+@media (hover: none) and (pointer: coarse) {
+  .scroll-viewport:is(.nav-scroll, .canvas-surface) {
+    position: relative;
+    overscroll-behavior-y: contain;
+  }
+  .scroll-viewport:is(.nav-scroll, .canvas-surface)::after {
+    /* Keep short lists scrollable without adding space after long lists. */
+    content: '';
+    position: absolute;
+    inset-block-end: -1px;
+    inset-inline-start: 0;
+    block-size: 1px;
+    inline-size: 1px;
+    pointer-events: none;
+  }
+}
 [data-slot="scroll-area-scrollbar"] {
   display: flex;
   opacity: 0;

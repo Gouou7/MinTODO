@@ -8,6 +8,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { createApp } from '../server/app.ts'
 import { SYNC_PROTOCOL } from '../shared/model.ts'
+
+function verticalScrollRange(viewport) {
+  return viewport.evaluate(element => element.scrollHeight - element.clientHeight)
+}
+
 const temp = mkdtempSync(join(tmpdir(), 'mintodo-browser-')),
   port = Number(process.env.TEST_PORT || 18879),
   origin = 'http://127.0.0.1:' + port
@@ -42,6 +47,8 @@ try {
   await expect(
     p.getByRole('heading', { name: '收件箱', exact: true }),
   ).toBeVisible()
+  assert.equal(await verticalScrollRange(p.locator('.canvas-surface')), 0)
+  assert.equal(await verticalScrollRange(p.locator('.nav-scroll')), 0)
   await p.waitForFunction(() => navigator.serviceWorker.controller !== null)
   const state = await p.evaluate(() =>
     fetch('/api/auth/state').then((r) => r.json()),
@@ -179,6 +186,7 @@ try {
   const phoneBack = phone.getByRole('button', { name: '返回主屏' })
   const detailBack = phone.getByRole('button', { name: '返回上一级' })
   await expect(phoneHome).toBeVisible()
+  assert.equal(await verticalScrollRange(phone.locator('.nav-scroll')), 1)
   await expect(phone.getByRole('heading', { name: '收件箱' })).toBeHidden()
   await phoneHome.getByRole('button', { name: '快速添加事项' }).tap()
   await expect(phoneDraft).toBeFocused()
@@ -188,6 +196,15 @@ try {
   await expect(phoneHome.getByRole('button', { name: '快速添加事项' })).toBeFocused()
   await phoneInbox.tap()
   await expect(phone.getByText('1/2', { exact: true })).toBeVisible()
+  const phoneCanvas = phone.locator('.canvas-surface')
+  assert.equal(await verticalScrollRange(phoneCanvas), 1)
+  await phone.setViewportSize({ width: 375, height: 320 })
+  await expect.poll(() => verticalScrollRange(phoneCanvas)).toBeGreaterThan(1)
+  const longRange = await verticalScrollRange(phoneCanvas)
+  const trailingPixel = await phone.addStyleTag({ content: '.scroll-viewport.canvas-surface::after { content: none; }' })
+  assert.equal(await verticalScrollRange(phoneCanvas), longRange)
+  await trailingPixel.evaluate(style => style.remove())
+  await phone.setViewportSize({ width: 375, height: 812 })
   await phone.evaluate(() => history.back())
   await expect(phoneInbox).toBeFocused()
   await phone.evaluate(() => history.forward())
@@ -204,6 +221,7 @@ try {
   await expect(
     phone.getByRole('heading', { name: '周末', exact: true }),
   ).toBeVisible()
+  assert.equal(await verticalScrollRange(phoneCanvas), 1)
   assert.ok(
     await phone.evaluate(() => document.body.scrollWidth <= window.innerWidth),
   )
