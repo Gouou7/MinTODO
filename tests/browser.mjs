@@ -188,9 +188,34 @@ try {
   await expect(phoneHome).toBeVisible()
   assert.equal(await verticalScrollRange(phone.locator('.nav-scroll')), 1)
   await expect(phone.getByRole('heading', { name: '收件箱' })).toBeHidden()
+  await phoneHome.getByRole('button', { name: '打开设置' }).tap()
+  const settingsBack = phone.getByRole('button', { name: '返回', exact: true })
+  await expect(settingsBack.locator('.lucide-arrow-left')).toBeVisible()
+  const signOut = phone.getByRole('button', { name: '退出此设备', exact: true })
+  await expect(signOut).toBeInViewport({ ratio: 1 })
+  const signOutPosition = await signOut.boundingBox()
+  const settingsTitle = await phone.locator('.settings-title').boundingBox()
+  assert.ok(signOutPosition.x >= settingsTitle.x + settingsTitle.width &&
+    signOutPosition.y >= settingsTitle.y &&
+    signOutPosition.y + signOutPosition.height <= settingsTitle.y + settingsTitle.height)
+  const settingsNav = phone.getByRole('navigation', { name: '设置导航' })
+  assert.ok(await settingsNav.evaluate(el => {
+    el.scrollLeft = el.scrollWidth
+    return el.scrollLeft > 0
+  }))
+  await settingsNav.getByRole('button', { name: '关于', exact: true }).tap()
+  await expect(phone.getByRole('heading', { name: '关于', exact: true })).toBeVisible()
+  assert.deepEqual(await signOut.boundingBox(), signOutPosition)
+  await signOut.tap()
+  const confirmSignOut = phone.getByRole('alertdialog', { name: '退出此设备？' })
+  await confirmSignOut.getByRole('button', { name: '取消', exact: true }).tap()
+  await expect(confirmSignOut).toBeHidden()
+  await settingsBack.tap()
+  await expect(phoneHome).toBeVisible()
   await phoneHome.getByRole('button', { name: '快速添加事项' }).tap()
   await expect(phoneDraft).toBeFocused()
   await expect(phone.getByRole('heading', { name: '收件箱' })).toBeVisible()
+  await expect(phoneBack.locator('.lucide-arrow-left')).toBeVisible()
   await phoneDraft.press('Escape')
   await phoneBack.tap()
   await expect(phoneHome.getByRole('button', { name: '快速添加事项' })).toBeFocused()
@@ -465,6 +490,13 @@ try {
   await expect(mp.getByRole('heading', { name: '周末', exact: true })).toBeVisible()
   await sidebar.getByRole('button', { name: '收件箱', exact: true }).click()
   await expect(secondSection.getByRole('button', { name: '切换列表保存草稿', exact: true })).toBeVisible()
+  await mp.setViewportSize({ width: 720, height: 850 })
+  await mp.getByRole('button', { name: '打开设置' }).click()
+  const compactSignOut = mp.getByRole('button', { name: '退出此设备', exact: true })
+  await expect(compactSignOut).toBeInViewport({ ratio: 1 })
+  const compactSignOutBox = await compactSignOut.boundingBox()
+  const closeSettingsBox = await mp.getByRole('button', { name: '关闭', exact: true }).boundingBox()
+  assert.ok(compactSignOutBox.x + compactSignOutBox.width < closeSettingsBox.x)
   await motionContext.close()
   const tokens = (await call('/account/tokens')).data
   assert.equal(

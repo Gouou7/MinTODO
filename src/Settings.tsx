@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  ArrowLeft,
   Ban,
   Bell,
   BellOff,
   Check,
   ChevronDown,
-  ChevronLeft,
   Copy,
   Download,
   ExternalLink,
@@ -497,7 +497,7 @@ export function Settings({
                 className="settings-back-btn"
                 onClick={close}
               >
-                <ChevronLeft size={18} />
+                <ArrowLeft size={18} />
               </Button>
             ) : (
               <SettingsIcon size={16} />
@@ -506,7 +506,7 @@ export function Settings({
           </div>
           <ScrollArea
             label={t('设置导航')}
-            className="scroll-area-fill settings-nav-scroll"
+            className="settings-nav-scroll"
             viewportProps={{
               className: 'settings-tabs',
               role: 'navigation',
@@ -531,48 +531,44 @@ export function Settings({
                 <span>{t(id)}</span>
               </button>
             ))}
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <button
-                  type="button"
-                  className="settings-logout-tab"
-                  disabled={busy}
-                >
-                  <LogOut size={15} />
-                  <span>{t('退出此设备')}</span>
-                </button>
-              </AlertDialogTrigger>
-              <AlertDialogContent className="confirm-dialog-modal">
-                <DangerConfirmContent
-                  icon={<LogOut size={18} />}
-                  titleNode={<AlertDialogTitle className="confirm-dialog-title">{t('退出此设备？')}</AlertDialogTitle>}
-                  descriptionNode={
-                    <AlertDialogDescription className="confirm-dialog-desc">
-                      {t('退出后将清除本机登录凭据，重新登录后可恢复全部云端数据。')}
-                    </AlertDialogDescription>
-                  }
-                  banner={t('若有未同步的本地更改，需先完成同步才可退出')}
-                  footer={
-                    <>
-                      <AlertDialogCancel className="confirm-dialog-cancel">{t('取消')}</AlertDialogCancel>
-                      <AlertDialogAction
-                        className="confirm-dialog-submit"
-                        onClick={() =>
-                          void run(async () => {
-                            if (await pendingCount(user.id))
-                              throw Error(t('请先同步或处理冲突，待同步内容仍保存在本机。'))
-                            await leave(true)
-                          })
-                        }
-                      >
-                        {t('确认退出')}
-                      </AlertDialogAction>
-                    </>
-                  }
-                />
-              </AlertDialogContent>
-            </AlertDialog>
           </ScrollArea>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <button type="button" className="settings-logout-btn" disabled={busy}>
+                <LogOut size={15} />
+                <span>{t('退出此设备')}</span>
+              </button>
+            </AlertDialogTrigger>
+            <AlertDialogContent className="confirm-dialog-modal">
+              <DangerConfirmContent
+                icon={<LogOut size={18} />}
+                titleNode={<AlertDialogTitle className="confirm-dialog-title">{t('退出此设备？')}</AlertDialogTitle>}
+                descriptionNode={
+                  <AlertDialogDescription className="confirm-dialog-desc">
+                    {t('退出后将清除本机登录凭据，重新登录后可恢复全部云端数据。')}
+                  </AlertDialogDescription>
+                }
+                banner={t('若有未同步的本地更改，需先完成同步才可退出')}
+                footer={
+                  <>
+                    <AlertDialogCancel className="confirm-dialog-cancel">{t('取消')}</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="confirm-dialog-submit"
+                      onClick={() =>
+                        void run(async () => {
+                          if (await pendingCount(user.id))
+                            throw Error(t('请先同步或处理冲突，待同步内容仍保存在本机。'))
+                          await leave(true)
+                        })
+                      }
+                    >
+                      {t('确认退出')}
+                    </AlertDialogAction>
+                  </>
+                }
+              />
+            </AlertDialogContent>
+          </AlertDialog>
         </aside>
 
         {!pageMode && (

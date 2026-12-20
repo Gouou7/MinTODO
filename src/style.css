@@ -3176,14 +3176,14 @@
 }
 .settings-sidebar {
   grid-area: sidebar;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template: 'title' auto 'navigation' minmax(0, 1fr) 'logout' auto / minmax(0, 1fr);
   min-height: 0;
   padding: 4px;
 }
 .settings-title {
+  grid-area: title;
   height: 44px;
-  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -3206,6 +3206,9 @@
 .settings-back-btn svg {
   color: var(--text-strong);
 }
+.settings-nav-scroll {
+  grid-area: navigation;
+}
 .settings-tabs {
   display: flex;
   flex-direction: column;
@@ -3214,7 +3217,8 @@
   min-height: 100%;
   overflow-y: auto;
 }
-.settings-tabs button {
+.settings-tabs button,
+.settings-logout-btn {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -3227,7 +3231,8 @@
   text-align: left;
   transition: background-color var(--d-micro) var(--ease-out);
 }
-.settings-tabs button svg {
+.settings-tabs button svg,
+.settings-logout-btn svg {
   color: var(--muted);
   flex: none;
 }
@@ -3240,24 +3245,24 @@
   color: var(--muted);
 }
 @media (hover: hover) {
-  .settings-tabs button:not([data-active]):not(.settings-logout-tab):hover {
+  .settings-tabs button:not([data-active]):hover {
     background: var(--surface-pill);
   }
 }
-.settings-tabs button.settings-logout-tab {
-  margin-top: auto;
+.settings-logout-btn {
+  grid-area: logout;
   color: var(--danger);
   font-weight: 550;
 }
-.settings-tabs button.settings-logout-tab svg {
+.settings-logout-btn svg {
   color: var(--danger);
 }
 @media (hover: hover) {
-  .settings-tabs button.settings-logout-tab:hover {
+  .settings-logout-btn:hover:not(:disabled) {
     background: var(--danger-soft);
   }
 }
-.settings-tabs button.settings-logout-tab:active {
+.settings-logout-btn:active:not(:disabled) {
   background: var(--danger-soft);
 }
 .settings-main {
@@ -3865,14 +3870,21 @@
   }
   .settings-sidebar {
     flex: none;
-    padding: max(8px, env(safe-area-inset-top)) 12px 4px;
+    grid-template: 'title logout' auto 'navigation navigation' auto / minmax(0, 1fr) auto;
+    padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
   }
   .settings-close-btn {
     inset-block-start: calc(max(8px, env(safe-area-inset-top)) + 6px);
     inset-inline-end: max(12px, env(safe-area-inset-right));
   }
-  .settings-nav-scroll {
-    flex: none;
+  .settings-logout-btn {
+    align-self: center;
+    justify-self: end;
+    background: var(--danger-soft);
+    white-space: nowrap;
+  }
+  .settings-modal .settings-logout-btn {
+    margin-inline-end: 40px;
   }
   .settings-tabs {
     flex-direction: row;
@@ -3884,9 +3896,6 @@
   .settings-tabs button {
     flex: none;
     white-space: nowrap;
-  }
-  .settings-tabs button.settings-logout-tab {
-    margin-top: 0;
   }
   .settings-main {
     flex: 1;

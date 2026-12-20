@@ -18,13 +18,13 @@ import { Temporal } from '@js-temporal/polyfill'
 import { toast } from 'sonner'
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Bell,
   CalendarDays,
   CalendarRange,
   Check,
   CheckCheck,
-  ChevronLeft,
   ChevronRight,
   Circle,
   CircleCheck,
@@ -2788,7 +2788,7 @@ export function WorkspaceView({
           <div className="heading">
             <div className="view-heading-start">
             <Button className="mobile-only" size="icon" variant="ghost" aria-label="返回主屏"
-              onClick={() => navigation.back()}><ChevronLeft /></Button>
+              onClick={() => navigation.back()}><ArrowLeft /></Button>
             {!sidebarOpen && (
               <Button className="desktop-only" size="icon" variant="ghost" aria-label="展开侧栏" aria-controls="workspace-navigation"
                 onClick={() => { setFocusMode(false); setDisplay('sidebar', 'open') }}><PanelLeftOpen /></Button>
