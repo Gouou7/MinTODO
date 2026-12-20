@@ -7,6 +7,7 @@ import { chromium, expect } from '@playwright/test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { createApp } from '../server/app.ts'
+import { SYNC_PROTOCOL } from '../shared/model.ts'
 const temp = mkdtempSync(join(tmpdir(), 'mintodo-browser-')),
   port = Number(process.env.TEST_PORT || 18879),
   origin = 'http://127.0.0.1:' + port
@@ -47,7 +48,7 @@ try {
   )
   async function call(path, method = 'GET', body) {
     return p.evaluate(
-      async ({ path, method, body, uid }) => {
+      async ({ path, method, body, uid, protocol }) => {
         const r = await fetch('/api' + path, {
           method,
           headers: {
@@ -55,12 +56,13 @@ try {
               ? {}
               : { 'content-type': 'application/json' }),
             'x-mintodo-account': uid,
+            'x-mintodo-protocol': String(protocol),
           },
           body: body === undefined ? undefined : JSON.stringify(body),
         })
         return { status: r.status, data: await r.json() }
       },
-      { path, method, body, uid: state.user.id },
+      { path, method, body, uid: state.user.id, protocol: SYNC_PROTOCOL },
     )
   }
   async function connect(scope) {
@@ -119,7 +121,8 @@ try {
   await p.getByRole('button', { name: '准备旅行，1/2，完成' }).click()
   await p.getByRole('button', { name: '撤销上次勾选' }).click()
   await expect(p.getByText('1/2', { exact: true })).toBeVisible()
-  await expect(p.getByTitle('已同步', { exact: true })).toBeVisible()
+  const synced = p.getByRole('button', { name: '已同步', exact: true })
+  await expect(synced).toBeVisible()
   assert.equal(
     (await invoke(ro, 'get_subtree', { id: root })).tasks[0].progress.done,
     1,
@@ -143,7 +146,7 @@ try {
     timeout: 15000,
   })
   await p.getByRole('button', { name: '保留本机修改' }).click()
-  await expect(p.getByTitle('已同步', { exact: true })).toBeVisible({
+  await expect(synced).toBeVisible({
     timeout: 15000,
   })
   assert.equal(
@@ -213,7 +216,8 @@ try {
   await phone.getByRole('button', { name: '新建分区' }).click()
   await phone.getByLabel('分区名称').fill('出发前')
   await phone.getByRole('button', { name: '保存分区' }).click()
-  await phone.locator('.section-blank-add').tap()
+  await phone.locator('.task-section').filter({ has: phone.getByRole('button', { name: '出发前', exact: true }) })
+    .locator('.section-blank-add').tap()
   await phoneDraft.fill('查看车次')
   await phoneDraft.press('Enter')
   await phoneDraft.press('Escape')
@@ -263,6 +267,31 @@ try {
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
   })
+  const longPressTask = await phone.getByRole('button', { name: '本机旅行计划', exact: true }).boundingBox()
+  const contextMenu = phone.getByRole('menu', { name: '本机旅行计划' })
+  await touch('touchStart', longPressTask.x + 20, longPressTask.y + longPressTask.height / 2)
+  await expect(contextMenu).toBeVisible()
+  await touch('touchEnd')
+  await expect(contextMenu).toBeVisible()
+  const inboxSection = phone.getByRole('button', { name: '事项', exact: true })
+  await phone.evaluate(() => {
+    document.addEventListener('click', () => {
+      document.body.dataset.menuAtClick = String(!!document.querySelector('[aria-label="本机旅行计划"][role="menu"]'))
+    }, { capture: true, once: true })
+  })
+  await inboxSection.tap()
+  await expect(contextMenu).toBeHidden()
+  await expect(inboxSection).toHaveAttribute('aria-expanded', 'false')
+  await expect(phone.locator('body')).toHaveAttribute('data-menu-at-click', 'false')
+  await phoneBack.tap()
+  await expect(phoneHome).toBeVisible()
+  await phoneInbox.tap()
+  await expect(inboxSection).toHaveAttribute('aria-expanded', 'false')
+  await phone.reload()
+  await phoneInbox.tap()
+  await expect(inboxSection).toHaveAttribute('aria-expanded', 'false')
+  await inboxSection.tap()
+  await expect(inboxSection).toHaveAttribute('aria-expanded', 'true')
   await touch('touchStart', 4, 400)
   await touch('touchMove', 100, 401)
   await touch('touchEnd')
@@ -281,6 +310,18 @@ try {
   await mp.getByLabel('密码', { exact: true }).fill('Test-Only-Password')
   await mp.getByRole('button', { name: '登录', exact: true }).click()
   await expect(mp.getByText('1/2', { exact: true })).toBeVisible()
+  const sidebar = mp.getByRole('navigation', { name: '工作区导航' })
+  const paletteSearch = mp.getByRole('combobox', { name: '搜索命令' })
+  await sidebar.getByRole('button', { name: /搜索或命令/ }).click()
+  await expect(paletteSearch).toBeFocused()
+  await mp.keyboard.type('test')
+  await expect(paletteSearch).toHaveValue('test')
+  await mp.keyboard.press('Escape')
+  await expect(paletteSearch).toBeHidden()
+  await mp.keyboard.press('Control+k')
+  await expect(paletteSearch).toBeFocused()
+  await mp.keyboard.press('Escape')
+  await expect(paletteSearch).toBeHidden()
   await expect(mp.getByRole('button', { name: '订车票', exact: true })).toBeVisible()
   await mp.getByRole('button', { name: '折叠 本机旅行计划' }).click()
   await expect(mp.getByRole('button', { name: '订车票', exact: true })).toBeHidden()
@@ -296,18 +337,32 @@ try {
   await expect(mp.getByText('已保存', { exact: true })).toBeVisible()
   await mp.getByRole('button', { name: '关闭详情' }).click()
   await expect(mp.getByRole('complementary', { name: '事项详情' })).toBeHidden()
+  await mp.setViewportSize({ width: 1000, height: 850 })
+  await mp.getByRole('button', { name: '本机旅行计划', exact: true }).click()
+  await expect(mp.getByLabel('标题', { exact: true })).toBeVisible()
+  await mp.getByRole('main').getByRole('button', { name: '订车票', exact: true }).click({ position: { x: 15, y: 15 } })
+  await expect(mp.getByLabel('标题', { exact: true })).toHaveValue('订车票')
+  await mp.locator('.canvas-blank-zone').click({ position: { x: 16, y: 22 } })
+  await expect(mp.getByRole('complementary', { name: '事项详情' })).toBeHidden()
+  await expect(mp.getByRole('textbox', { name: '行内新建事项' })).toBeHidden()
+  await mp.setViewportSize({ width: 1280, height: 850 })
   await mp.getByRole('button', { name: '本机旅行计划，1/2，完成' }).click()
   await expect(mp.getByText('已完成「本机旅行计划」及 2 个子项', { exact: true })).toBeVisible()
   await expect(mp.getByRole('button', { name: '本机旅行计划，2/2，重开' })).toBeVisible()
   await mp.getByRole('button', { name: '撤销上次勾选' }).click()
   await expect(mp.getByText('1/2', { exact: true })).toBeVisible()
   await mp.getByRole('button', { name: '本机旅行计划，1/2，完成' }).click()
-  const sidebar = mp.getByRole('navigation', { name: '工作区导航' })
-  await sidebar.getByRole('button', { name: /^全部/ }).click()
+  await sidebar.getByRole('button', { name: /全部$/ }).click()
   await sidebar.getByRole('button', { name: '收件箱', exact: true }).click()
+  const completedSetting = mp.getByRole('combobox', { name: '显示已完成任务' })
+  await mp.getByRole('button', { name: '打开设置' }).click()
+  await completedSetting.click()
+  await mp.getByRole('option', { name: '关闭', exact: true }).click()
+  await mp.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(mp.getByRole('button', { name: '本机旅行计划', exact: true })).toBeHidden()
-  await mp.getByRole('button', { name: /Tester/ }).click()
-  await mp.getByRole('switch', { name: '显示已完成任务' }).click()
+  await mp.getByRole('button', { name: '打开设置' }).click()
+  await completedSetting.click()
+  await mp.getByRole('option', { name: '全部', exact: true }).click()
   await mp.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(mp.getByRole('button', { name: '本机旅行计划，2/2，重开' })).toBeVisible()
   // Apple-style blank-area inline add: click blank zone, Enter to add continuously, Esc to discard empty draft.
@@ -368,6 +423,30 @@ try {
   await mp.getByRole('button', { name: '打开日历' }).first().click()
   await mp.getByRole('button', { name: '今天', exact: true }).click()
   await expect(mp.getByRole('textbox', { name: '截止日期' })).not.toHaveValue('')
+  await mp.getByRole('button', { name: '关闭详情' }).click()
+  await mp.getByRole('button', { name: '新建分区' }).click()
+  await mp.getByLabel('分区名称').fill('第二分区')
+  await mp.getByRole('button', { name: '保存分区' }).click()
+  const firstSection = mp.locator('.task-section').filter({ has: mp.getByRole('button', { name: '事项', exact: true }) })
+  const secondSection = mp.locator('.task-section').filter({ has: mp.getByRole('button', { name: '第二分区', exact: true }) })
+  const firstBlank = firstSection.locator('.section-blank-add')
+  const secondBlank = secondSection.locator('.section-blank-add')
+  await firstBlank.click()
+  await inlineInput.fill('点击当前分区保存')
+  await firstBlank.click()
+  await expect(firstSection.getByRole('button', { name: '点击当前分区保存', exact: true })).toBeVisible()
+  await expect(inlineInput).toBeHidden()
+  await firstBlank.click()
+  await inlineInput.fill('点击其他分区保存')
+  await secondBlank.click()
+  await expect(firstSection.getByRole('button', { name: '点击其他分区保存', exact: true })).toBeVisible()
+  await expect(inlineInput).toBeHidden()
+  await secondBlank.click()
+  await inlineInput.fill('切换列表保存草稿')
+  await sidebar.getByRole('button', { name: '周末', exact: true }).click()
+  await expect(mp.getByRole('heading', { name: '周末', exact: true })).toBeVisible()
+  await sidebar.getByRole('button', { name: '收件箱', exact: true }).click()
+  await expect(secondSection.getByRole('button', { name: '切换列表保存草稿', exact: true })).toBeVisible()
   await motionContext.close()
   const tokens = (await call('/account/tokens')).data
   assert.equal(

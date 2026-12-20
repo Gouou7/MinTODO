@@ -47,20 +47,23 @@ export function useWorkspaceDrag(options: Options) {
 
   useEffect(() => {
     // A new press starts a fresh interaction, including after a cancelled drag.
-    const resetClick = () => { suppressed.current = null }
-    const suppressClick = (event: MouseEvent) => {
+    const resetSuppression = () => { suppressed.current = null }
+    const suppressPress = (event: MouseEvent) => {
       const value = suppressed.current
-      if (!value || performance.now() > value.until || event.detail === 0) return
+      if (!value || performance.now() > value.until || (event.type === 'click' && event.detail === 0)) return
       if (event instanceof PointerEvent && event.pointerId > 0 && event.pointerId !== value.pointerId) return
       event.preventDefault()
       event.stopImmediatePropagation()
     }
-    window.addEventListener('pointerdown', resetClick, true)
-    window.addEventListener('click', suppressClick, true)
+    window.addEventListener('pointerdown', resetSuppression, true)
+    // A touch release can synthesize mousedown and move focus before click is suppressed.
+    window.addEventListener('mousedown', suppressPress, true)
+    window.addEventListener('click', suppressPress, true)
     return () => {
       session.current?.dispose()
-      window.removeEventListener('pointerdown', resetClick, true)
-      window.removeEventListener('click', suppressClick, true)
+      window.removeEventListener('pointerdown', resetSuppression, true)
+      window.removeEventListener('mousedown', suppressPress, true)
+      window.removeEventListener('click', suppressPress, true)
     }
   }, [])
 

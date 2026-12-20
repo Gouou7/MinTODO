@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ArrowUpDown, CalendarDays, Check, ChevronsDown, ChevronsUp, ClipboardPaste, Copy, CopyPlus,
   FolderInput, LayoutTemplate, ListPlus, Pencil, Pin, RotateCcw, Shapes, SkipForward,
@@ -30,6 +31,22 @@ export function WorkspaceActionMenu({ anchor, title, close, children }: {
   close: () => void
   children: ReactNode
 }) {
+  const contentRef = useRef<HTMLDivElement>(null)
+  const restoreFocus = useRef(true)
+
+  useLayoutEffect(() => {
+    function dismissOnOutsidePress(event: PointerEvent) {
+      const target = event.target
+      if (!(target instanceof Element) || contentRef.current?.contains(target) ||
+          target.closest('[data-slot="dropdown-menu-sub-content"]')) return
+      // Dismiss before the receiving control handles the press, including touch presses.
+      restoreFocus.current = false
+      flushSync(close)
+    }
+    window.addEventListener('pointerdown', dismissOnOutsidePress, true)
+    return () => window.removeEventListener('pointerdown', dismissOnOutsidePress, true)
+  }, [close])
+
   return (
     <DropdownMenu open modal={false} onOpenChange={open => { if (!open) close() }}>
       <DropdownMenuTrigger asChild>
@@ -37,11 +54,12 @@ export function WorkspaceActionMenu({ anchor, title, close, children }: {
           className="pointer-events-none fixed size-px opacity-0"
           style={{ left: anchor.x, top: anchor.y }} />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={anchor.align} collisionPadding={8} aria-label={title}
+      <DropdownMenuContent ref={contentRef} align={anchor.align} collisionPadding={8} aria-label={title}
         className="w-56"
+        onInteractOutside={() => { restoreFocus.current = false }}
         onCloseAutoFocus={event => {
           event.preventDefault()
-          if (document.activeElement === document.body && anchor.focus?.isConnected)
+          if (restoreFocus.current && document.activeElement === document.body && anchor.focus?.isConnected)
             anchor.focus.focus({ preventScroll: true })
         }}>
         {children}

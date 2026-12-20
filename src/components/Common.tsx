@@ -1,5 +1,5 @@
 import { Dialog, DialogTitle, DialogContent, DialogClose } from './ui/dialog'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { AlertTriangle, Trash2, X } from 'lucide-react'
 import { Button } from './ui/button'
 import { MOTION, motionDuration } from '../lib/motion'
@@ -254,12 +254,14 @@ export function Modal({
   close,
   className,
   bare = false,
+  initialFocusRef,
   children,
 }: {
   title: string
   close?: () => void
   className?: string
   bare?: boolean
+  initialFocusRef?: RefObject<HTMLElement | null>
   children: ReactNode
 }) {
   const [open, setOpen] = useState(true)
@@ -284,7 +286,11 @@ export function Modal({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className={className}>
+      <DialogContent className={className} onOpenAutoFocus={event => {
+        if (!initialFocusRef?.current) return
+        event.preventDefault()
+        initialFocusRef.current.focus({ preventScroll: true })
+      }}>
         {bare ? (
           <>
             <DialogTitle className="sr-only">{title}</DialogTitle>

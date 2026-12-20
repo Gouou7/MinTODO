@@ -253,6 +253,7 @@ export function WorkspaceView({
     sidebar: readLocalPreference('sidebar', 'open'),
   }))
   const [objectMenu, setObjectMenu] = useState<(MenuTarget & { anchor: MenuAnchor }) | null>(null)
+  const closeObjectMenu = useCallback(() => setObjectMenu(null), [])
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
@@ -290,12 +291,19 @@ export function WorkspaceView({
     [closedGroups, setClosedGroups] = useState<Set<string>>(new Set()),
     [feedback, setFeedback] = useState(''),
     [showFilters, setShowFilters] = useState(false)
+  const [closedSections, setClosedSections] = useState<Set<string>>(() => {
+    try {
+      const ids = JSON.parse(readLocalPreference('closedSections', '[]'))
+      return new Set(Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : [])
+    } catch { return new Set() }
+  })
   const [dragExpanded, setDragExpanded] = useState<Set<string>>(new Set())
   const [enteringIds, setEnteringIds] = useState<Set<string>>(() => new Set())
   const [draft, setDraft] = useState<DraftState | null>(null)
   const [keyboardInset, setKeyboardInset] = useState(0)
 
   const searchRef = useRef<HTMLInputElement>(null),
+    paletteSearchRef = useRef<HTMLInputElement>(null),
     workspaceRef = useRef<HTMLDivElement>(null),
     draftKey = useRef(0),
     draftRowRef = useRef<HTMLDivElement>(null),
@@ -471,6 +479,9 @@ export function WorkspaceView({
     try { localStorage.setItem('mintodo.' + user.id + '.' + key, value) }
     catch { /* display preferences remain usable until reload */ }
   }
+  useEffect(() => {
+    writeLocalPreference('closedSections', JSON.stringify([...closedSections]))
+  }, [closedSections])
   function setDisplay(key: keyof typeof displayPrefs, value: string) {
     setDisplayPrefs(previous => ({ ...previous, [key]: value }))
     writeLocalPreference(key, value)
@@ -663,8 +674,13 @@ export function WorkspaceView({
         navigation.openList(next, show)
       } else show()
     }
-    if ((next !== view || managed || after) && detailsGuard.current) detailsGuard.current(navigate)
-    else navigate()
+    const leaveView = () => {
+      if ((next !== view || managed || after) && detailsGuard.current) detailsGuard.current(navigate)
+      else navigate()
+    }
+    if (draft?.title.trim() || draftCommitRef.current) {
+      void commitDraft(false).then(ok => { if (ok) leaveView() })
+    } else leaveView()
   }
   function switchView(v: string) {
     startApplied.current = true
@@ -856,7 +872,7 @@ export function WorkspaceView({
         pick(targetView, () => {
           setQuery('')
           setTag('')
-          setClosedGroups(previous => new Set([...previous].filter(id => id !== (t.sectionId ?? 'root'))))
+          revealTaskGroup(t.listId, t.sectionId)
           reveal(ancestors(w, t).map(a => a.id))
           open(t, false)
         })
@@ -980,32 +996,44 @@ export function WorkspaceView({
     const parent = parentId ? w[parentId] : null
     const destinationList = parent?.kind === 'task' ? parent.listId : listId ?? (selected ?? inbox)?.id
     if (!destinationList) return
-    if (parent?.kind === 'task') {
-      sectionId = parent.sectionId
-      reveal([...ancestors(w, parent).map(t => t.id), parent.id])
-    }
+    if (parent?.kind === 'task') sectionId = parent.sectionId
     if (!parentId && sectionId === null) {
       const firstSec = Object.values(w)
         .filter((e): e is Section => e.kind === 'section' && e.listId === destinationList)
         .sort((a, b) => a.order - b.order)[0]
       sectionId = firstSec?.id ?? null
     }
-    openDraftGroups(destinationList, sectionId)
-    if (
-      draft &&
-      draft.listId === destinationList &&
-      draft.sectionId === sectionId &&
-      draft.parentId === parentId &&
-      draft.afterId === afterId
-    ) {
-      document.querySelector<HTMLInputElement>('[data-draft-focus] input')?.focus()
-      return
+    const openDraft = () => {
+      if (parent?.kind === 'task') reveal([...ancestors(w, parent).map(t => t.id), parent.id])
+      revealTaskGroup(destinationList, sectionId)
+      setDraft({ sectionId, parentId, title: '', listId: destinationList, afterId, ignoredTokens: new Set(), key: ++draftKey.current })
     }
-    setDraft({ sectionId, parentId, title: '', listId: destinationList, afterId, ignoredTokens: new Set(), key: ++draftKey.current })
+    if (draftCommitRef.current) {
+      void draftCommitRef.current.then(ok => { if (ok) openDraft() })
+    } else if (draft?.listId === destinationList && draft.sectionId === sectionId &&
+        draft.parentId === parentId && draft.afterId === afterId) {
+      draftInputRef.current?.focus()
+    } else openDraft()
   }
 
-  function openDraftGroups(listId: string, sectionId: string | null) {
-    setClosedGroups(previous => new Set([...previous].filter(id => id !== listId && id !== (sectionId ?? 'root'))))
+  function revealTaskGroup(listId: string, sectionId: string | null) {
+    setClosedGroups(previous => new Set([...previous].filter(id => id !== listId && id !== 'root')))
+    if (sectionId) setGroupClosed(sectionId, false)
+  }
+
+  function groupClosed(id: string) {
+    return (w[id]?.kind === 'section' ? closedSections : closedGroups).has(id)
+  }
+
+  function setGroupClosed(id: string, closed: boolean) {
+    const update = w[id]?.kind === 'section' ? setClosedSections : setClosedGroups
+    update(previous => {
+      if (previous.has(id) === closed) return previous
+      const next = new Set(previous)
+      if (closed) next.add(id)
+      else next.delete(id)
+      return next
+    })
   }
 
   function openDefaultDraft() {
@@ -1019,8 +1047,18 @@ export function WorkspaceView({
     else setDraft(current => current?.key === draft.key ? null : current)
   }
 
+  function addFromBlank(event: ReactMouseEvent<HTMLDivElement>, sectionId: string | null) {
+    if (event.target !== event.currentTarget || drag.dragging() || window.getSelection()?.toString()) return
+    if (draft?.title.trim() || draftCommitRef.current) void commitDraft(false)
+    else openInlineDraft(sectionId)
+  }
+
   async function commitDraft(keepOpen: boolean): Promise<boolean> {
-    if (draftCommitRef.current) return draftCommitRef.current
+    if (draftCommitRef.current) {
+      const ok = await draftCommitRef.current
+      if (ok && !keepOpen) setDraft(current => current?.key === draft?.key ? null : current)
+      return ok
+    }
     if (!draft || !inbox) return true
     if (submittingDraftRef.current) return false
     const title = draft.title.trim()
@@ -1473,8 +1511,10 @@ export function WorkspaceView({
         const target = w[destination.id]
         if (target?.kind === 'task')
           reveal([...ancestors(w, target).map(t => t.id), ...(destination.kind === 'inside' ? [target.id] : [])])
-        else if (destination.kind === 'inside') setClosedGroups(previous => new Set([...previous].filter(id => id !== destination.id &&
-          (target?.kind !== 'list' || id !== 'root'))))
+        else if (destination.kind === 'inside') {
+          if (target?.kind === 'section') revealTaskGroup(target.listId, target.id)
+          if (target?.kind === 'list') revealTaskGroup(target.id, null)
+        }
       }
     },
   })
@@ -1483,7 +1523,7 @@ export function WorkspaceView({
   const dropLine = dragPreview?.target?.line
 
   function foldableGroup(id: string, title: string, items: React.ReactNode) {
-    const closed = closedGroups.has(id)
+    const closed = groupClosed(id)
     const group = w[id]
     const section = group?.kind === 'section' ? group : null
     return <section className="task-section" data-task-group={group?.id}
@@ -1496,14 +1536,9 @@ export function WorkspaceView({
           drag.start(section, e)
         } : undefined}>
         <h2><button className="group-toggle" data-drag-surface={section ? '' : undefined}
-          aria-expanded={!closed} onClick={() =>
-        setClosedGroups(previous => {
-          const next = new Set(previous)
-          if (closed) next.delete(id)
-          else next.add(id)
-          return next
-        })
-      }><ChevronRight className={closed ? '' : 'turned'} />{title}</button></h2></header>
+          aria-expanded={!closed} onClick={() => setGroupClosed(id, !closed)}>
+          <ChevronRight className={closed ? '' : 'turned'} />{title}
+        </button></h2></header>
       <Collapsible open={!closed}>{items}</Collapsible>
     </section>
   }
@@ -1860,9 +1895,9 @@ export function WorkspaceView({
   }
   function showTask(task: Task) {
     pick(task.listId, () => {
-        setQuery('')
+      setQuery('')
       setTag('')
-      setClosedGroups(previous => new Set([...previous].filter(id => id !== (task.sectionId ?? 'root'))))
+      revealTaskGroup(task.listId, task.sectionId)
       reveal(ancestors(w, task).map(t => t.id))
       open(task, false)
     })
@@ -2376,6 +2411,28 @@ export function WorkspaceView({
   const detailOpen = detailActive && !detailClosing
   const sidebarOpen = displayPrefs.sidebar !== 'closed' && !focusMode
   const dockDetails = viewportWidth > 1160
+  const floatingDetails = detailOpen && !dockDetails && !isMobileViewport
+  function closeFloatingDetails() {
+    if (navigation.page.kind === 'detail') navigation.back('list')
+    else if (detailsGuard.current) detailsGuard.current(closeDetail)
+    else closeDetail()
+  }
+  function handleWorkspaceClick(event: ReactMouseEvent<HTMLDivElement>) {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    const dismissDrawer = floatingDetails && !dialogOpen && event.currentTarget.contains(target) &&
+      target.closest('.main, .sidebar-column') && !target.closest(
+        'button, a, input, textarea, select, label, summary, [contenteditable], [role="button"], ' +
+        '[role="separator"], [data-task-row], [data-draft-focus], [data-slot="scroll-area-scrollbar"]',
+      )
+    if (dismissDrawer) {
+      event.stopPropagation()
+      if (draft) void commitDraft(false).then(ok => { if (ok) closeFloatingDetails() })
+      else closeFloatingDetails()
+    } else if (draft?.title.trim() && !target.closest('[data-draft-focus], [data-blank-add]')) {
+      void commitDraft(false)
+    }
+  }
   const paneRoom = viewportWidth - TASK_PANE_MIN
   const preferredLeft = paneWidths.left || (dockDetails ? 264 : viewportWidth > 960 ? 236 : 214)
   const preferredRight = paneWidths.right || (dockDetails ? 356 : 380)
@@ -2399,7 +2456,7 @@ export function WorkspaceView({
         }
         return narrowPage === 'list' ? 'list' : null
       }
-      return !dockDetails && detailOpen ? 'drawer' : null
+      return floatingDetails ? 'drawer' : null
     },
     getDepth: () => navigation.depth(),
     isBlocked: () =>
@@ -2424,8 +2481,7 @@ export function WorkspaceView({
         return
       }
       if (mode === 'drawer') {
-        if (detailsGuard.current) detailsGuard.current(closeDetail)
-        else closeDetail()
+        closeFloatingDetails()
         return
       }
       navigation.back(undefined, expectedDepth)
@@ -2554,6 +2610,7 @@ export function WorkspaceView({
   return (
     <div
       ref={workspaceRef}
+      onClickCapture={handleWorkspaceClick}
       className={
         'workspace density-' +
         displayPrefs.density +
@@ -2951,6 +3008,8 @@ export function WorkspaceView({
               : sections
             ).map((section) => {
               const secId = section?.id ?? null
+              const groupId = secId ?? 'root'
+              const closed = groupClosed(groupId)
               const roots = visible.filter(
                 (t) => !t.parentId && t.sectionId === secId,
               )
@@ -2974,20 +3033,15 @@ export function WorkspaceView({
                       } : undefined}>
                       <h2>
                         <button className="group-toggle" data-drag-surface={section ? '' : undefined}
-                          aria-expanded={!closedGroups.has(secId ?? 'root')}
-                          onClick={() => setClosedGroups(previous => {
-                            const next = new Set(previous), id = secId ?? 'root'
-                            if (next.has(id)) next.delete(id)
-                            else next.add(id)
-                            return next
-                          })}><ChevronRight className={closedGroups.has(secId ?? 'root') ? '' : 'turned'} />
+                          aria-expanded={!closed}
+                          onClick={() => setGroupClosed(groupId, !closed)}><ChevronRight className={closed ? '' : 'turned'} />
                           {section?.title ?? '事项'}
                         </button>
                         <small>{roots.length}</small>
                       </h2>
                     </header>
                   )}
-                  <Collapsible open={!closedGroups.has(secId ?? 'root')}>
+                  <Collapsible open={!closed}>
                     {renderSiblings(roots)}
                     {hasDraftHere && renderDraftRow(0)}
                     {section && view !== 'done' && (
@@ -2997,15 +3051,7 @@ export function WorkspaceView({
                         onMouseDown={(e) => {
                           if (draft && e.target === e.currentTarget) e.preventDefault()
                         }}
-                        onClick={(e) => {
-                          if (
-                            e.target !== e.currentTarget ||
-                            drag.dragging() ||
-                            window.getSelection()?.toString()
-                          )
-                            return
-                          openInlineDraft(section.id, null)
-                        }}
+                        onClick={e => addFromBlank(e, section.id)}
                       />
                     )}
                   </Collapsible>
@@ -3021,19 +3067,7 @@ export function WorkspaceView({
               onMouseDown={(e) => {
                 if (draft && e.target === e.currentTarget) e.preventDefault()
               }}
-              onClick={(e) => {
-                if (
-                  e.target !== e.currentTarget ||
-                  drag.dragging() ||
-                  window.getSelection()?.toString()
-                )
-                  return
-                const lastSectionId =
-                  !flat && sections.length > 0
-                    ? sections[sections.length - 1].id
-                    : null
-                openInlineDraft(lastSectionId, null)
-              }}
+              onClick={e => addFromBlank(e, flat ? null : sections.at(-1)?.id ?? null)}
             >
               {emptyState ?? (!draft && (
                 <span className="blank-hint" aria-hidden="true">
@@ -3109,8 +3143,8 @@ export function WorkspaceView({
           </div>
         </div>, document.body,
       )}
-      {palette && <Modal title="命令面板" close={() => setPalette(false)}>
-        <Command><CommandInput placeholder="搜索任务、列表或命令…" aria-label="搜索命令" />
+      {palette && <Modal title="命令面板" close={() => setPalette(false)} initialFocusRef={paletteSearchRef}>
+        <Command label="搜索命令"><CommandInput ref={paletteSearchRef} placeholder="搜索任务、列表或命令…" />
           <CommandList><CommandEmpty>没有匹配的结果</CommandEmpty>
             <CommandGroup heading="操作">
               {([
@@ -3200,7 +3234,7 @@ export function WorkspaceView({
       {taskAction && <TaskActionDialog action={taskAction} today={now} workspace={w}
         close={() => setTaskAction(null)} apply={applyTaskAction} />}
       {objectMenu && menuTitle && (
-        <WorkspaceActionMenu anchor={objectMenu.anchor} title={menuTitle} close={() => setObjectMenu(null)}>
+        <WorkspaceActionMenu anchor={objectMenu.anchor} title={menuTitle} close={closeObjectMenu}>
           {menuList && <ListMenuItems
             sort={listSorts[menuList.id] ?? 'manual'}
             icon={menuList.icon}
