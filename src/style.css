@@ -37,12 +37,12 @@
   display: none;
 }
 @media (hover: none) and (pointer: coarse) {
-  .scroll-viewport:is(.nav-scroll, .canvas-surface) {
+  .scroll-viewport:is(.nav-scroll, .canvas-surface, .settings-content) {
     position: relative;
     overscroll-behavior-y: contain;
   }
-  .scroll-viewport:is(.nav-scroll, .canvas-surface)::after {
-    /* Keep short lists scrollable without adding space after long lists. */
+  .scroll-viewport:is(.nav-scroll, .canvas-surface, .settings-content)::after {
+    /* Keep short content scrollable without adding space after long content. */
     content: '';
     position: absolute;
     inset-block-end: -1px;
