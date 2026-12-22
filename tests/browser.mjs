@@ -37,6 +37,7 @@ const temp = mkdtempSync(join(tmpdir(), 'mintodo-browser-')),
   port = Number(process.env.TEST_PORT || 18879),
   origin = 'http://localhost:' + port
 process.env.TOTP_ENCRYPTION_KEY = '9'.repeat(64)
+process.env.ALLOW_REGISTRATION = 'false'
 const api = await createApp(join(temp, 'db.sqlite'), false),
   clients = []
 let browser
@@ -236,6 +237,15 @@ try {
   assert.equal(await verticalScrollRange(settingsContent), 1)
   assert.equal(await verticalScrollRange(settingsNav), 0)
   assert.deepEqual(await signOut.boundingBox(), signOutPosition)
+  await settingsNav.getByRole('button', { name: '管理员设置', exact: true }).tap()
+  const phoneAddUser = phone.getByRole('button', { name: '新增用户', exact: true })
+  await phoneAddUser.tap()
+  const phoneInvite = phone.getByRole('dialog', { name: '新增用户', exact: true })
+  await expect(phoneInvite.getByLabel('用户名', { exact: true })).toBeVisible()
+  await expectEqualDialogButtonHeights(phoneInvite)
+  await phoneInvite.getByRole('button', { name: '取消', exact: true }).tap()
+  await expect(phoneInvite).toBeHidden()
+  await expect(phoneAddUser).toBeFocused()
   await signOut.tap()
   const confirmSignOut = phone.getByRole('alertdialog', { name: '退出此设备？' })
   await confirmSignOut.getByRole('button', { name: '取消', exact: true }).tap()
@@ -564,8 +574,56 @@ try {
     })
 
     await p.getByRole('button', { name: '打开设置' }).click()
-    const security = p.getByRole('region', { name: '登录与安全', exact: true })
+    const settingsNav = p.getByRole('navigation', { name: '设置导航' })
     const dialog = title => p.getByRole('dialog', { name: title, exact: true })
+    await expect(p.getByRole('heading', { name: '提醒推送', exact: true })).toBeVisible()
+    await expect(p.getByRole('heading', { name: '本地离线存储', exact: true })).toBeVisible()
+    await expect(settingsNav.getByRole('button', { name: '设备与通知', exact: true })).toHaveCount(0)
+
+    const adminTab = settingsNav.getByRole('button', { name: '管理员设置', exact: true })
+    const accountTab = settingsNav.getByRole('button', { name: '账户与安全', exact: true })
+    await adminTab.click()
+    const registrationBadge = p.locator('.settings-env-pill')
+    await expect(registrationBadge).toHaveText('公开注册：已关闭')
+    const userManagement = p.getByRole('region', { name: '用户管理', exact: true })
+    const addUser = userManagement.getByRole('button', { name: '新增用户', exact: true })
+    await expect(userManagement.getByText('当前账号', { exact: true })).toBeVisible()
+    await expect(p.getByLabel('用户名', { exact: true })).toHaveCount(0)
+    await addUser.click()
+    const inviteDialog = dialog('新增用户')
+    const inviteUsername = inviteDialog.getByLabel('用户名', { exact: true })
+    const generateInvite = inviteDialog.getByRole('button', { name: '生成激活码', exact: true })
+    const cancelInvite = inviteDialog.getByRole('button', { name: '取消', exact: true })
+    await expect(inviteUsername).toBeFocused()
+    await expectEqualDialogButtonHeights(inviteDialog)
+    await expect(generateInvite).toHaveCSS('height', '32px')
+    await expect(cancelInvite).toHaveClass(/\bghost\b/)
+    await expect(cancelInvite.locator('svg.lucide-x[data-icon="inline-start"]')).toBeVisible()
+    await inviteUsername.fill('Tester')
+    await generateInvite.click()
+    await expect(inviteDialog.getByRole('alert')).toHaveText('用户名已使用')
+    await inviteUsername.fill('invited-user')
+    await inviteDialog.getByLabel('显示名称（可选）').fill('待激活测试用户')
+    await generateInvite.click()
+    await expect(inviteDialog.locator('code')).toHaveText(/[A-Za-z0-9_-]+/)
+    await expect(inviteDialog.getByRole('button', { name: '复制', exact: true })).toBeFocused()
+    await expectEqualDialogButtonHeights(inviteDialog)
+    await inviteDialog.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(inviteDialog).toBeHidden()
+    await expect(addUser).toBeFocused()
+    await expect(p.getByText('待激活测试用户', { exact: true })).toBeVisible()
+
+    await accountTab.click()
+    process.env.ALLOW_REGISTRATION = 'true'
+    await adminTab.click()
+    await expect(registrationBadge).toHaveText('公开注册：已开启')
+    process.env.ALLOW_REGISTRATION = 'false'
+
+    await accountTab.click()
+    await expect(p.getByRole('button', { name: '编辑资料', exact: true })).toBeVisible()
+    await expect(p.getByRole('heading', { name: '已登录设备', exact: true })).toBeVisible()
+    await expect(p.getByText('当前设备', { exact: true })).toBeVisible()
+    const security = p.getByRole('region', { name: '登录与安全', exact: true })
     const passwordVerification = async (modal, password, code) => {
       await modal.getByLabel('当前密码', { exact: true }).fill(password)
       if (code) await modal.getByLabel('验证码或备用码').fill(code)

@@ -126,7 +126,7 @@ function SecurityOperation({ user, status, operation, close, done }: {
   }
 
   if (codes) return (
-    <Modal title={t('保存备用码')} className="security-modal">
+    <Modal title={t('保存备用码')}>
       <div className="security-flow">
         <p className="muted">{t('每条备用码只能使用一次。请妥善保存。')}</p>
         <SecretDisplay value={codes.join('\n')} filename="MinTODO-backup-codes.txt" label="备用码" />
@@ -135,7 +135,7 @@ function SecurityOperation({ user, status, operation, close, done }: {
     </Modal>
   )
   if (!proof && action !== 'rename') return (
-    <Modal title={t(titles[action])} close={close} className="security-modal">
+    <Modal title={t(titles[action])} close={close}>
       <SecurityVerification user={user} action={action} target={action === 'passkey-revoke' ? key?.id : undefined}
         status={status} onVerified={verified => void prepare(verified)} onCancel={close} />
     </Modal>
@@ -149,7 +149,7 @@ function SecurityOperation({ user, status, operation, close, done }: {
   )
 
   return (
-    <Modal title={t(titles[action])} close={busy ? undefined : close} className="security-modal">
+    <Modal title={t(titles[action])} close={busy ? undefined : close}>
       <form className="fields security-flow" onSubmit={submit}>
         {action === 'password' && (
           <>
@@ -228,9 +228,12 @@ export function AccountSecurity({ user }: { user: User }) {
       <h3>{t('登录与安全')}</h3>
       {error && <p role="alert" className="error">{t(error)} <Button size="small" variant="ghost" onClick={refresh}><RefreshCw data-icon="inline-start" />{t('重试')}</Button></p>}
       <div className="settings-item">
-        <div className="settings-item-copy"><span className="settings-item-title">{t('密码')}</span></div>
+        <div className="settings-item-copy">
+          <span className="settings-item-title">{t('登录密码')}</span>
+          <span className="settings-help">{t('修改当前账号的登录密码，可选择同时退出其他设备')}</span>
+        </div>
         <Button variant="secondary" size="small" disabled={!status} onClick={() => open('password')}>
-          <Pencil data-icon="inline-start" />{t('修改')}
+          <KeyRound data-icon="inline-start" />{t('修改')}
         </Button>
       </div>
       <div className="settings-item security-subitem">
@@ -240,7 +243,7 @@ export function AccountSecurity({ user }: { user: User }) {
         </div>
         <Button variant="secondary" size="small" disabled={!status || (!status.totp && !status.totpAvailable)}
           onClick={() => open(status?.totp ? 'totp-manage' : 'totp-enable')}>
-          {status?.totp ? <Settings2 data-icon="inline-start" /> : <ShieldCheck data-icon="inline-start" />}
+          <ShieldCheck data-icon="inline-start" />
           {t(status?.totp ? '管理' : '开启')}
         </Button>
       </div>
@@ -294,7 +297,7 @@ export function AccountSecurity({ user }: { user: User }) {
         </Button>
       </div>
       {operation && status && (manageTotp || manageRecovery) && (
-        <Modal key={operation.action} title={t(titles[operation.action])} close={close} className="security-modal">
+        <Modal key={operation.action} title={t(titles[operation.action])} close={close}>
           <div className="settings-inline-actions security-management">
             {manageTotp ? (
               <>
@@ -338,7 +341,7 @@ export function SecurityOnboarding({ user, mode, close }: { user: User; mode: 'o
   if (mode === 'onboarding' && configuring && status)
     return <SecurityOperation key={step} user={user} status={status} operation={{ action: step }} close={next} done={() => { refresh(); next() }} />
   return (
-    <Modal key={step} title={t(mode === 'recovery' ? '重新生成恢复密钥' : titles[step])} close={mode === 'onboarding' ? next : close} className="security-modal">
+    <Modal key={step} title={t(mode === 'recovery' ? '重新生成恢复密钥' : titles[step])} close={mode === 'onboarding' ? next : close}>
       <div className="security-flow">
         {error && <p className="error" role="alert">{t(error)}</p>}
         {mode === 'onboarding' && (

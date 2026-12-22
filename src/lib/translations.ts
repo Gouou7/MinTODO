@@ -105,6 +105,7 @@ const EN: Record<string, string> = {
   '取消': 'Cancel',
   '确认': 'Confirm',
   '保存': 'Save',
+  '完成': 'Done',
   '删除': 'Delete',
   '编辑': 'Edit',
   '复制': 'Copy',
@@ -117,7 +118,7 @@ const EN: Record<string, string> = {
   '设置导航': 'Settings navigation',
   '设置内容': 'Settings content',
   '通用': 'General',
-  '设备与通知': 'Devices & Notifications',
+  '账户与安全': 'Account & Security',
   '回收站': 'Trash',
   '应用连接': 'App Connections',
   '管理员设置': 'Admin',
@@ -244,7 +245,7 @@ const EN: Record<string, string> = {
     'No completed tasks older than {days} days to clean up.',
   '确认清理': 'Clean up',
 
-  // Settings - Devices & Notifications
+  // Settings - Notifications and local storage
   '提醒推送': 'Push Reminders',
   '已开启': 'Enabled',
   '未开启': 'Off',
@@ -274,6 +275,8 @@ const EN: Record<string, string> = {
     'Persistent storage is not granted yet; cached data may be cleared under storage pressure.',
   '当前浏览器不支持查询持久化存储状态': 'This browser does not support checking storage persistence.',
   '申请持久化存储': 'Request persistence',
+
+  // Settings - Account devices
   '已登录设备': 'Signed-in Devices',
   '当前设备': 'This device',
   '已退出登录': 'Signed out',
@@ -286,6 +289,20 @@ const EN: Record<string, string> = {
     'Any unsynced local changes on that device will not upload automatically after signing out',
   '已记住设备 · 支持离线缓存': 'Remembered · Offline cache ready',
   '临时会话': 'Temporary session',
+
+  // Settings - Admin
+  '公开注册：已开启': 'Public sign-up: Enabled',
+  '公开注册：已关闭': 'Public sign-up: Disabled',
+  '用户管理': 'User management',
+  '新增用户': 'Add user',
+  '用户名': 'Username',
+  '用户名已使用': 'That username is already in use',
+  '显示名称（可选）': 'Display name (optional)',
+  '为指定用户名生成一次性激活码，有效期 72 小时': 'Generate a one-time activation code valid for 72 hours.',
+  '生成激活码': 'Generate activation code',
+  '激活码仅显示一次，请发送给用户 @{username}': 'This code is shown once. Send it to @{username}.',
+  '待激活账号': 'Pending invitations',
+  '有效期至 {date}': 'Expires {date}',
 
   // Settings - Connections / Trash / Admin / About
   'Streamable HTTP MCP 端点': 'Streamable HTTP MCP Endpoint',
@@ -666,14 +683,6 @@ const EN_PATTERNS: [RegExp, (...args: string[]) => string][] = [
   [
     /^已将 (\d+) 组久远已完成事项移入回收站。$/,
     (_, n) => `Moved ${n} old completed task ${n === '1' ? 'group' : 'groups'} to Trash.`,
-  ],
-  [
-    /^公开注册：已开启（ALLOW_REGISTRATION=true）$/,
-    () => 'Public sign-up: Enabled (ALLOW_REGISTRATION=true)',
-  ],
-  [
-    /^公开注册：已关闭（ALLOW_REGISTRATION=false）$/,
-    () => 'Public sign-up: Disabled (ALLOW_REGISTRATION=false)',
   ],
   [/^筛选标签 (.+)$/, (_, tag) => `Filter tag ${tag}`],
 ]

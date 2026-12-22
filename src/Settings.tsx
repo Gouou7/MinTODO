@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,7 +13,6 @@ import {
   HardDrive,
   Info,
   KeyRound,
-  Laptop,
   Lock,
   LogOut,
   Monitor,
@@ -31,6 +30,8 @@ import {
   Upload,
   UserRound,
   UserRoundCheck,
+  UserRoundCog,
+  UserRoundPlus,
   UserRoundX,
   X,
 } from 'lucide-react'
@@ -152,7 +153,7 @@ function AdminVerification({ user, target, close, onVerified }: {
     onCancel={close} onVerified={({ proof }) => onVerified(proof)} />
 }
 
-export type SettingsTab = '通用' | '设备与通知' | '回收站' | '应用连接' | '管理员设置' | '关于'
+export type SettingsTab = '通用' | '账户与安全' | '回收站' | '应用连接' | '管理员设置' | '关于'
 
 export function Settings({
   user,
@@ -183,7 +184,8 @@ export function Settings({
   const [tokens, setTokens] = useState<Token[]>([])
   const [adminUsers, setAdminUsers] = useState<ManagedUser[]>([])
   const [adminInvites, setAdminInvites] = useState<PendingInvite[]>([])
-  const [allowReg, setAllowReg] = useState(false)
+  const [allowReg, setAllowReg] = useState<boolean | null>(null)
+  const [showInviteForm, setShowInviteForm] = useState(false)
   const [trashItems, setTrashItems] = useState<TrashItem[]>([])
   const [secret, setSecret] = useState('')
   const [secretTarget, setSecretTarget] = useState('')
@@ -199,6 +201,7 @@ export function Settings({
   const [theme, setTheme] = useState<Theme>(() => getTheme())
   const [storageStatus, setStorageStatus] = useState<StoragePersistence>('unsupported')
   const [pushStatus, setPushStatus] = useState<PushStatus>('checking')
+  const addUserButtonRef = useRef<HTMLButtonElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const [pendingImport, setPendingImport] = useState<{
     fileName: string
@@ -211,7 +214,7 @@ export function Settings({
     localConflict: boolean
   } | null>(null)
   const [archiveDays, setArchiveDays] = useState<number | null>(null)
-  const { preference: language, setPreference: setLanguage, t } = useLanguage()
+  const { preference: language, setPreference: setLanguage, locale, t } = useLanguage()
   const displayedNotice = useRetainedText(notice)
   const displayedError = useRetainedText(error)
   const displayedSecret = useRetainedText(secret)
@@ -221,13 +224,12 @@ export function Settings({
     [user.id],
   )
 
-  const loadDevicesAndTokens = useCallback(async () => {
-    const [d, t] = await Promise.all([
-      call<Device[]>('/account/devices'),
-      call<Token[]>('/account/tokens'),
-    ])
-    setDevices(d)
-    setTokens(t)
+  const loadDevices = useCallback(async () => {
+    setDevices(await call<Device[]>('/account/devices'))
+  }, [call])
+
+  const loadTokens = useCallback(async () => {
+    setTokens(await call<Token[]>('/account/tokens'))
   }, [call])
 
   const loadAdmin = useCallback(async () => {
@@ -276,18 +278,19 @@ export function Settings({
   }, [call])
 
   useEffect(() => {
-    if (tab === '设备与通知' || tab === '应用连接') {
-      loadDevicesAndTokens().catch((e) => setError(message(e)))
-      if (tab === '设备与通知') {
-        void getStoragePersistence().then(setStorageStatus)
-        void refreshPushStatus()
-      }
+    if (tab === '通用') {
+      void getStoragePersistence().then(setStorageStatus)
+      void refreshPushStatus()
+    } else if (tab === '账户与安全') {
+      loadDevices().catch((e) => setError(message(e)))
+    } else if (tab === '应用连接') {
+      loadTokens().catch((e) => setError(message(e)))
     } else if (tab === '管理员设置' && user.role === 'admin') {
       loadAdmin().catch((e) => setError(message(e)))
     } else if (tab === '回收站') {
       loadTrash().catch((e) => setError(message(e)))
     }
-  }, [tab, user.role, loadDevicesAndTokens, loadAdmin, loadTrash, refreshPushStatus])
+  }, [tab, user.role, loadDevices, loadTokens, loadAdmin, loadTrash, refreshPushStatus])
 
   async function run(fn: () => Promise<void>) {
     setError('')
@@ -475,11 +478,11 @@ export function Settings({
 
   const navItems: { id: SettingsTab; Icon: typeof SlidersHorizontal }[] = [
     { id: '通用', Icon: SlidersHorizontal },
-    { id: '设备与通知', Icon: Laptop },
+    { id: '账户与安全', Icon: ShieldCheck },
     { id: '回收站', Icon: Trash2 },
     { id: '应用连接', Icon: KeyRound },
     ...(user.role === 'admin'
-      ? [{ id: '管理员设置' as const, Icon: ShieldCheck }]
+      ? [{ id: '管理员设置' as const, Icon: UserRoundCog }]
       : []),
     { id: '关于', Icon: Info },
   ]
@@ -590,18 +593,14 @@ export function Settings({
           <header className="settings-header">
             <div className="settings-header-title">
               <h2 className="settings-page-title">{t(tab)}</h2>
-              {tab === '管理员设置' && (
+              {tab === '管理员设置' && allowReg !== null && (
                 <span
                   className={
                     'settings-env-pill' + (allowReg ? ' is-open' : ' is-closed')
                   }
                 >
                   {allowReg ? <Unlock size={12} /> : <Lock size={12} />}
-                  {t(
-                    allowReg
-                      ? '公开注册：已开启（ALLOW_REGISTRATION=true）'
-                      : '公开注册：已关闭（ALLOW_REGISTRATION=false）',
-                  )}
+                  {t(allowReg ? '公开注册：已开启' : '公开注册：已关闭')}
                 </span>
               )}
             </div>
@@ -632,19 +631,6 @@ export function Settings({
 
               {tab === '通用' && (
                 <>
-                  <section className="settings-card settings-profile-card">
-                    <div className="settings-profile-left">
-                      <UserAvatar user={user} className="settings-profile-avatar" />
-                      <div className="settings-profile-meta">
-                        <strong>{displayName}</strong>
-                        <small>@{user.username} · {t(user.role === 'admin' ? '管理员' : '普通用户')}</small>
-                      </div>
-                    </div>
-                    <Button size="small" variant="secondary" onClick={() => setEditingProfile(true)}>
-                      <Pencil size={14} />
-                      {t('编辑资料')}
-                    </Button>
-                  </section>
                   <section className="settings-card">
                     <h3>{t('外观与显示')}</h3>
                     <div className="settings-item">
@@ -782,7 +768,154 @@ export function Settings({
                     </div>
                   </section>
 
-                  <AccountSecurity user={user} />
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <div>
+                        <div className="settings-inline-actions">
+                          <h3>{t('提醒推送')}</h3>
+                          {pushStatus !== 'checking' && (
+                            <span
+                              className={
+                                'settings-pill ' +
+                                (pushStatus === 'subscribed'
+                                  ? 'is-accent'
+                                  : pushStatus === 'denied'
+                                    ? 'is-danger'
+                                    : 'is-warning')
+                              }
+                            >
+                              {t(
+                                pushStatus === 'subscribed'
+                                  ? '已开启'
+                                  : pushStatus === 'denied'
+                                    ? '权限被拒'
+                                    : pushStatus === 'unsupported'
+                                      ? '不支持'
+                                      : '未开启',
+                              )}
+                            </span>
+                          )}
+                        </div>
+                        <p className="settings-help">
+                          {t('在已安装的 PWA 中接收到期与定时提醒通知')}
+                        </p>
+                      </div>
+                      <div className="settings-inline-actions">
+                        {pushStatus === 'subscribed' ? (
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={busy}
+                            onClick={() =>
+                              run(async () => {
+                                await call('/push', 'DELETE')
+                                const registration =
+                                  await navigator.serviceWorker?.getRegistration()
+                                await (
+                                  await registration?.pushManager?.getSubscription()
+                                )?.unsubscribe()
+                                await refreshPushStatus()
+                                setNotice('已关闭此设备的提醒。')
+                              })
+                            }
+                          >
+                            <BellOff size={14} />
+                            {t('关闭通知')}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="small"
+                            disabled={busy}
+                            onClick={() => run(subscribe)}
+                          >
+                            <Bell size={14} />
+                            {t('开启通知')}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="settings-item">
+                      <div className="settings-item-copy">
+                        <span className="settings-item-title">{t('测试推送通知')}</span>
+                        <span className="settings-help">
+                          {t(
+                            pushStatus === 'subscribed'
+                              ? '向当前设备发送一条测试通知'
+                              : pushStatus === 'denied'
+                                ? '通知权限已被拒绝，请在浏览器或系统设置中允许后重试'
+                                : pushStatus === 'unsupported'
+                                  ? '当前浏览器环境不支持 Web Push 通知'
+                                  : '请先开启通知后再测试',
+                          )}
+                        </span>
+                      </div>
+                      <div className="settings-inline-actions">
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          disabled={busy || pushStatus !== 'subscribed'}
+                          onClick={() => run(() => sendTestPush(0))}
+                        >
+                          <Send size={14} />
+                          {t('测试')}
+                        </Button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="settings-card">
+                    <div className="settings-card-head">
+                      <div>
+                        <div className="settings-inline-actions">
+                          <h3>{t('本地离线存储')}</h3>
+                          {storageStatus !== 'unsupported' && (
+                            <span
+                              className={
+                                'settings-pill ' +
+                                (storageStatus === 'persisted'
+                                  ? 'is-accent'
+                                  : 'is-warning')
+                              }
+                            >
+                              {t(storageStatus === 'persisted' ? '已开启' : '未开启')}
+                            </span>
+                          )}
+                        </div>
+                        <p className="settings-help">
+                          {t(
+                            storageStatus === 'persisted'
+                              ? '已启用持久化存储，离线数据不易被浏览器自动清理'
+                              : storageStatus === 'not-persisted'
+                                ? '尚未授予持久化存储，浏览器空间紧张时可能清理离线缓存'
+                                : '当前浏览器不支持查询持久化存储状态',
+                          )}
+                        </p>
+                      </div>
+                      {storageStatus !== 'unsupported' && (
+                        <div className="settings-inline-actions">
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={busy || storageStatus !== 'not-persisted'}
+                            onClick={() =>
+                              run(async () => {
+                                const next = await ensurePersistentStorage(true)
+                                setStorageStatus(next)
+                                setNotice(
+                                  next === 'persisted'
+                                    ? '已启用持久化本地存储。'
+                                    : '浏览器未授予持久化存储，安装 PWA 或开启通知后通常会自动授予。',
+                                )
+                              })
+                            }
+                          >
+                            <HardDrive size={14} />
+                            {t('申请持久化存储')}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </section>
 
                   <section className="settings-card">
                     <h3>{t('数据与清理')}</h3>
@@ -945,160 +1078,26 @@ export function Settings({
                       </AlertDialog>
                     </div>
                   </section>
-
                 </>
               )}
 
-              {tab === '设备与通知' && (
+              {tab === '账户与安全' && (
                 <>
-                  <section className="settings-card">
-                    <div className="settings-card-head">
-                      <div>
-                        <div className="settings-inline-actions">
-                          <h3>{t('提醒推送')}</h3>
-                          {pushStatus !== 'checking' && (
-                            <span
-                              className={
-                                'settings-pill ' +
-                                (pushStatus === 'subscribed'
-                                  ? 'is-accent'
-                                  : pushStatus === 'denied'
-                                    ? 'is-danger'
-                                    : 'is-warning')
-                              }
-                            >
-                              {t(
-                                pushStatus === 'subscribed'
-                                  ? '已开启'
-                                  : pushStatus === 'denied'
-                                    ? '权限被拒'
-                                    : pushStatus === 'unsupported'
-                                      ? '不支持'
-                                      : '未开启',
-                              )}
-                            </span>
-                          )}
-                        </div>
-                        <p className="settings-help">
-                          {t('在已安装的 PWA 中接收到期与定时提醒通知')}
-                        </p>
-                      </div>
-                      <div className="settings-inline-actions">
-                        {pushStatus === 'subscribed' ? (
-                          <Button
-                            size="small"
-                            variant="secondary"
-                            disabled={busy}
-                            onClick={() =>
-                              run(async () => {
-                                await call('/push', 'DELETE')
-                                const registration =
-                                  await navigator.serviceWorker?.getRegistration()
-                                await (
-                                  await registration?.pushManager?.getSubscription()
-                                )?.unsubscribe()
-                                await refreshPushStatus()
-                                setNotice('已关闭此设备的提醒。')
-                              })
-                            }
-                          >
-                            <BellOff size={14} />
-                            {t('关闭通知')}
-                          </Button>
-                        ) : (
-                          <Button
-                            size="small"
-                            disabled={busy}
-                            onClick={() => run(subscribe)}
-                          >
-                            <Bell size={14} />
-                            {t('开启通知')}
-                          </Button>
-                        )}
+                  <section className="settings-card settings-profile-card">
+                    <div className="settings-profile-left">
+                      <UserAvatar user={user} className="settings-profile-avatar" />
+                      <div className="settings-profile-meta">
+                        <strong>{displayName}</strong>
+                        <small>@{user.username} · {t(user.role === 'admin' ? '管理员' : '普通用户')}</small>
                       </div>
                     </div>
-                    <div className="settings-item">
-                      <div className="settings-item-copy">
-                        <span className="settings-item-title">{t('测试推送通知')}</span>
-                        <span className="settings-help">
-                          {t(
-                            pushStatus === 'subscribed'
-                              ? '向当前设备发送一条测试通知'
-                              : pushStatus === 'denied'
-                                ? '通知权限已被拒绝，请在浏览器或系统设置中允许后重试'
-                                : pushStatus === 'unsupported'
-                                  ? '当前浏览器环境不支持 Web Push 通知'
-                                  : '请先开启通知后再测试',
-                          )}
-                        </span>
-                      </div>
-                      <div className="settings-inline-actions">
-                        <Button
-                          size="small"
-                          variant="secondary"
-                          disabled={busy || pushStatus !== 'subscribed'}
-                          onClick={() => run(() => sendTestPush(0))}
-                        >
-                          <Send size={14} />
-                          {t('测试')}
-                        </Button>
-                      </div>
-                    </div>
+                    <Button size="small" variant="secondary" onClick={() => setEditingProfile(true)}>
+                      <Pencil size={14} />
+                      {t('编辑资料')}
+                    </Button>
                   </section>
 
-                  <section className="settings-card">
-                    <div className="settings-card-head">
-                      <div>
-                        <div className="settings-inline-actions">
-                          <h3>{t('本地离线存储')}</h3>
-                          {storageStatus !== 'unsupported' && (
-                            <span
-                              className={
-                                'settings-pill ' +
-                                (storageStatus === 'persisted'
-                                  ? 'is-accent'
-                                  : 'is-warning')
-                              }
-                            >
-                              {t(storageStatus === 'persisted' ? '已开启' : '未开启')}
-                            </span>
-                          )}
-                        </div>
-                        <p className="settings-help">
-                          {t(
-                            storageStatus === 'persisted'
-                              ? '已启用持久化存储，离线数据不易被浏览器自动清理'
-                              : storageStatus === 'not-persisted'
-                                ? '尚未授予持久化存储，浏览器空间紧张时可能清理离线缓存'
-                                : '当前浏览器不支持查询持久化存储状态',
-                          )}
-                        </p>
-                      </div>
-                      {storageStatus !== 'unsupported' && (
-                        <div className="settings-inline-actions">
-                          <Button
-                            size="small"
-                            variant="secondary"
-                            disabled={busy || storageStatus !== 'not-persisted'}
-                            onClick={() =>
-                              run(async () => {
-                                const next = await ensurePersistentStorage(true)
-                                setStorageStatus(next)
-                                setNotice(
-                                  next === 'persisted'
-                                    ? '已启用持久化本地存储。'
-                                    : '浏览器未授予持久化存储，安装 PWA 或开启通知后通常会自动授予。',
-                                )
-                              })
-                            }
-                          >
-                            <HardDrive size={14} />
-                            {t('申请持久化存储')}
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  </section>
+                  <AccountSecurity user={user} />
 
                   <section className="settings-card">
                     <div className="settings-card-head">
@@ -1166,7 +1165,7 @@ export function Settings({
                                           '/account/devices/' + d.id,
                                           'DELETE',
                                         )
-                                        await loadDevicesAndTokens()
+                                        await loadDevices()
                                       })
                                     }
                                   >
@@ -1220,7 +1219,7 @@ export function Settings({
                                                     '/account/devices/' + d.id,
                                                     'DELETE',
                                                   )
-                                                  await loadDevicesAndTokens()
+                                                  await loadDevices()
                                                 })
                                               }
                                             >
@@ -1299,7 +1298,7 @@ export function Settings({
                             setSecretScope(String(f.get('scope') ?? 'read'))
                             setShowTokenForm(false)
                             formEl.reset()
-                            await loadDevicesAndTokens()
+                            await loadTokens()
                           })
                         }}
                       >
@@ -1480,7 +1479,7 @@ export function Settings({
                                                 'DELETE',
                                               )
                                               setSecret('')
-                                              await loadDevicesAndTokens()
+                                              await loadTokens()
                                             })
                                           }
                                         >
@@ -1502,134 +1501,19 @@ export function Settings({
 
               {tab === '管理员设置' && user.role === 'admin' && (
                 <>
-                  <section className="settings-card">
-                    <form
-                      className="fields"
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        const formEl = e.currentTarget
-                        const f = new FormData(formEl)
-                        const uname = String(f.get('username') ?? '').trim()
-                        const dname = String(f.get('displayName') ?? '').trim()
-                        void run(async () => {
-                          const r = await call<{
-                            code: string
-                            username: string
-                          }>('/admin/invite', 'POST', {
-                            username: uname,
-                            displayName: dname || undefined,
-                            expiresInHours: 72,
-                          })
-                          setSecret(r.code)
-                          setSecretTarget(r.username)
-                          formEl.reset()
-                          await loadAdmin()
-                        })
-                      }}
-                    >
-                      <div className="settings-card-head">
-                        <div>
-                          <h3>创建待激活账号</h3>
-                          <p className="settings-help">
-                            为指定用户名生成一次性激活码，有效期 72 小时
-                          </p>
-                        </div>
-                        <Button size="small" disabled={busy}>
-                          <KeyRound size={14} />
-                          生成激活码
-                        </Button>
-                      </div>
-                      <div className="pair">
-                        <label>
-                          用户名
-                          <FormInput
-                            name="username"
-                            placeholder="例如：alice"
-                            required
-                          />
-                        </label>
-                        <label>
-                          显示名称（可选）
-                          <FormInput name="displayName" placeholder="例如：Alice" />
-                        </label>
-                      </div>
-                    </form>
-
-                    <CollapseReveal open={Boolean(secret)} position="flow" gap={14}>
-                      {displayedSecret && (
-                        <div className="activation-result">
-                          <div>
-                            <strong>
-                              激活码仅显示一次，请发送给用户 @{secretTarget}
-                            </strong>
-                            <code>{displayedSecret}</code>
-                          </div>
-                          <Button
-                            size="small"
-                            variant="secondary"
-                            onClick={() => void copyText('invite', displayedSecret)}
-                          >
-                            {copiedKey === 'invite' ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedKey === 'invite' ? '已复制' : '复制'}
-                          </Button>
-                        </div>
-                      )}
-                    </CollapseReveal>
-
-                    {adminInvites.length > 0 && (
-                      <div className="settings-list">
-                        {adminInvites.map((inv) => (
-                          <div className="settings-list-row" key={inv.id}>
-                            <span className="settings-list-icon">
-                              <UserRound size={17} />
-                            </span>
-                            <div className="settings-list-details">
-                              <strong>
-                                <span>{inv.displayName}</span>
-                                <span className="settings-pill is-warning">
-                                  待激活
-                                </span>
-                              </strong>
-                              <small>
-                                @{inv.username} · 有效期至{' '}
-                                {new Date(inv.until).toLocaleString('zh-CN', {
-                                  month: '2-digit',
-                                  day: '2-digit',
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </small>
-                            </div>
-                            <div className="settings-list-actions">
-                              <Button
-                                size="small"
-                                variant="secondary"
-                                disabled={busy}
-                                onClick={() =>
-                                  run(async () => {
-                                    await call(
-                                      '/admin/invites/' + encodeURIComponent(inv.id),
-                                      'DELETE',
-                                    )
-                                    await loadAdmin()
-                                  })
-                                }
-                              >
-                                撤销
-                              </Button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-
-                  <section className="settings-card">
+                  <section className="settings-card" aria-labelledby="settings-user-management">
                     <div className="settings-card-head">
-                      <h3>用户列表</h3>
-                      <span className="settings-help">
-                        共 {adminUsers.length} 位用户
-                      </span>
+                      <h3 id="settings-user-management">{t('用户管理')}</h3>
+                      <Button
+                        ref={addUserButtonRef}
+                        type="button"
+                        size="small"
+                        disabled={busy}
+                        onClick={() => setShowInviteForm(true)}
+                      >
+                        <UserRoundPlus size={14} />
+                        {t('新增用户')}
+                      </Button>
                     </div>
                     <div className="settings-list">
                       {adminUsers.map((entry) => {
@@ -1715,6 +1599,54 @@ export function Settings({
                       })}
                     </div>
                   </section>
+
+                  {adminInvites.length > 0 && (
+                    <section className="settings-card">
+                      <h3>{t('待激活账号')}</h3>
+                      <div className="settings-list">
+                        {adminInvites.map((inv) => (
+                          <div className="settings-list-row" key={inv.id}>
+                            <span className="settings-list-icon">
+                              <UserRound size={17} />
+                            </span>
+                            <div className="settings-list-details">
+                              <strong>
+                                <span>{inv.displayName}</span>
+                              </strong>
+                              <small>
+                                @{inv.username} · {t('有效期至 {date}', {
+                                  date: new Date(inv.until).toLocaleString(locale, {
+                                    month: '2-digit',
+                                    day: '2-digit',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  }),
+                                })}
+                              </small>
+                            </div>
+                            <div className="settings-list-actions">
+                              <Button
+                                size="small"
+                                variant="secondary"
+                                disabled={busy}
+                                onClick={() =>
+                                  run(async () => {
+                                    await call(
+                                      '/admin/invites/' + encodeURIComponent(inv.id),
+                                      'DELETE',
+                                    )
+                                    await loadAdmin()
+                                  })
+                                }
+                              >
+                                {t('撤销')}
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
                   {deleteTarget && (
                     <Modal
@@ -1900,6 +1832,14 @@ export function Settings({
           </ScrollArea>
         </div>
       </div>
+      {tab === '管理员设置' && user.role === 'admin' && showInviteForm && (
+        <AddUserDialog
+          userId={user.id}
+          close={() => setShowInviteForm(false)}
+          triggerRef={addUserButtonRef}
+          onCreated={() => void loadAdmin().catch((e) => setError(message(e)))}
+        />
+      )}
       {editingProfile && (
         <EditProfileDialog
           user={user}
@@ -2110,6 +2050,110 @@ export function Settings({
   return (
     <Modal title={t('设置')} close={close} bare className="settings-modal">
       {content}
+    </Modal>
+  )
+}
+
+function AddUserDialog({ userId, close, triggerRef, onCreated }: {
+  userId: string
+  close: () => void
+  triggerRef: RefObject<HTMLButtonElement | null>
+  onCreated: () => void
+}) {
+  const [invite, setInvite] = useState<{ username: string; code: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  const usernameRef = useRef<HTMLInputElement>(null)
+  const copyButtonRef = useRef<HTMLButtonElement>(null)
+  const { t } = useLanguage()
+
+  useEffect(() => {
+    if (invite) copyButtonRef.current?.focus()
+  }, [invite])
+
+  async function createInvite(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    const form = new FormData(event.currentTarget)
+    setError('')
+    setBusy(true)
+    try {
+      const result = await api<{ username: string; code: string }>('/admin/invite', 'POST', {
+        username: String(form.get('username') ?? '').trim(),
+        displayName: String(form.get('displayName') ?? '').trim() || undefined,
+        expiresInHours: 72,
+      }, userId)
+      setInvite(result)
+      onCreated()
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyInvite(code: string) {
+    setError('')
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+    } catch {
+      setError('复制失败，请手动选中复制')
+    }
+  }
+
+  return (
+    <Modal
+      title={t('新增用户')}
+      close={busy ? undefined : close}
+      initialFocusRef={usernameRef}
+      restoreFocusRef={triggerRef}
+    >
+      {invite ? (
+        <div className="fields">
+          <div className="activation-result">
+            <div>
+              <strong>{t('激活码仅显示一次，请发送给用户 @{username}', { username: invite.username })}</strong>
+              <code>{invite.code}</code>
+            </div>
+            <Button ref={copyButtonRef} size="small" variant="secondary" onClick={() => void copyInvite(invite.code)}>
+              {copied ? <Check data-icon="inline-start" /> : <Copy data-icon="inline-start" />}
+              {t(copied ? '已复制' : '复制')}
+            </Button>
+          </div>
+          {error && <p className="settings-banner is-error" role="alert">{t(error)}</p>}
+          <div className="confirm-dialog-actions">
+            <Button type="button" size="small" onClick={close}>
+              <Check data-icon="inline-start" />
+              {t('完成')}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form className="fields" onSubmit={createInvite}>
+          <p className="settings-help">{t('为指定用户名生成一次性激活码，有效期 72 小时')}</p>
+          <label>
+            {t('用户名')}
+            <FormInput ref={usernameRef} name="username" autoComplete="off" required disabled={busy} />
+          </label>
+          <label>
+            {t('显示名称（可选）')}
+            <FormInput name="displayName" autoComplete="off" disabled={busy} />
+          </label>
+          {error && <p className="settings-banner is-error" role="alert">{t(error)}</p>}
+          <div className="confirm-dialog-actions">
+            <Button type="button" size="small" variant="ghost" disabled={busy} onClick={close}>
+              <X data-icon="inline-start" />
+              {t('取消')}
+            </Button>
+            <Button type="submit" size="small" disabled={busy}>
+              <KeyRound data-icon="inline-start" />
+              {t('生成激活码')}
+            </Button>
+          </div>
+        </form>
+      )}
     </Modal>
   )
 }

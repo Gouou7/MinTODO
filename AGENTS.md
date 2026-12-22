@@ -61,6 +61,14 @@ pnpm test          # 串行运行单元测试与服务测试
 
 ## 其他要求
 
+### 按钮高度与样式
+
+- 复用 `src/components/ui/button.tsx` 的 `Button`。同一操作组使用相同的 `size`。设置卡片、普通表单弹窗和登录安全操作使用 `size="small"`，最小高度由 `src/style.css` 中的 `--button-small-height` 统一控制，当前为 32px。共享 `Modal` 的标题栏关闭按钮使用同样边长的方形按钮。
+- **高亮**使用默认的 `variant="default"`，以主题强调色突出组内主要操作，如保存、生成激活码。
+- **普通**使用 `variant="secondary"`，以中性色实底显示次要操作，如复制、下载、编辑。
+- **Ghost** 使用 `variant="ghost"`，默认背景透明，用于取消、关闭、跳过等退出或低优先级操作。
+- 带文字的操作按钮用 Lucide 图标，放在文字前并标记 `data-icon="inline-start"`。取消和关闭统一使用 `X`，纯图标按钮提供 `aria-label`。危险确认使用 `DangerConfirmContent` 的专用样式。
+
 ### 环境变量示例
 
 新增、删除或调整环境变量、默认值或注释时，同步维护中文 `.env.example` 和英文 `.env.en.example`。两份示例的分组、变量顺序、示例值、注释状态和说明语义须一致，并按服务端和 Compose 的实际行为核对默认值。

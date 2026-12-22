@@ -255,6 +255,7 @@ export function Modal({
   className,
   bare = false,
   initialFocusRef,
+  restoreFocusRef,
   children,
 }: {
   title: string
@@ -262,6 +263,7 @@ export function Modal({
   className?: string
   bare?: boolean
   initialFocusRef?: RefObject<HTMLElement | null>
+  restoreFocusRef?: RefObject<HTMLElement | null>
   children: ReactNode
 }) {
   const [open, setOpen] = useState(true)
@@ -285,11 +287,19 @@ export function Modal({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className={className} onOpenAutoFocus={event => {
-        if (!initialFocusRef?.current) return
-        event.preventDefault()
-        initialFocusRef.current.focus({ preventScroll: true })
-      }}>
+      <DialogContent
+        className={className}
+        onOpenAutoFocus={event => {
+          if (!initialFocusRef?.current) return
+          event.preventDefault()
+          initialFocusRef.current.focus({ preventScroll: true })
+        }}
+        onCloseAutoFocus={event => {
+          if (!restoreFocusRef?.current) return
+          event.preventDefault()
+          restoreFocusRef.current.focus({ preventScroll: true })
+        }}
+      >
         {bare ? (
           <>
             <DialogTitle className="sr-only">{title}</DialogTitle>
