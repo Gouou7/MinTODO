@@ -1,6 +1,6 @@
 import { startAuthentication } from '@simplewebauthn/browser'
 import type { TotpSetup } from '../shared/security'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   BadgeCheck,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { api, derivedSecret, pendingCounts, type User } from './cache'
 import { message } from './components/Common'
+import { ScrollArea } from './components/ScrollArea'
 import { FactorField, SecretDisplay, TotpEnrollment, webAuthnAvailable, webAuthnMessage, type AssertionOptions } from './components/SecurityFields'
 import { UserAvatar } from './components/UserAvatar'
 import { authT, useLanguage, useT, type AuthMessageKey, type LanguagePreference } from './lib/i18n'
@@ -30,6 +31,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from './components/ui/select'
+
+function AuthShell({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <main className="auth-shell">
+      <ScrollArea label={label} viewportProps={{ className: 'auth-viewport' }}>
+        {children}
+      </ScrollArea>
+    </main>
+  )
+}
 
 export type AuthState = {
   bootstrap: boolean
@@ -243,7 +254,7 @@ export function Auth({
 
   if (mode === 'chooser') {
     return (
-      <main className="auth-shell">
+      <AuthShell label={heading}>
         <section className="auth-card auth-chooser-card view-transition" aria-busy={busy}>
           <div className="auth-card-top">
             <div />
@@ -299,12 +310,12 @@ export function Auth({
             </Button>
           </div>
         </section>
-      </main>
+      </AuthShell>
     )
   }
 
   return (
-    <main className="auth-shell">
+    <AuthShell label={heading}>
       <section className="auth-card" aria-busy={busy}>
         <div className="auth-card-top">
           {mode !== 'login' && mode !== 'complete' && !state.bootstrap ? (
@@ -552,6 +563,6 @@ export function Auth({
           </div>
         )}
       </section>
-    </main>
+    </AuthShell>
   )
 }

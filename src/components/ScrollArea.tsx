@@ -11,6 +11,17 @@ type ScrollAreaProps = {
   children?: ReactNode
 }
 
+export function revealInScrollArea(element: HTMLElement) {
+  const viewport = element.closest<HTMLElement>('.scroll-viewport')
+  if (!viewport) return false
+
+  const bounds = viewport.getBoundingClientRect()
+  const rect = element.getBoundingClientRect()
+  if (rect.top < bounds.top) viewport.scrollTop -= bounds.top - rect.top + 8
+  else if (rect.bottom > bounds.bottom) viewport.scrollTop += rect.bottom - bounds.bottom + 8
+  return true
+}
+
 export function ScrollArea({ label, className, viewportProps = {}, renderViewport, children }: ScrollAreaProps) {
   const { children: viewportChildren, className: viewportClassName, ...restViewportProps } = viewportProps
   const content = children ?? viewportChildren

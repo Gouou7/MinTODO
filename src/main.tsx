@@ -12,6 +12,7 @@ const LazySecurityOnboarding = lazy(() => import('./components/AccountSecurity')
 import { TooltipProvider } from './components/ui/tooltip'
 import { Toaster } from './components/ui/sonner'
 import { usePwaShell } from './lib/usePwaShell'
+import { useVisualViewport } from './lib/useVisualViewport'
 import { WorkspaceView } from './Workspace'
 import './style.css'
 
@@ -73,6 +74,7 @@ function remembered(): User | null {
 
 function App() {
   usePwaShell()
+  useVisualViewport()
   const t = useT()
   const [user, setUser] = useState<User | null>(null)
   const [state, setState] = useState<AuthState | null>(null)

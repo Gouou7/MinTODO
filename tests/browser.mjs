@@ -14,6 +14,23 @@ function verticalScrollRange(viewport) {
   return viewport.evaluate(element => element.scrollHeight - element.clientHeight)
 }
 
+// Keyboard changes the visual viewport while the mobile layout viewport stays full-size.
+async function setVisualViewport(page, height, offsetTop = 0, event = 'resize') {
+  await page.evaluate(({ height, offsetTop, event }) => {
+    const viewport = window.visualViewport
+    if (height === null) {
+      delete viewport.height
+      delete viewport.offsetTop
+    } else {
+      Object.defineProperties(viewport, {
+        height: { configurable: true, value: height },
+        offsetTop: { configurable: true, value: offsetTop },
+      })
+    }
+    viewport.dispatchEvent(new Event(event))
+  }, { height, offsetTop, event })
+}
+
 async function expectMatchingLoginButtons(page) {
   const password = page.getByRole('button', { name: '登录', exact: true })
   const passkey = page.getByRole('button', { name: '通行密钥登录', exact: true })
@@ -201,7 +218,13 @@ try {
   const mobileOrigin = 'http://localhost:' + port
   await phone.goto(mobileOrigin)
   await phone.getByLabel('用户名').fill('Tester')
-  await phone.getByLabel('密码', { exact: true }).fill('Test-Only-Password')
+  const phonePassword = phone.getByLabel('密码', { exact: true })
+  await phonePassword.fill('Test-Only-Password')
+  await setVisualViewport(phone, 300)
+  await expect(phone.locator('.auth-shell')).toHaveCSS('height', '300px')
+  await expect(phonePassword).toBeInViewport({ ratio: 1 })
+  await setVisualViewport(phone, null)
+  await expect(phone.locator('.auth-shell')).toHaveCSS('height', '812px')
   await phone.getByRole('button', { name: '登录', exact: true }).click()
   const phoneHome = phone.getByRole('navigation', { name: '工作区导航' })
   const phoneInbox = phoneHome.getByRole('button', { name: '收件箱', exact: true })
@@ -243,6 +266,15 @@ try {
   const phoneInvite = phone.getByRole('dialog', { name: '新增用户', exact: true })
   await expect(phoneInvite.getByLabel('用户名', { exact: true })).toBeVisible()
   await expectEqualDialogButtonHeights(phoneInvite)
+  await phoneInvite.getByLabel('用户名', { exact: true }).focus()
+  await setVisualViewport(phone, 330, 40)
+  await expect(phone.locator('.settings-column')).toHaveCSS('height', '330px')
+  await expect.poll(async () => {
+    const box = await phoneInvite.boundingBox()
+    return Math.round(box.y + box.height)
+  }).toBe(370)
+  await expect(phoneInvite.getByLabel('用户名', { exact: true })).toBeInViewport({ ratio: 1 })
+  await setVisualViewport(phone, null)
   await phoneInvite.getByRole('button', { name: '取消', exact: true }).tap()
   await expect(phoneInvite).toBeHidden()
   await expect(phoneAddUser).toBeFocused()
@@ -254,6 +286,11 @@ try {
   await expect(phoneHome).toBeVisible()
   await phoneHome.getByRole('button', { name: '快速添加事项' }).tap()
   await expect(phoneDraft).toBeFocused()
+  await setVisualViewport(phone, 280)
+  await expect(phone.locator('.main')).toHaveCSS('height', '280px')
+  await expect(phoneDraft).toBeInViewport({ ratio: 1 })
+  await setVisualViewport(phone, null)
+  await expect(phone.locator('.main')).toHaveCSS('height', '812px')
   await expect(phone.getByRole('heading', { name: '收件箱' })).toBeVisible()
   await expect(phoneBack.locator('.lucide-arrow-left')).toBeVisible()
   await phoneDraft.press('Escape')
@@ -310,8 +347,18 @@ try {
   await phone.getByLabel('提醒时间').fill('2030-04-09T08:15')
   await phone.getByText('更多属性', { exact: true }).click()
   await phone.getByLabel('地点', { exact: true }).fill('成都')
-  await phone.getByLabel('标签', { exact: true }).fill('#出行 #周末')
-  await phone.getByLabel('标签', { exact: true }).blur()
+  const phoneTags = phone.getByLabel('标签', { exact: true })
+  await phoneTags.fill('#出行 #周末')
+  await setVisualViewport(phone, 300)
+  await expect(phone.locator('.details')).toHaveCSS('height', '300px')
+  await expect(phoneTags).toBeInViewport({ ratio: 1 })
+  await setVisualViewport(phone, 300, 36, 'scroll')
+  await expect(phone.locator('.workspace')).toHaveCSS('top', '36px')
+  await expect(phoneTags).toBeFocused()
+  await expect(phoneTags).toBeInViewport({ ratio: 1 })
+  await setVisualViewport(phone, null)
+  await expect(phone.locator('.workspace')).toHaveCSS('top', '0px')
+  await phoneTags.blur()
   await expect
     .poll(async () => (await invoke(ro, 'search_tasks', { tag: '出行' })).total)
     .toBe(1)

@@ -14,6 +14,11 @@
 
 :root {
   touch-action: pan-x pan-y;
+  --app-height: 100dvh;
+  --app-inset-top: 0px;
+  --app-inset-bottom: 0px;
+  --app-center-y: calc((100% + var(--app-inset-top) - var(--app-inset-bottom)) / 2);
+  --app-safe-bottom: max(0px, calc(env(safe-area-inset-bottom) - var(--app-inset-top) - var(--app-inset-bottom)));
 }
 
 .scroll-area {
@@ -740,7 +745,7 @@
 .floating-message {
   position: fixed;
   z-index: 40;
-  bottom: 20px;
+  bottom: calc(20px + var(--app-inset-bottom));
   left: 20px;
   display: flex;
   align-items: center;
@@ -756,11 +761,17 @@
    Auth Screen & Account Chooser
    =========================== */
 .auth-shell {
-  min-height: 100dvh;
+  position: fixed;
+  inset: var(--app-inset-top) 0 auto;
+  height: var(--app-height);
   display: grid;
-  place-items: center;
-  padding: 24px 16px;
   background: var(--chrome);
+}
+.auth-viewport {
+  display: grid;
+  align-items: safe center;
+  justify-items: center;
+  padding: 24px 16px;
 }
 .auth-card {
   width: min(420px, 100%);
@@ -1137,10 +1148,11 @@
   --right-track: 0px;
   grid-template-columns: var(--left-track) minmax(0, 1fr) var(--right-track);
   transition: grid-template-columns var(--d-panel) var(--ease-out);
-  height: 100dvh;
+  height: var(--app-height);
   overflow: hidden;
   overflow: clip;
-  position: relative;
+  position: fixed;
+  inset: var(--app-inset-top) 0 auto;
   background: var(--chrome);
 }
 .workspace.sidebar-collapsed { --left-track: 0px; }
@@ -1571,7 +1583,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  height: 100dvh;
+  height: var(--app-height);
   padding: 0 8px 12px 0;
   background: var(--chrome);
   position: relative;
@@ -2171,7 +2183,7 @@
 .batch-actions-dock {
   position: absolute;
   left: 50%;
-  bottom: max(18px, calc(12px + env(safe-area-inset-bottom)));
+  bottom: max(18px, calc(12px + var(--app-safe-bottom)));
   transform: translateX(-50%);
   z-index: 16;
   display: flex;
@@ -2527,7 +2539,7 @@
   flex: none;
   width: var(--right-pane-width, 356px);
   min-width: 0;
-  height: 100dvh;
+  height: var(--app-height);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3016,10 +3028,10 @@
   position: fixed;
   z-index: 31;
   left: 50%;
-  top: 50%;
+  top: var(--app-center-y);
   transform: translate(-50%, -50%);
   width: min(500px, calc(100% - 28px));
-  max-height: 88dvh;
+  max-height: calc(var(--app-height) * 0.88);
   overflow: hidden;
   border: 0;
   padding: 0;
@@ -3048,6 +3060,9 @@
   border-radius: 18px;
   background: var(--surface-raised);
   box-shadow: var(--overlay-shadow);
+}
+[data-slot='alert-dialog-content'].confirm-dialog-modal {
+  top: var(--app-center-y);
 }
 .confirm-dialog {
   display: flex;
@@ -3162,7 +3177,7 @@
 /* Settings 2-Column Shell (matching MintNotes & MinTODO.fig) */
 .modal.settings-modal {
   width: min(1040px, calc(100vw - 36px));
-  height: min(740px, calc(100dvh - 44px));
+  height: min(740px, calc(var(--app-height) - 44px));
   max-height: none;
   overflow: hidden;
   padding: 12px;
@@ -3683,7 +3698,7 @@
 .shortcut-groups {
   display: flex;
   flex-direction: column;
-  max-height: min(68dvh, 560px);
+  max-height: min(calc(var(--app-height) * 0.68), 560px);
   overflow-y: auto;
   margin-inline: -4px;
   padding-inline: 4px;
@@ -3848,7 +3863,7 @@
 @media (max-width: 1160px) {
   .details-column {
     position: fixed;
-    inset: 0 0 0 auto;
+    inset: var(--app-inset-top) 0 var(--app-inset-bottom) auto;
     z-index: 12;
     width: var(--right-pane-width, 380px);
     box-shadow: var(--overlay-shadow);
@@ -3870,7 +3885,7 @@
 @media (max-width: 760px) {
   .modal.settings-modal {
     width: 100%;
-    height: 100dvh;
+    height: var(--app-height);
     border-radius: 0;
     padding: 0;
   }
@@ -3911,7 +3926,7 @@
   .settings-main {
     flex: 1;
     min-height: 0;
-    padding: 0 8px calc(8px + env(safe-area-inset-bottom));
+    padding: 0 8px calc(8px + var(--app-safe-bottom));
   }
   .settings-header {
     padding-inline-end: 10px;
@@ -4023,7 +4038,7 @@
 
   .sidebar {
     width: 100%;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--app-safe-bottom) env(safe-area-inset-left);
   }
   .sidebar .brand-row {
     height: 64px;
@@ -4132,7 +4147,7 @@
   .workspace .main,
   .workspace.with-details .main {
     padding: env(safe-area-inset-top) calc(6px + env(safe-area-inset-right))
-      env(safe-area-inset-bottom) calc(6px + env(safe-area-inset-left));
+      var(--app-safe-bottom) calc(6px + env(safe-area-inset-left));
   }
   .view-toolbar {
     height: auto;
@@ -4188,7 +4203,7 @@
   .workspace .details-column { box-shadow: none; }
   .details {
     width: 100%;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--app-safe-bottom) env(safe-area-inset-left);
   }
   .details .panel-title {
     justify-content: flex-start;
@@ -4211,7 +4226,7 @@
     margin-inline: 0;
   }
   .batch-actions-dock {
-    bottom: max(12px, calc(8px + env(safe-area-inset-bottom)));
+    bottom: max(12px, calc(8px + var(--app-safe-bottom)));
     max-width: calc(100% - 16px);
     padding: 5px 6px 5px 8px;
     gap: 4px;
@@ -4231,11 +4246,11 @@
     left: 0;
     right: 0;
     top: auto;
-    bottom: 0;
+    bottom: var(--app-inset-bottom);
     width: 100%;
-    max-height: 90dvh;
+    max-height: calc(var(--app-height) * 0.9);
     border-radius: 18px 18px 0 0;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--app-safe-bottom);
     transform: none;
   }
   .modal:not(.settings-modal)[data-state='open'] {

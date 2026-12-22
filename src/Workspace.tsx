@@ -11,7 +11,7 @@ import {
 import type { ClipboardEvent, CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { PaneResizeHandle } from './components/PaneResizeHandle'
-import { ScrollArea } from './components/ScrollArea'
+import { revealInScrollArea, ScrollArea } from './components/ScrollArea'
 import { useLanguage } from './lib/i18n'
 import { PWA_SYNC_EVENT } from './lib/usePwaShell'
 import { Temporal } from '@js-temporal/polyfill'
@@ -300,7 +300,6 @@ export function WorkspaceView({
   const [dragExpanded, setDragExpanded] = useState<Set<string>>(new Set())
   const [enteringIds, setEnteringIds] = useState<Set<string>>(() => new Set())
   const [draft, setDraft] = useState<DraftState | null>(null)
-  const [keyboardInset, setKeyboardInset] = useState(0)
 
   const searchRef = useRef<HTMLInputElement>(null),
     paletteSearchRef = useRef<HTMLInputElement>(null),
@@ -369,22 +368,6 @@ export function WorkspaceView({
     return () => clearInterval(timer)
   }, [])
 
-  // Visual viewport keyboard offset for mobile quick-add / inline draft comfort.
-  useEffect(() => {
-    const vv = window.visualViewport
-    if (!vv) return
-    const update = () => {
-      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
-      setKeyboardInset(inset > 80 ? inset : 0)
-    }
-    vv.addEventListener('resize', update)
-    vv.addEventListener('scroll', update)
-    return () => {
-      vv.removeEventListener('resize', update)
-      vv.removeEventListener('scroll', update)
-    }
-  }, [])
-
   // Cleanup all timers on unmount.
   useEffect(() => {
     return () => {
@@ -406,15 +389,7 @@ export function WorkspaceView({
     const input = draftInputRef.current
     if (!input) return
     input.focus({ preventScroll: true })
-    const viewport = input.closest<HTMLElement>('.scroll-viewport')
-    if (viewport) {
-      const vRect = viewport.getBoundingClientRect()
-      const iRect = input.getBoundingClientRect()
-      if (iRect.top < vRect.top) viewport.scrollTop -= vRect.top - iRect.top + 8
-      else if (iRect.bottom > vRect.bottom) viewport.scrollTop += iRect.bottom - vRect.bottom + 8
-    } else {
-      input.scrollIntoView({ block: 'nearest' })
-    }
+    if (!revealInScrollArea(input)) input.scrollIntoView({ block: 'nearest' })
   }
 
   const filtering = !!query.trim() || !!tag
@@ -2872,7 +2847,6 @@ export function WorkspaceView({
             className: 'canvas-surface',
             'data-drag-scroll': true,
             ref: mainRef,
-            style: keyboardInset > 0 ? { paddingBottom: keyboardInset + 24 } : undefined,
           }}
         >
         <div className={emptyState ? 'canvas is-empty' : 'canvas'} ref={canvasRef}
