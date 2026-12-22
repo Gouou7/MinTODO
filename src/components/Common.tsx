@@ -274,9 +274,8 @@ export function Modal({
   }, [])
 
   function handleOpenChange(next: boolean) {
-    if (next) return
+    if (next || !close) return
     setOpen(false)
-    if (!close) return
     if (timerRef.current !== null) window.clearTimeout(timerRef.current)
     timerRef.current = window.setTimeout(
       () => close(),

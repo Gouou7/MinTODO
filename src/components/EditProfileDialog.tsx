@@ -4,6 +4,7 @@ import { CollapseReveal, message, Modal, useRetainedText } from './Common'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { UserAvatar } from './UserAvatar'
+import { SecurityVerification, useSecurityStatus, type Verification } from './SecurityFields'
 
 async function prepareAvatar(file: File) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
@@ -39,7 +40,10 @@ export function EditProfileDialog({
   const initialAvatar = user.avatar ?? null
   const [displayName, setDisplayName] = useState(initialName)
   const [avatar, setAvatar] = useState(initialAvatar)
-  const [password, setPassword] = useState('')
+  const [verifying, setVerifying] = useState(false)
+  const [verification, setVerification] = useState<Verification>()
+  const [newPassword, setNewPassword] = useState('')
+  const security = useSecurityStatus(user.id)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const displayedError = useRetainedText(error)
@@ -61,24 +65,15 @@ export function EditProfileDialog({
     }
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (busy || !changed) return
-    setError('')
-    if (!/^[\p{L}\p{N}_.-]{1,64}$/u.test(newUsername)) {
-      setError('用户名可使用文字、数字、点、下划线或短横线')
-      return
-    }
+  async function commit(verified?: Verification, password?: string) {
     setBusy(true)
+    setError('')
     try {
-      let credentials
-      if (renaming) {
-        const [currentSecret, newSecret] = await Promise.all([
-          derivedSecret(user.username, password),
-          derivedSecret(newUsername, password),
-        ])
-        credentials = { username: newUsername, currentSecret, newSecret }
-      }
+      const credentials = verified && password !== undefined ? {
+        username: newUsername,
+        proof: verified.proof,
+        newSecret: await derivedSecret(newUsername, password),
+      } : undefined
       const result = await api<{ user: User }>('/account/profile', 'PATCH', {
         expectedUsername: user.username,
         displayName: newDisplayName === initialName ? undefined : newDisplayName,
@@ -88,13 +83,59 @@ export function EditProfileDialog({
       onSaved(result.user)
     } catch (e) {
       setError(message(e))
+      setVerifying(false)
+      setVerification(undefined)
+      setNewPassword('')
     } finally {
       setBusy(false)
     }
   }
 
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !changed) return
+    if (!/^[\p{L}\p{N}_.-]{1,64}$/u.test(newUsername)) {
+      setError('用户名可使用文字、数字、点、下划线或短横线')
+      return
+    }
+    if (renaming) {
+      setError('')
+      setVerifying(true)
+    } else void commit()
+  }
+
+  function cancelVerification() {
+    setVerifying(false)
+    setVerification(undefined)
+    setNewPassword('')
+  }
+
+  if (verifying) return (
+    <Modal key="verification" title="验证身份以修改用户名" close={busy ? undefined : cancelVerification} className="profile-edit-modal">
+      {verification ? (
+        <form className="fields security-flow" onSubmit={e => { e.preventDefault(); void commit(verification, newPassword) }}>
+          <label>
+            新密码
+            <Input type="password" autoComplete="new-password" required minLength={8}
+              value={newPassword} onChange={e => setNewPassword(e.target.value)} disabled={busy} />
+          </label>
+          <div className="settings-inline-actions">
+            <Button disabled={busy}>保存</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={cancelVerification}>取消</Button>
+          </div>
+        </form>
+      ) : security.status ? (
+        <SecurityVerification user={user} action="profile" status={security.status} onCancel={cancelVerification}
+          onVerified={verified => {
+            if (verified.method === 'password') void commit(verified, verified.password)
+            else setVerification(verified)
+          }} />
+      ) : <p className={security.error ? 'error' : 'muted'}>{security.error || '正在载入安全设置…'}</p>}
+    </Modal>
+  )
+
   return (
-    <Modal title="编辑用户信息" close={close} className="profile-edit-modal">
+    <Modal key="profile" title="编辑用户信息" close={close} className="profile-edit-modal">
       <form className="profile-edit-form" onSubmit={save}>
         <div className="profile-edit-avatar">
           <UserAvatar user={{ username: newUsername || user.username, displayName, avatar }} className="settings-profile-avatar" />
@@ -135,14 +176,7 @@ export function EditProfileDialog({
           <Input name="displayName" autoComplete="nickname" maxLength={64} placeholder="留空时使用用户名"
             value={displayName} disabled={busy} onChange={(event) => setDisplayName(event.target.value)} />
         </label>
-        {renaming && (
-          <label className="profile-edit-field">
-            <span className="profile-edit-label">当前密码</span>
-            <Input name="currentPassword" type="password" autoComplete="current-password" required
-              value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} />
-            <span className="settings-help">保存后使用新用户名登录。</span>
-          </label>
-        )}
+        {renaming && <p className="settings-help">保存后使用新用户名登录。</p>}
         <CollapseReveal open={Boolean(error)} position="flow" gap={16}>
           {displayedError && (
             <p className="error" role={error ? 'alert' : undefined}>

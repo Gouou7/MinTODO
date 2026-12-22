@@ -120,7 +120,13 @@ export async function createApp(
     else tagReason(r, message)
     p.code(code).send({ error: code >= 500 ? '服务器处理失败' : message })
   })
+  const sseClosers = new Map<() => void, { uid: string; active: () => boolean; revoke: () => void }>()
   authRoutes(app, db, {
+    onSessionRevocation: uid => {
+      for (const stream of sseClosers.values()) {
+        if (stream.uid === uid && !stream.active()) stream.revoke()
+      }
+    },
     onNewDeviceLogin: (uid, deviceId, deviceSummary) => {
       void notifyNewDeviceLogin(
         app,
@@ -266,7 +272,6 @@ export async function createApp(
         .send(workspaceToIcs(workspace(db, uid)))
     },
   )
-  const sseClosers = new Set<() => void>()
   app.get('/api/events', async (r, p) => {
     const u = session(db, r)
     const { account } = z.object({ account: z.string().uuid() }).parse(r.query)
@@ -281,33 +286,40 @@ export async function createApp(
       'X-Accel-Buffering': 'no',
       'X-Content-Type-Options': 'nosniff',
     })
+    const active = () => session(db, r)?.id === u.id
     const sendCursor = (cursor: number) => {
+      if (!active()) return revoke()
       if (!p.raw.destroyed && !p.raw.writableEnded) {
         p.raw.write(`data: ${JSON.stringify({ cursor })}\n\n`)
       }
     }
     const openedAt = performance.now()
-    sendCursor(head(db, u.id))
     r.log.debug({ module: 'sse', uid: u.id }, 'event stream opened')
     const unsubscribe = subscribeWorkspace(db, u.id, sendCursor)
     const ping = setInterval(() => {
+      if (!active()) return revoke()
       if (!p.raw.destroyed && !p.raw.writableEnded) {
         p.raw.write(': ping\n\n')
       }
     }, 25000)
     ping.unref()
     const cleanup = () => {
+      if (!sseClosers.delete(cleanup)) return
       clearInterval(ping)
       unsubscribe()
       r.log.debug(
         { module: 'sse', uid: u.id, durationMs: Math.round(performance.now() - openedAt) },
         'event stream closed',
       )
-      sseClosers.delete(cleanup)
       if (!p.raw.destroyed && !p.raw.writableEnded) p.raw.end()
     }
-    sseClosers.add(cleanup)
+    const revoke = () => {
+      if (!p.raw.destroyed && !p.raw.writableEnded) p.raw.write('event: auth-revoked\ndata: {}\n\n')
+      cleanup()
+    }
+    sseClosers.set(cleanup, { uid: u.id, active, revoke })
     r.raw.once('close', cleanup)
+    sendCursor(head(db, u.id))
   })
   app.get('/api/sync', async (r) => {
     requireSyncProtocol(r)
@@ -416,7 +428,7 @@ export async function createApp(
       },
     })
   app.addHook('onClose', async () => {
-    for (const close of [...sseClosers]) close()
+    for (const close of sseClosers.keys()) close()
     if (timer) clearInterval(timer)
     await active
     db.close()

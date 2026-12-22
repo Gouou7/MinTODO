@@ -45,12 +45,13 @@ docker compose ps
 > - 仓库的 [`compose.yaml`](compose.yaml) 默认从当前源码构建；如需使用 Docker Hub 预构建的多平台镜像（`linux/amd64`、`linux/arm64`），可将 `build: .` 替换为 `image: gouou7/mintodo:latest` 后执行 `docker compose pull && docker compose up -d`。
 > - 容器默认仅监听宿主机 `127.0.0.1:8788`，可通过 `curl http://127.0.0.1:8788/api/health` 检查服务状态。
 
-常用环境变量（完整示例见 [`.env.example`](.env.example)）：
+完整配置示例见[中文版](.env.example)和[英文版](.env.en.example)。下表列出常用环境变量。
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
 | `VAPID_SUBJECT` | `mailto:admin@example.com` | Web Push 推送服务的管理员联系邮箱，需保留 `mailto:` 前缀；使用推送提醒时请填写真实邮箱，避免被推送服务商拒收 |
 | `ALLOW_REGISTRATION` | `false` | 是否开放公开注册；关闭时由管理员在「设置 → 管理员设置」生成激活码添加新用户 |
+| `TOTP_ENCRYPTION_KEY` | 空 | 两步验证种子的服务端加密密钥。启用两步验证前，用 `openssl rand -hex 32` 生成 64 位十六进制字符串并填入 |
 | `BACKUP_KEEP` | `14` | 启用 `backup` profile 时的最大备份保留份数 |
 | `BACKUP_INTERVAL_SECONDS` | `86400` | 启用 `backup` profile 时的定时备份间隔（秒） |
 | `LOG_LEVEL` | `info` | 日志级别：`trace`、`debug`、`info`、`warn`、`error`、`fatal`、`silent`；排查问题时可临时设为 `debug` |
@@ -72,7 +73,14 @@ docker compose ps
 
 ### 3. 初始化管理员账号
 
-通过 HTTPS 域名首次访问站点，创建第一个管理员账号并保存恢复密钥。
+通过 HTTPS 域名首次访问站点，创建第一个管理员账号。注册后的两步验证和通行密钥引导均可跳过。
+
+### 4. 设置登录与安全
+
+- 在「设置 → 通用 → 登录与安全」管理密码、两步验证和通行密钥。启用两步验证后，使用密码登录时输入验证器验证码或一次性备用码。启用前已记住的设备下次续签时需要完整登录，之后可以重新记住。通行密钥可直接登录。
+- 通行密钥与创建时的访问域名绑定。生产环境使用 HTTPS，开发环境可使用 localhost。迁移域名时，可先用密码登录，再在新域名下添加通行密钥。
+- 恢复密钥默认未启用，可在安全设置中主动添加。保存确认后立即生效，能完整恢复账户。升级会停用旧版自动生成的密钥，请按需添加新密钥。通过登录页「恢复账户」重设密码后，原有登录会话、通行密钥、两步验证凭据和外部连接会失效，恢复密钥可继续使用。
+- 单独备份 `TOTP_ENCRYPTION_KEY` 和数据库。迁移或还原数据库时加载原密钥，否则已有验证器会无法校验。用户仍可使用有效备用码、通行密钥或恢复密钥。
 
 > [!IMPORTANT]
 > - 关闭公开注册时，可在「设置 → 管理员设置」为其他用户指定用户名生成激活码，也可禁用、启用或删除已有用户。

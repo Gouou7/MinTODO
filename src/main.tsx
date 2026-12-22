@@ -1,15 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, Copy } from 'lucide-react'
-import type { AuthState } from './Auth'
+import type { AuthDestination, AuthState } from './Auth'
 const LazyAuth = lazy(() =>
   import('./Auth').then((m) => ({ default: m.Auth })),
 )
 import { api, forgetCache, type User } from './cache'
-import { Brand, Modal, applyTheme, getTheme } from './components/Common'
+import { Brand, applyTheme, getTheme } from './components/Common'
 import { applyLanguagePreference, getLanguagePreference, useT } from './lib/i18n'
 import { Button } from './components/ui/button'
-import { Textarea } from './components/ui/input'
+const LazySecurityOnboarding = lazy(() => import('./components/AccountSecurity').then(m => ({ default: m.SecurityOnboarding })))
 import { TooltipProvider } from './components/ui/tooltip'
 import { Toaster } from './components/ui/sonner'
 import { usePwaShell } from './lib/usePwaShell'
@@ -78,8 +77,7 @@ function App() {
   const [user, setUser] = useState<User | null>(null)
   const [state, setState] = useState<AuthState | null>(null)
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'chooser'>('login')
-  const [recovery, setRecovery] = useState('')
-  const [recoveryCopied, setRecoveryCopied] = useState(false)
+  const [destination, setDestination] = useState<AuthDestination>()
   const [offline, setOffline] = useState(false)
   const [failure, setFailure] = useState('')
   const [swWaiting, setSwWaiting] = useState<ServiceWorker | null>(null)
@@ -119,7 +117,7 @@ function App() {
       )
   }, [])
 
-  function select(u: User, remember: boolean, secret?: string) {
+  function select(u: User, remember: boolean, afterLogin?: AuthDestination) {
     if (remember) {
       localStorage.setItem(
         activeKey,
@@ -130,8 +128,7 @@ function App() {
       localStorage.removeItem(activeKey)
     }
     setUser(u)
-    setRecovery(secret ?? '')
-    setRecoveryCopied(false)
+    setDestination(afterLogin)
     setOffline(false)
     setState((prev) => {
       const base: AuthState = prev ?? {
@@ -271,7 +268,7 @@ function App() {
     }
     localStorage.removeItem(activeKey)
     setUser(null)
-    setRecovery('')
+    setDestination(undefined)
     try {
       const s = await api<AuthState>('/auth/state')
       writeStoredAccounts(s.accounts)
@@ -338,35 +335,10 @@ function App() {
           <Brand />
         </div>
       )}
-      {recovery && (
-        <Modal title={t('保存恢复密钥')}>
-          <p className="muted">
-            {t('忘记密码时，用这串密钥找回账号。请先复制到密码管理器妥善保存。')}
-          </p>
-          <Textarea
-            className="code"
-            readOnly
-            value={recovery}
-            aria-label={t('恢复密钥')}
-            onFocus={(e) => e.target.select()}
-          />
-          <div className="settings-inline-actions" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(recovery)
-                  setRecoveryCopied(true)
-                } catch {}
-              }}
-            >
-              {recoveryCopied ? <Check size={14} /> : <Copy size={14} />}
-              {recoveryCopied ? t('已复制') : t('复制密钥')}
-            </Button>
-            <Button onClick={() => setRecovery('')}>{t('我已保存')}</Button>
-          </div>
-        </Modal>
+      {user && destination && (
+        <Suspense fallback={null}>
+          <LazySecurityOnboarding key={user.id} user={user} mode={destination} close={() => setDestination(undefined)} />
+        </Suspense>
       )}
       {swWaiting && (
         <div className="floating-message" role="status">

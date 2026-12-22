@@ -1,3 +1,5 @@
+import { startAuthentication } from '@simplewebauthn/browser'
+import type { TotpSetup } from '../shared/security'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -15,8 +17,9 @@ import {
 } from 'lucide-react'
 import { api, derivedSecret, pendingCounts, type User } from './cache'
 import { message } from './components/Common'
+import { FactorField, SecretDisplay, TotpEnrollment, webAuthnAvailable, webAuthnMessage, type AssertionOptions } from './components/SecurityFields'
 import { UserAvatar } from './components/UserAvatar'
-import { authT, useLanguage, type AuthMessageKey, type LanguagePreference } from './lib/i18n'
+import { authT, useLanguage, useT, type AuthMessageKey, type LanguagePreference } from './lib/i18n'
 import { Button } from './components/ui/button'
 import { Input as FormInput } from './components/ui/input'
 import {
@@ -36,7 +39,9 @@ export type AuthState = {
   accounts: User[]
 }
 
-type Mode = 'login' | 'register' | 'activate' | 'recover' | 'chooser'
+type Mode = 'login' | 'register' | 'activate' | 'recover' | 'chooser' | 'totp' | 'passkey' | 'reset' | 'complete'
+export type AuthDestination = 'onboarding' | 'recovery'
+type Recovery = { ticket: string; username: string; totpAvailable: boolean }
 
 export function Auth({
   state,
@@ -46,7 +51,7 @@ export function Auth({
   initialMode,
 }: {
   state: AuthState
-  select: (u: User, remember: boolean, recovery?: string) => void
+  select: (u: User, remember: boolean, destination?: AuthDestination) => void
   resumeAccount: (account: User) => Promise<void>
   offline: boolean
   initialMode?: 'login' | 'chooser'
@@ -63,6 +68,14 @@ export function Auth({
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const { preference: language, locale, setPreference: setLanguage } = useLanguage()
+  const ui = useT()
+  const [loginTicket, setLoginTicket] = useState('')
+  const [assertion, setAssertion] = useState<AssertionOptions>()
+  const [recovery, setRecovery] = useState<Recovery>()
+  const [totp, setTotp] = useState<'replace' | 'disable'>()
+  const [enrollment, setEnrollment] = useState<TotpSetup>()
+  const [complete, setComplete] = useState<{ username: string; codes?: string[] }>()
+  const [rotate, setRotate] = useState(false)
   const [pendingMap, setPendingMap] = useState<Record<string, number>>({})
   const t = (key: AuthMessageKey, values?: Record<string, string | number>) =>
     authT(locale, key, values)
@@ -75,7 +88,11 @@ export function Auth({
   }, [state.accounts])
 
   const heading =
-    mode === 'login'
+    mode === 'totp' ? ui('两步验证')
+    : mode === 'passkey' ? ui('通行密钥登录')
+    : mode === 'reset' ? ui('重设密码与两步验证')
+    : mode === 'complete' ? ui('账户已恢复')
+    : mode === 'login'
       ? 'MinTODO'
       : mode === 'chooser'
         ? t('auth.heading.chooser')
@@ -88,11 +105,12 @@ export function Auth({
               : t('auth.heading.register')
 
   const submitLabel =
-    mode === 'login'
+    mode === 'recover' ? ui('验证恢复密钥')
+    : mode === 'reset' ? ui('恢复账户')
+    : mode === 'totp' ? ui('验证并登录')
+    : mode === 'login'
       ? t('auth.submit.login')
-      : mode === 'recover'
-        ? t('auth.submit.recover')
-        : mode === 'activate'
+      : mode === 'activate'
           ? t('auth.submit.activate')
           : state.bootstrap
             ? t('auth.submit.bootstrap')
@@ -104,31 +122,85 @@ export function Auth({
     setMode(state.bootstrap || state.allowRegistration ? 'register' : 'activate')
   }
 
-  async function submit(e: React.FormEvent<HTMLFormElement>) {
+  function finishLogin(user: User, registering = false) {
+    select(user, remember, registering ? 'onboarding' : rotate && user.username === complete?.username ? 'recovery' : undefined)
+  }
+
+  function backToLogin() {
+    setErr('')
+    setLoginTicket('')
+    setAssertion(undefined)
+    setRecovery(undefined)
+    setEnrollment(undefined)
+    setTotp(undefined)
+    setMode('login')
+  }
+
+  async function run(work: () => Promise<void>) {
+    if (busy) return
+    setBusy(true)
+    setErr('')
+    try { await work() }
+    catch (e) { setErr(webAuthnMessage(e)) }
+    finally { setBusy(false) }
+  }
+
+  function preparePasskey() {
+    setMode('passkey')
+    void run(async () => setAssertion(await api<AssertionOptions>('/auth/passkeys/options', 'POST', { remember })))
+  }
+
+  function usePasskey() {
+    if (!assertion) return preparePasskey()
+    void run(async () => {
+      const response = await startAuthentication({ optionsJSON: assertion.options })
+      const result = await api<{ user: User }>('/auth/passkeys/verify', 'POST', { ticket: assertion.ticket, response })
+      finishLogin(result.user)
+    })
+  }
+
+  function chooseEnrollment() {
+    setTotp('replace')
+    if (recovery && !enrollment)
+      void run(async () => setEnrollment(await api<TotpSetup>('/auth/recovery/totp', 'POST', { ticket: recovery.ticket })))
+  }
+
+  function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
     const username = String(f.get('username') ?? '').trim()
     const password = String(f.get('password') ?? '')
-    const displayName = String(f.get('displayName') ?? '').trim()
-    const endpoint = mode === 'activate' ? 'register' : mode
-    setBusy(true)
-    setErr('')
-    try {
-      const secret = await derivedSecret(username, password)
-      const result = await api('/auth/' + endpoint, 'POST', {
-        username,
-        displayName: displayName || undefined,
-        secret,
-        remember,
-        invite: f.get('invite') ? String(f.get('invite')).trim() : undefined,
-        recovery: f.get('recovery') ? String(f.get('recovery')).trim() : undefined,
-      })
-      select(result.user, remember, result.recovery)
-    } catch (e) {
-      setErr(message(e))
-    } finally {
-      setBusy(false)
-    }
+    void run(async () => {
+      if (mode === 'totp') {
+        const result = await api<{ user: User }>('/auth/login/totp', 'POST', { ticket: loginTicket, code: f.get('code') })
+        finishLogin(result.user)
+      } else if (mode === 'recover') {
+        const result = await api<Recovery>('/auth/recovery/start', 'POST', { username, recovery: f.get('recovery') })
+        setRecovery(result)
+        setMode('reset')
+      } else if (mode === 'reset') {
+        if (!recovery || !totp) return
+        const result = await api<{ codes?: string[] }>('/auth/recovery/finish', 'POST', {
+          ticket: recovery.ticket, totp, newSecret: await derivedSecret(recovery.username, password),
+          enrollment: totp === 'replace' && enrollment ? { setup: enrollment.setup, code: f.get('code') } : undefined,
+        })
+        setComplete({ username: recovery.username, codes: result.codes })
+        setRecovery(undefined)
+        setEnrollment(undefined)
+        setMode('complete')
+      } else {
+        const registering = mode === 'activate' || mode === 'register'
+        const result = await api<{ user?: User; ticket?: string }>('/auth/' + (registering ? 'register' : 'login'), 'POST', {
+          username, secret: await derivedSecret(username, password), remember,
+          displayName: String(f.get('displayName') ?? '').trim() || undefined,
+          invite: f.get('invite') ? String(f.get('invite')).trim() : undefined,
+        })
+        if (result.ticket) {
+          setLoginTicket(result.ticket)
+          setMode('totp')
+        } else if (result.user) finishLogin(result.user, registering)
+      }
+    })
   }
 
   async function chooseRemembered(account: User) {
@@ -235,15 +307,12 @@ export function Auth({
     <main className="auth-shell">
       <section className="auth-card" aria-busy={busy}>
         <div className="auth-card-top">
-          {mode !== 'login' && !state.bootstrap ? (
+          {mode !== 'login' && mode !== 'complete' && !state.bootstrap ? (
             <button
               type="button"
               className="auth-back-pill"
               disabled={busy}
-              onClick={() => {
-                setErr('')
-                setMode('login')
-              }}
+              onClick={backToLogin}
             >
               <ArrowLeft size={14} />
               {t('auth.back')}
@@ -271,16 +340,38 @@ export function Auth({
           )}
         </div>
 
+        {mode === 'complete' && complete ? (
+          <div className="security-flow">
+            <p>{ui('已重设密码。')}</p>
+            <p>{ui(complete.codes ? '已绑定新验证器并生成新备用码。' : '已关闭两步验证。')}</p>
+            <p>{ui('旧通行密钥、验证器、备用码、所有登录会话、记住设备授权、推送和应用连接均已作废。')}</p>
+            <p>{ui('恢复密钥仍有效。你可以在重新登录后添加通行密钥。')}</p>
+            {complete.codes && <SecretDisplay value={complete.codes.join('\n')} filename="MinTODO-backup-codes.txt" label="备用码" />}
+            <div className="settings-inline-actions">
+              <Button onClick={() => { setRotate(false); backToLogin() }}>{ui('登录')}</Button>
+              <Button variant="secondary" onClick={() => { setRotate(true); backToLogin() }}>{ui('换发恢复密钥')}</Button>
+            </div>
+          </div>
+        ) : mode === 'passkey' ? (
+          <div className="fields auth-form">
+            {err && <p role="alert" className="error">{ui(err)}</p>}
+            <Button type="button" disabled={busy || offline} onClick={usePasskey}>
+              <KeyRound data-icon="inline-start" />
+              {ui(busy ? '请稍候…' : assertion ? '验证通行密钥' : '重试')}
+            </Button>
+          </div>
+        ) : (
         <form onSubmit={submit} className="fields auth-form view-transition" key={mode}>
-          <label>
+          {mode !== 'totp' && mode !== 'reset' && <label>
             {t('auth.field.username')}
             <FormInput
               name="username"
+              defaultValue={mode === 'login' ? complete?.username : undefined}
               required
               autoComplete="username"
               maxLength={64}
             />
-          </label>
+          </label>}
 
           {mode === 'register' && !state.bootstrap && (
             <label>
@@ -311,7 +402,9 @@ export function Auth({
               {t('auth.field.recovery')}
               <FormInput
                 name="recovery"
+                type="password"
                 required
+                maxLength={200}
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -319,8 +412,9 @@ export function Auth({
             </label>
           )}
 
-          <label>
-            {mode === 'recover' ? t('auth.field.newPassword') : t('auth.field.password')}
+          {mode === 'totp' && <FactorField />}
+          {mode !== 'recover' && mode !== 'totp' && <label>
+            {mode === 'reset' ? t('auth.field.newPassword') : t('auth.field.password')}
             <div className="auth-password-wrap">
               <FormInput
                 name="password"
@@ -340,7 +434,22 @@ export function Auth({
                 {showPassword ? <Eye size={16} /> : <EyeOff size={16} />}
               </button>
             </div>
-          </label>
+          </label>}
+
+          {mode === 'reset' && recovery && (
+            <fieldset className="security-choices" disabled={busy}>
+              <legend>{ui('两步验证')}</legend>
+              <label className="check-label"><input type="radio" name="totp" checked={totp === 'replace'} disabled={!recovery.totpAvailable}
+                onChange={chooseEnrollment} /><span>{ui('绑定新验证器')}</span></label>
+              <label className="check-label"><input type="radio" name="totp" checked={totp === 'disable'}
+                onChange={() => setTotp('disable')} /><span>{ui('暂时关闭两步验证')}</span></label>
+              {totp === 'replace' && enrollment && <TotpEnrollment setup={enrollment} />}
+              {totp === 'replace' && !enrollment && !busy && (
+                <Button type="button" variant="secondary" onClick={chooseEnrollment}>{ui('重试')}</Button>
+              )}
+              <p className="muted">{ui('恢复将作废现有通行密钥、已登录设备和应用连接。')}</p>
+            </fieldset>
+          )}
 
           {mode === 'login' && (
             <label className="auth-remember-row">
@@ -358,18 +467,25 @@ export function Auth({
 
           {err && (
             <p role="alert" className="error">
-              {err}
+              {ui(err)}
             </p>
           )}
 
-          <Button className="auth-submit-btn" disabled={busy || offline}>
-            {mode === 'login' && <LogIn size={16} />}
+          <Button type="submit" className={mode === 'login' ? undefined : 'auth-submit-btn'}
+            disabled={busy || offline || (mode === 'reset' && (!totp || (totp === 'replace' && !enrollment)))}>
+            {mode === 'login' && <LogIn data-icon="inline-start" />}
             {mode === 'register' && !state.bootstrap && <UserRoundPlus size={16} />}
             {mode === 'activate' && <BadgeCheck size={16} />}
             {mode === 'recover' && <KeyRound size={16} />}
             <span>{busy ? t('auth.submit.busy') : submitLabel}</span>
           </Button>
+          {mode === 'login' && webAuthnAvailable() && (
+            <Button type="button" variant="secondary" disabled={busy || offline} onClick={preparePasskey}>
+              <KeyRound data-icon="inline-start" />{ui('通行密钥登录')}
+            </Button>
+          )}
         </form>
+        )}
 
         {offline && (
           <p role="status" className="auth-offline-note">
@@ -377,7 +493,7 @@ export function Auth({
           </p>
         )}
 
-        {!state.bootstrap && (
+        {!state.bootstrap && (mode === 'login' || mode === 'register' || mode === 'activate') && (
           <div className="auth-secondary-links">
             {mode === 'login' && (
               <>
@@ -393,7 +509,7 @@ export function Auth({
                   }}
                 >
                   <KeyRound size={15} />
-                  <span>{t('auth.link.forgot')}</span>
+                  <span>{t('auth.link.recover')}</span>
                 </button>
               </>
             )}

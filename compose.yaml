@@ -6,6 +6,7 @@ services:
     environment:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-pretty}
     ports:

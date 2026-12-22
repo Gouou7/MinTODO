@@ -81,7 +81,7 @@ test('completion timestamps, batch undo, preference patches and trash stay scope
   try {
     const uid = randomUUID(), other = randomUUID()
     for (const id of [uid, other]) {
-      db.prepare("INSERT INTO users(id,username,role,password,recovery) VALUES(?,?,'user','','')").run(id, id)
+      db.prepare("INSERT INTO users(id,username,role,password) VALUES(?,?,'user','')").run(id, id)
       initialize(db, id)
     }
     const listId = Object.values(workspace(db, uid)).find(e => e.kind === 'list')!.id
@@ -169,6 +169,15 @@ test('migrating v9 unsectioned list creates entity section and forces full snaps
     const rev1Op = randomUUID()
     const seed = openStore(file)
     try {
+      seed.exec(`
+        DROP TABLE auth_flows;
+        DROP TABLE account_backup_codes;
+        DROP TABLE account_passkeys;
+        DROP TABLE account_totp;
+        DROP TABLE account_recovery;
+        ALTER TABLE users DROP COLUMN security_version;
+        ALTER TABLE users ADD COLUMN recovery TEXT NOT NULL DEFAULT '';
+      `)
       seed.prepare('INSERT INTO users(id,username,role,password,recovery,head,pruned_through) VALUES(?,?,?,?,?,?,?)')
         .run(uid, 'legacy', 'admin', 'p', 'r', 1, 0)
       seed.prepare('INSERT INTO objects VALUES(?,?,?)')

@@ -1,10 +1,4 @@
-import {
-  randomBytes,
-  randomUUID,
-  createHash,
-  scrypt,
-  timingSafeEqual,
-} from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { atomic, initialize, invalidateWorkspaceCache } from './store.ts'
@@ -13,33 +7,13 @@ import { DomainError } from '../shared/model.ts'
 import { summarizeDeviceLabel } from '../shared/preferences.ts'
 import { tagUser } from './log.ts'
 
-const token = () => randomBytes(32).toString('base64url')
-export const digest = (s: string) =>
-  createHash('sha256').update(s).digest('hex')
+import { digest, dummyHash, hash, matches, token } from './auth-secrets.ts'
+import { securityRoutes } from './auth-security.ts'
+import { secretSchema, ticketSchema, usernameSchema as name } from '../shared/security.ts'
+
+export { digest } from './auth-secrets.ts'
 const day = 86400000
-function deriveScrypt(s: string, salt: string) {
-  return new Promise<Buffer>((resolve, reject) => {
-    scrypt(s, salt, 64, (err, key) => (err ? reject(err) : resolve(key)))
-  })
-}
-async function hash(s: string) {
-  const salt = randomBytes(16).toString('hex')
-  return salt + ':' + (await deriveScrypt(s, salt)).toString('hex')
-}
-const dummyHash = '0'.repeat(32) + ':' + '0'.repeat(128)
-async function matches(s: string, h: string) {
-  const [salt, key] = h.split(':')
-  return timingSafeEqual(await deriveScrypt(s, salt), Buffer.from(key, 'hex'))
-}
-const name = z
-  .string()
-  .trim()
-  .regex(
-    /^[\p{L}\p{N}_.-]{1,64}$/u,
-    '用户名可使用文字、数字、点、下划线或短横线',
-  )
 const displayNameSchema = z.string().trim().max(64).optional()
-const secretSchema = z.string().regex(/^[a-f0-9]{64}$/)
 const credentials = z.object({
   username: name,
   secret: secretSchema,
@@ -61,7 +35,7 @@ const profileUpdate = z.object({
   username: name.optional(),
   displayName: displayNameSchema,
   avatar: avatarSchema.nullable().optional(),
-  currentSecret: secretSchema.optional(),
+  proof: ticketSchema.optional(),
   newSecret: secretSchema.optional(),
 })
 export function allowRegistration() {
@@ -178,6 +152,7 @@ export function isHttps(r: FastifyRequest) {
 }
 export function cleanupExpired(db: DB, now = Date.now()) {
   db.prepare('DELETE FROM invites WHERE until<=?').run(now)
+  db.prepare('DELETE FROM auth_flows WHERE expires<=?').run(now)
   db.prepare('DELETE FROM sessions WHERE until<=?').run(now)
   db.prepare(
     'UPDATE devices SET until=0, logged_out_at=? WHERE logged_out_at IS NULL AND until<=? AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.device=devices.id AND s.until>?)',
@@ -191,6 +166,7 @@ export function authRoutes(
   app: FastifyInstance,
   db: DB,
   options?: {
+    onSessionRevocation?: (uid: string) => void
     onNewDeviceLogin?: (uid: string, deviceId: string, deviceSummary: string) => void
   },
 ) {
@@ -205,10 +181,14 @@ export function authRoutes(
     p: FastifyReply,
     uid: string,
     remember: boolean,
+    resume = false,
   ) {
-    const browser = r.cookies.mt_browser || token(),
+    const previousBrowser = r.cookies.mt_browser,
+      browser = !resume && remember ? token() : previousBrowser || token(),
       bh = digest(browser),
       now = Date.now()
+    if (previousBrowser && previousBrowser !== browser)
+      db.prepare('UPDATE devices SET browser=? WHERE browser=?').run(bh, digest(previousBrowser))
     db.prepare(
       'DELETE FROM subscriptions WHERE device IN (SELECT id FROM devices WHERE browser=? AND uid<>?)',
     ).run(bh, uid)
@@ -289,6 +269,11 @@ export function authRoutes(
     )
     return profileById(db, uid)
   }
+  const security = securityRoutes(app, db, {
+    requireUser: r => requireUser(db, r),
+    signIn,
+    onSessionRevocation: options?.onSessionRevocation,
+  })
   const limit = { config: { rateLimit: { max: 24, timeWindow: '5 minutes' } } }
   const loginFailures = new Map<string, { count: number; until: number }>()
   function checkLoginBackoff(username: string) {
@@ -337,25 +322,20 @@ export function authRoutes(
     if (b.expectedUsername !== user.username) throw staleProfile()
 
     const username = b.username ?? user.username
-    let previousPassword: string | undefined
+    const renaming = username !== user.username
     let password: string | null = null
-    if (username !== user.username) {
-      if (!b.currentSecret || !b.newSecret)
-        throw new DomainError('修改用户名需要验证当前密码', 400)
-      const row = db.prepare('SELECT password FROM users WHERE id=?').get(user.id)
-      if (typeof row?.password !== 'string') throw staleProfile()
-      previousPassword = row.password
-      if (!(await matches(b.currentSecret, previousPassword)))
-        throw new DomainError('当前密码不正确', 403)
+    if (renaming) {
+      if (!b.proof || !b.newSecret)
+        throw new DomainError('请重新验证身份后修改用户名', 403)
       password = await hash(b.newSecret)
     }
 
     return atomic(db, () => {
       const active = requireUser(db, r)
       if (active.username !== user.username) throw staleProfile()
-      if (previousPassword !== undefined) {
-        const row = db.prepare('SELECT password FROM users WHERE id=?').get(user.id)
-        if (row?.password !== previousPassword) throw staleProfile()
+      if (renaming) {
+        security.consumeProof(r, active.id, 'profile', b.proof!)
+        security.changed(active.id)
         const taken = db.prepare('SELECT 1 FROM users WHERE username=? AND id<>?').get(username, user.id)
         const reserved = db.prepare('SELECT 1 FROM invites WHERE username=? AND until>?').get(username, Date.now())
         if (taken || reserved) throw new DomainError('用户名已被占用', 409)
@@ -369,52 +349,8 @@ export function authRoutes(
       return { user: profileById(db, user.id) }
     })
   })
-  app.post('/api/account/password', limit, async (r) => {
-    const user = requireUser(db, r)
-    const b = z
-      .object({
-        currentSecret: secretSchema,
-        newSecret: secretSchema,
-        revokeOtherDevices: z.boolean().default(false),
-      })
-      .parse(r.body)
-    const row = db
-      .prepare('SELECT password FROM users WHERE id=? AND disabled=0')
-      .get(user.id) as Record<string, unknown> | undefined
-    if (!row || !(await matches(b.currentSecret, String(row.password))))
-      throw new DomainError('当前密码不正确', 403)
-    const nextHash = await hash(b.newSecret)
-    atomic(db, () => {
-      db.prepare('UPDATE users SET password=? WHERE id=?').run(nextHash, user.id)
-      if (b.revokeOtherDevices) {
-        const now = Date.now()
-        db.prepare(
-          'DELETE FROM sessions WHERE device IN (SELECT id FROM devices WHERE uid=? AND id<>?)',
-        ).run(user.id, user.device)
-        db.prepare(
-          'DELETE FROM subscriptions WHERE device IN (SELECT id FROM devices WHERE uid=? AND id<>?)',
-        ).run(user.id, user.device)
-        db.prepare(
-          'UPDATE devices SET until=0, logged_out_at=COALESCE(logged_out_at, ?) WHERE uid=? AND id<>?',
-        ).run(now, user.id, user.device)
-      }
-    })
-    return { ok: true }
-  })
-  app.post('/api/account/recovery/rotate', limit, async (r) => {
-    const user = requireUser(db, r)
-    const b = z.object({ currentSecret: secretSchema }).parse(r.body)
-    const row = db
-      .prepare('SELECT password FROM users WHERE id=? AND disabled=0')
-      .get(user.id) as Record<string, unknown> | undefined
-    if (!row || !(await matches(b.currentSecret, String(row.password))))
-      throw new DomainError('当前密码不正确', 403)
-    const recovery = token()
-    db.prepare('UPDATE users SET recovery=? WHERE id=?').run(
-      digest(recovery),
-      user.id,
-    )
-    return { recovery }
+  app.post('/api/account/recovery/rotate', limit, async () => {
+    throw new DomainError('请刷新页面以管理恢复密钥', 426)
   })
   app.post('/api/auth/register', limit, async (r, p) => {
     const b = credentials
@@ -423,8 +359,7 @@ export function authRoutes(
         displayName: displayNameSchema,
       })
       .parse(r.body)
-    const recovery = token(),
-      passwordHash = await hash(b.secret)
+    const passwordHash = await hash(b.secret)
     return atomic(db, () => {
       const first = !db.prepare('SELECT 1 FROM users LIMIT 1').get()
       let inviteDisplayName = ''
@@ -450,18 +385,17 @@ export function authRoutes(
       const displayName =
         (b.displayName && b.displayName.trim()) || inviteDisplayName
       db.prepare(
-        'INSERT INTO users(id,username,display_name,role,password,recovery) VALUES(?,?,?,?,?,?)',
+        'INSERT INTO users(id,username,display_name,role,password) VALUES(?,?,?,?,?)',
       ).run(
         uid,
         b.username,
         displayName,
         first ? 'admin' : 'user',
         passwordHash,
-        digest(recovery),
       )
       initialize(db, uid)
       r.log.info({ module: 'auth', uid, username: b.username, role: first ? 'admin' : 'user' }, 'user registered')
-      return { user: signIn(r, p, uid, b.remember), recovery }
+      return { user: signIn(r, p, uid, b.remember) }
     })
   })
   app.post('/api/auth/login', limit, async (r, p) => {
@@ -477,7 +411,12 @@ export function authRoutes(
       throw new DomainError('用户名或密码错误', 401)
     }
     loginFailures.delete(backoffKey)
-    return { user: signIn(r, p, String(u.id), b.remember) }
+    return atomic(db, () => {
+      const active = db.prepare('SELECT password FROM users WHERE id=? AND username=? AND disabled=0')
+        .get(u.id, b.username)
+      if (active?.password !== u.password) throw new DomainError('账号凭据已更新，请重新登录', 409)
+      return security.passwordLogin(r, p, String(u.id), b.remember)
+    })
   })
   app.post('/api/auth/resume', limit, async (r, p) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(r.body)
@@ -488,42 +427,19 @@ export function authRoutes(
         )
         .get(id, digest(r.cookies.mt_browser ?? ''), Date.now())
     )
-      throw new DomainError('请使用密码登录', 401)
-    return { user: signIn(r, p, id, true) }
+      throw new DomainError('请重新登录此账号', 401)
+    return atomic(db, () => ({ user: signIn(r, p, id, true, true) }))
   })
-  app.post('/api/auth/recover', limit, async (r, p) => {
-    const b = credentials
-        .extend({ recovery: z.string().max(200) })
-        .parse(r.body),
-      recovery = token(),
-      passwordHash = await hash(b.secret)
-    return atomic(db, () => {
-      const u = db
-        .prepare(
-          'UPDATE users SET password=?,recovery=? WHERE username=? AND recovery=? AND disabled=0 RETURNING id',
-        )
-        .get(passwordHash, digest(recovery), b.username, digest(b.recovery))
-      if (!u) throw new DomainError('账号或恢复密钥无效', 403)
-      const now = Date.now()
-      db.prepare(
-        'DELETE FROM sessions WHERE device IN (SELECT id FROM devices WHERE uid=?)',
-      ).run(u.id)
-      db.prepare(
-        'DELETE FROM subscriptions WHERE device IN (SELECT id FROM devices WHERE uid=?)',
-      ).run(u.id)
-      db.prepare(
-        'UPDATE devices SET until=0, logged_out_at=COALESCE(logged_out_at, ?) WHERE uid=?',
-      ).run(now, u.id)
-      db.prepare('DELETE FROM tokens WHERE uid=?').run(u.id)
-      return { user: signIn(r, p, String(u.id), b.remember), recovery }
-    })
+  app.post('/api/auth/recover', limit, async () => {
+    throw new DomainError('请刷新页面以恢复账户，旧版恢复密钥已停用', 426)
   })
   app.post('/api/auth/switch', async (r, p) => {
-    requireUser(db, r)
+    const u = requireUser(db, r)
     db.prepare('DELETE FROM sessions WHERE hash=?').run(
       digest(r.cookies.mt_session ?? ''),
     )
     p.clearCookie('mt_session', cookie(r))
+    options?.onSessionRevocation?.(u.id)
     return { ok: true }
   })
   app.post('/api/auth/logout', async (r, p) => {
@@ -536,6 +452,7 @@ export function authRoutes(
       u.device,
     )
     p.clearCookie('mt_session', cookie(r))
+    options?.onSessionRevocation?.(u.id)
     return { ok: true }
   })
   function requireAdmin(r: FastifyRequest) {
@@ -616,12 +533,14 @@ export function authRoutes(
         .run(disabled ? 1 : 0, id)
       if (!res.changes) return false
       if (disabled) {
+        security.changed(id)
         db.prepare('DELETE FROM devices WHERE uid=?').run(id)
         db.prepare('DELETE FROM tokens WHERE uid=?').run(id)
       }
       return true
     })
     if (!updated) throw new DomainError('找不到该用户', 404)
+    if (disabled) options?.onSessionRevocation?.(id)
     return { ok: true }
   })
   app.delete('/api/admin/users/:id', async (r) => {
@@ -630,26 +549,19 @@ export function authRoutes(
     const b = z
       .object({
         confirmationUsername: z.string().trim().min(1),
-        secret: z.string().regex(/^[a-f0-9]{64}$/),
+        proof: ticketSchema,
       })
       .parse(r.body)
     if (id === admin.id)
       throw new DomainError('不能删除当前登录的管理员账号', 400)
-    const adminRow = db
-      .prepare('SELECT password FROM users WHERE id=? AND disabled=0')
-      .get(admin.id) as Record<string, unknown> | undefined
-    if (!adminRow || !(await matches(b.secret, String(adminRow.password))))
-      throw new DomainError('管理员密码错误', 401)
-    const deleted = atomic(db, () => {
+    atomic(db, () => {
+      security.consumeProof(r, admin.id, 'admin-delete', b.proof, id)
       const target = db
         .prepare('SELECT id, username FROM users WHERE id=?')
         .get(id) as Record<string, unknown> | undefined
-      if (!target) return 'missing'
-      if (
-        String(target.username).toLowerCase() !==
-        b.confirmationUsername.toLowerCase()
-      )
-        return 'mismatch'
+      if (!target) throw new DomainError('找不到该用户', 404)
+      if (String(target.username).toLowerCase() !== b.confirmationUsername.toLowerCase())
+        throw new DomainError('确认用户名不匹配', 400)
       db.prepare('DELETE FROM deliveries WHERE uid=?').run(id)
       db.prepare('DELETE FROM alarms WHERE uid=?').run(id)
       db.prepare('DELETE FROM trash WHERE uid=?').run(id)
@@ -662,11 +574,8 @@ export function authRoutes(
       db.prepare('DELETE FROM devices WHERE uid=?').run(id)
       db.prepare('DELETE FROM users WHERE id=?').run(id)
       invalidateWorkspaceCache(db, id)
-      return 'ok'
     })
-    if (deleted === 'missing') throw new DomainError('找不到该用户', 404)
-    if (deleted === 'mismatch')
-      throw new DomainError('确认用户名不匹配', 400)
+    options?.onSessionRevocation?.(id)
     return { ok: true }
   })
   app.get('/api/account/devices', async (r) => {
@@ -746,6 +655,7 @@ export function authRoutes(
     db.prepare(
       'UPDATE devices SET until=0, logged_out_at=? WHERE uid=? AND id=?',
     ).run(now, u.id, targetId)
+    options?.onSessionRevocation?.(u.id)
     return { ok: true }
   })
   app.get('/api/account/tokens', async (r) =>

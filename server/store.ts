@@ -25,6 +25,8 @@ import {
   type ImportStats,
 } from '../shared/backup.ts'
 
+const schemaVersion = 13
+
 export function openStore(
   file: string,
   log?: { info(o: object, msg: string): void; error(o: object, msg: string): void },
@@ -37,13 +39,13 @@ export function openStore(
     'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
   )
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-  if (version > 11) {
+  if (version > schemaVersion) {
     db.close()
-    log?.error({ module: 'store', file, version, supported: 10 }, 'database schema is newer than this build')
+    log?.error({ module: 'store', file, version, supported: schemaVersion }, 'database schema is newer than this build')
     throw new Error('数据库版本高于当前程序支持的版本')
   }
-  if (version < 10)
-    log?.info({ module: 'store', file, from: version, to: 10 }, version === 0 ? 'initializing database' : 'migrating database')
+  if (version < schemaVersion)
+    log?.info({ module: 'store', file, from: version, to: schemaVersion }, version === 0 ? 'initializing database' : 'migrating database')
   if (version === 0)
     db.exec(`
     BEGIN IMMEDIATE;
@@ -166,7 +168,58 @@ export function openStore(
       throw err
     }
   }
-  log?.info({ module: 'store', file, schema: 11 }, 'database ready')
+  if (version < 12) {
+    atomic(db, () => db.exec(`
+      ALTER TABLE users DROP COLUMN recovery;
+      ALTER TABLE users ADD COLUMN security_version INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE account_totp (
+        uid TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+        secret TEXT NOT NULL,
+        last_step INTEGER NOT NULL
+      );
+      CREATE TABLE account_backup_codes (
+        uid TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+        hash TEXT NOT NULL,
+        PRIMARY KEY(uid,hash)
+      );
+      CREATE TABLE account_passkeys (
+        id TEXT PRIMARY KEY,
+        uid TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+        rp_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        public_key BLOB NOT NULL,
+        counter INTEGER NOT NULL,
+        transports TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX account_passkeys_uid ON account_passkeys(uid);
+      CREATE TABLE account_recovery (
+        uid TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+        salt TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE auth_flows (
+        hash TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        uid TEXT REFERENCES users ON DELETE CASCADE,
+        version INTEGER,
+        binding TEXT NOT NULL,
+        expires INTEGER NOT NULL,
+        payload TEXT NOT NULL
+      );
+      CREATE INDEX auth_flows_expires ON auth_flows(expires);
+      CREATE INDEX auth_flows_uid ON auth_flows(uid);
+      PRAGMA user_version=12;
+    `))
+  }
+  if (version < 13) {
+    atomic(db, () => db.exec(`
+      ALTER TABLE account_passkeys ADD COLUMN last_used_at INTEGER;
+      PRAGMA user_version=13;
+    `))
+  }
+  log?.info({ module: 'store', file, schema: schemaVersion }, 'database ready')
   return db
 }
 export type DB = DatabaseSync

@@ -504,6 +504,7 @@
 
 /* Buttons */
 .button {
+  --button-small-height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -566,7 +567,7 @@
 }
 .button.small {
   font-size: 12.5px;
-  min-height: 32px;
+  min-height: var(--button-small-height);
   padding: 6px 12px;
   border-radius: 9px;
 }
@@ -663,9 +664,15 @@
   font-weight: 500;
 }
 .check-label input {
+  flex: none;
   width: 16px;
   height: 16px;
+  padding: 0;
   accent-color: var(--accent);
+}
+.check-label input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .pair {
   gap: 10px;
@@ -4656,4 +4663,66 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.security-flow {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.security-flow p {
+  margin: 0;
+}
+.security-modal .panel-title > .button.icon {
+  width: var(--button-small-height);
+  height: var(--button-small-height);
+}
+.security-flow .settings-inline-actions {
+  justify-content: flex-end;
+}
+.security-secret .settings-inline-actions {
+  justify-content: flex-start;
+}
+.settings-item.security-subitem {
+  padding-inline-start: 18px;
+  margin-top: -5px;
+}
+.security-subitem .settings-item-copy {
+  flex-basis: 120px;
+}
+.security-methods {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--settings-sub);
+}
+.security-choices {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+}
+.security-choices legend {
+  margin-bottom: 5px;
+  font-weight: 550;
+}
+.security-qr {
+  justify-self: center;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.security-warning {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.security-management {
+  flex-wrap: nowrap;
+}
+.security-settings .settings-item {
+  flex-wrap: nowrap;
+}
+.security-settings .settings-list-details > span {
+  overflow-wrap: anywhere;
 }

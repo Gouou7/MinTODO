@@ -1,3 +1,4 @@
+import { AUTH_VERSION } from '../shared/security'
 import Dexie, { liveQuery } from 'dexie'
 import type { Table } from 'dexie'
 import { useEffect, useState } from 'react'
@@ -44,6 +45,7 @@ export async function api<T = any>(
     cache: 'no-store',
     headers: {
       'x-mintodo-protocol': String(SYNC_PROTOCOL),
+      'x-mintodo-auth': AUTH_VERSION,
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...(uid ? { 'x-mintodo-account': uid } : {}),
     },
@@ -535,6 +537,9 @@ export function useWorkspace(uid: string, onAuth: () => void) {
           // ignore malformed SSE payloads
         }
       }
+      source.addEventListener('auth-revoked', () => {
+        if (alive) onAuth()
+      })
       source.onerror = () => {
         sseConnected = false
       }

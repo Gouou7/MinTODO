@@ -120,9 +120,9 @@ const authStrings = {
     en: 'Switch account',
   },
   'auth.heading.recover': {
-    'zh-CN': '重置密码',
-    'zh-TW': '重設密碼',
-    en: 'Reset password',
+    'zh-CN': '恢复账户',
+    'zh-TW': '復原帳號',
+    en: 'Recover account',
   },
   'auth.heading.activate': {
     'zh-CN': '激活账号',
@@ -143,11 +143,6 @@ const authStrings = {
     'zh-CN': '登录',
     'zh-TW': '登入',
     en: 'Sign in',
-  },
-  'auth.submit.recover': {
-    'zh-CN': '重置密码',
-    'zh-TW': '重設密碼',
-    en: 'Reset password',
   },
   'auth.submit.activate': {
     'zh-CN': '激活并创建账号',
@@ -284,10 +279,10 @@ const authStrings = {
     'zh-TW': '註冊',
     en: 'Sign up',
   },
-  'auth.link.forgot': {
-    'zh-CN': '忘记密码',
-    'zh-TW': '忘記密碼',
-    en: 'Forgot password',
+  'auth.link.recover': {
+    'zh-CN': '恢复账户',
+    'zh-TW': '復原帳號',
+    en: 'Recover account',
   },
   'auth.link.useInvite': {
     'zh-CN': '使用激活码',

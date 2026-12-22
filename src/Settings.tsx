@@ -36,7 +36,6 @@ import {
 } from 'lucide-react'
 import {
   api,
-  derivedSecret,
   ensurePersistentStorage,
   getStoragePersistence,
   localBackupState,
@@ -101,6 +100,8 @@ import { useLanguage, type LanguagePreference } from './lib/i18n'
 import { ScrollArea } from './components/ScrollArea'
 import { EditProfileDialog } from './components/EditProfileDialog'
 import { UserAvatar } from './components/UserAvatar'
+import { AccountSecurity } from './components/AccountSecurity'
+import { SecurityVerification, useSecurityStatus } from './components/SecurityFields'
 
 type Device = {
   id: string
@@ -142,6 +143,15 @@ type PushStatus =
   | 'unsubscribed'
   | 'subscribed'
 
+function AdminVerification({ user, target, close, onVerified }: {
+  user: User; target: string; close: () => void; onVerified: (proof: string) => void
+}) {
+  const { status, error } = useSecurityStatus(user.id)
+  if (!status) return <p className={error ? 'error' : 'muted'}>{error || '正在载入安全设置…'}</p>
+  return <SecurityVerification user={user} action="admin-delete" target={target} status={status}
+    onCancel={close} onVerified={({ proof }) => onVerified(proof)} />
+}
+
 export type SettingsTab = '通用' | '设备与通知' | '回收站' | '应用连接' | '管理员设置' | '关于'
 
 export function Settings({
@@ -179,16 +189,10 @@ export function Settings({
   const [secretTarget, setSecretTarget] = useState('')
   const [copiedKey, setCopiedKey] = useState('')
   const [showTokenForm, setShowTokenForm] = useState(false)
-  const [showPasswordForm, setShowPasswordForm] = useState(false)
-  const [showRotateRecovery, setShowRotateRecovery] = useState(false)
-  const [newRecovery, setNewRecovery] = useState('')
-  const [curPwd, setCurPwd] = useState('')
-  const [nextPwd, setNextPwd] = useState('')
-  const [revokeOthers, setRevokeOthers] = useState(false)
   const [secretScope, setSecretScope] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<ManagedUser | null>(null)
   const [confirmUsername, setConfirmUsername] = useState('')
-  const [adminPassword, setAdminPassword] = useState('')
+  const [verifyAdminDelete, setVerifyAdminDelete] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -210,7 +214,6 @@ export function Settings({
   const { preference: language, setPreference: setLanguage, t } = useLanguage()
   const displayedNotice = useRetainedText(notice)
   const displayedError = useRetainedText(error)
-  const displayedRecovery = useRetainedText(newRecovery)
   const displayedSecret = useRetainedText(secret)
 
   const call = useCallback(
@@ -779,194 +782,7 @@ export function Settings({
                     </div>
                   </section>
 
-                  <section className="settings-card">
-                    <h3>{t('账号安全')}</h3>
-                    <div className="settings-item">
-                      <div className="settings-item-copy">
-                        <span className="settings-item-title">{t('登录密码')}</span>
-                        <span className="settings-help">
-                          {t('修改当前账号的登录密码，可选择同时退出其他设备')}
-                        </span>
-                      </div>
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => {
-                          setShowPasswordForm((v) => !v)
-                          setShowRotateRecovery(false)
-                          setCurPwd('')
-                          setNextPwd('')
-                        }}
-                      >
-                        <KeyRound size={14} />
-                        {t('修改密码')}
-                      </Button>
-                    </div>
-                    {showPasswordForm && (
-                      <form
-                        className="fields settings-subform"
-                        onSubmit={(e) => {
-                          e.preventDefault()
-                          void run(async () => {
-                            if (nextPwd.length < 8)
-                              throw new Error('新密码至少需要 8 个字符')
-                            const [currentSecret, newSecret] = await Promise.all([
-                              derivedSecret(user.username, curPwd),
-                              derivedSecret(user.username, nextPwd),
-                            ])
-                            await call('/account/password', 'POST', {
-                              currentSecret,
-                              newSecret,
-                              revokeOtherDevices: revokeOthers,
-                            })
-                            setShowPasswordForm(false)
-                            setCurPwd('')
-                            setNextPwd('')
-                            setRevokeOthers(false)
-                            setNotice('密码已更新。')
-                          })
-                        }}
-                      >
-                        <div className="pair">
-                          <label>
-                            当前密码
-                            <FormInput
-                              type="password"
-                              autoComplete="current-password"
-                              required
-                              value={curPwd}
-                              onChange={(e) => setCurPwd(e.target.value)}
-                            />
-                          </label>
-                          <label>
-                            新密码（至少 8 位）
-                            <FormInput
-                              type="password"
-                              autoComplete="new-password"
-                              required
-                              minLength={8}
-                              value={nextPwd}
-                              onChange={(e) => setNextPwd(e.target.value)}
-                            />
-                          </label>
-                        </div>
-                        <label className="settings-checkbox">
-                          <input
-                            type="checkbox"
-                            checked={revokeOthers}
-                            onChange={(e) => setRevokeOthers(e.target.checked)}
-                          />
-                          <span>同时退出其他已登录设备</span>
-                        </label>
-                        <div className="settings-inline-actions">
-                          <Button size="small" disabled={busy}>
-                            保存新密码
-                          </Button>
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="ghost"
-                            onClick={() => setShowPasswordForm(false)}
-                          >
-                            取消
-                          </Button>
-                        </div>
-                      </form>
-                    )}
-
-                    <div className="settings-item">
-                      <div className="settings-item-copy">
-                        <span className="settings-item-title">恢复密钥</span>
-                        <span className="settings-help">
-                          重新生成恢复密钥后，旧恢复密钥将立即失效
-                        </span>
-                      </div>
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => {
-                          setShowRotateRecovery((v) => !v)
-                          setShowPasswordForm(false)
-                          setCurPwd('')
-                          setNewRecovery('')
-                        }}
-                      >
-                        <RefreshCw size={14} />
-                        轮换密钥
-                      </Button>
-                    </div>
-                    {showRotateRecovery && (
-                      <form
-                        className="fields settings-subform"
-                        onSubmit={(e) => {
-                          e.preventDefault()
-                          void run(async () => {
-                            const currentSecret = await derivedSecret(
-                              user.username,
-                              curPwd,
-                            )
-                            const r = await call<{ recovery: string }>(
-                              '/account/recovery/rotate',
-                              'POST',
-                              { currentSecret },
-                            )
-                            setNewRecovery(r.recovery)
-                            setShowRotateRecovery(false)
-                            setCurPwd('')
-                            setNotice('已生成新的恢复密钥，请立即保存。')
-                          })
-                        }}
-                      >
-                        <label>
-                          验证当前密码
-                          <FormInput
-                            type="password"
-                            autoComplete="current-password"
-                            required
-                            value={curPwd}
-                            onChange={(e) => setCurPwd(e.target.value)}
-                          />
-                        </label>
-                        <div className="settings-inline-actions">
-                          <Button size="small" disabled={busy}>
-                            确认重新生成
-                          </Button>
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="ghost"
-                            onClick={() => setShowRotateRecovery(false)}
-                          >
-                            取消
-                          </Button>
-                        </div>
-                      </form>
-                    )}
-                    <CollapseReveal open={Boolean(newRecovery)} position="flow" gap={14}>
-                      {displayedRecovery && (
-                        <div className="activation-result">
-                          <div>
-                            <strong>新恢复密钥仅显示一次，请妥善保存</strong>
-                            <code>{displayedRecovery}</code>
-                          </div>
-                          <Button
-                            size="small"
-                            variant="secondary"
-                            onClick={() => void copyText('recovery', displayedRecovery)}
-                          >
-                            {copiedKey === 'recovery' ? (
-                              <Check size={13} />
-                            ) : (
-                              <Copy size={13} />
-                            )}
-                            {copiedKey === 'recovery' ? '已复制' : '复制'}
-                          </Button>
-                        </div>
-                      )}
-                    </CollapseReveal>
-                  </section>
+                  <AccountSecurity user={user} />
 
                   <section className="settings-card">
                     <h3>{t('数据备份、迁移与清理')}</h3>
@@ -1887,7 +1703,7 @@ export function Settings({
                                   disabled={busy}
                                   onClick={() => {
                                     setConfirmUsername('')
-                                    setAdminPassword('')
+                                    setVerifyAdminDelete(false)
                                     setDeleteTarget(entry)
                                   }}
                                 >
@@ -1907,72 +1723,30 @@ export function Settings({
                       title={`删除用户「${deleteTarget.username}」`}
                       close={() => setDeleteTarget(null)}
                     >
-                      <p className="muted">
-                        此操作将永久删除该用户的全部待办列表、任务、设备会话与应用令牌，且无法撤销。
-                      </p>
-                      <form
-                        className="fields"
-                        style={{ marginTop: 14 }}
-                        onSubmit={(e) => {
-                          e.preventDefault()
-                          void run(async () => {
-                            const sec = await derivedSecret(
-                              user.username,
-                              adminPassword,
-                            )
-                            await call('/admin/users/' + deleteTarget.id, 'DELETE', {
-                              confirmationUsername: confirmUsername,
-                              secret: sec,
-                            })
+                      {verifyAdminDelete ? (
+                        <AdminVerification user={user} target={deleteTarget.id} close={() => setDeleteTarget(null)}
+                          onVerified={proof => void run(async () => {
+                            await call('/admin/users/' + deleteTarget.id, 'DELETE', { confirmationUsername: confirmUsername, proof })
                             setDeleteTarget(null)
                             setNotice(`已删除用户 @${deleteTarget.username}`)
                             await loadAdmin()
-                          })
-                        }}
-                      >
-                        <label>
-                          请输入目标用户名确认（{deleteTarget.username}）
-                          <FormInput
-                            value={confirmUsername}
-                            onChange={(e) => setConfirmUsername(e.target.value)}
-                            placeholder={deleteTarget.username}
-                            required
-                          />
-                        </label>
-                        <label>
-                          当前管理员密码
-                          <FormInput
-                            type="password"
-                            value={adminPassword}
-                            onChange={(e) => setAdminPassword(e.target.value)}
-                            autoComplete="current-password"
-                            required
-                          />
-                        </label>
-                        <div className="settings-inline-actions" style={{ justifyContent: 'flex-end' }}>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="small"
-                            onClick={() => setDeleteTarget(null)}
-                          >
-                            取消
-                          </Button>
-                          <Button
-                            type="submit"
-                            variant="dangerSolid"
-                            size="small"
-                            disabled={
-                              busy ||
-                              confirmUsername.trim().toLowerCase() !==
-                                deleteTarget.username.toLowerCase() ||
-                              !adminPassword
-                            }
-                          >
-                            确认永久删除
-                          </Button>
-                        </div>
-                      </form>
+                          })} />
+                      ) : (
+                        <form className="fields security-flow" onSubmit={event => { event.preventDefault(); setVerifyAdminDelete(true) }}>
+                          <p className="muted">此操作将永久删除该用户的全部待办列表、任务、设备会话与应用令牌，且无法撤销。</p>
+                          <label>
+                            请输入目标用户名确认（{deleteTarget.username}）
+                            <FormInput value={confirmUsername} onChange={e => setConfirmUsername(e.target.value)}
+                              placeholder={deleteTarget.username} required />
+                          </label>
+                          <div className="settings-inline-actions">
+                            <Button type="submit" variant="dangerSolid" disabled={confirmUsername.trim().toLowerCase() !== deleteTarget.username.toLowerCase()}>
+                              确认永久删除
+                            </Button>
+                            <Button type="button" variant="ghost" onClick={() => setDeleteTarget(null)}>取消</Button>
+                          </div>
+                        </form>
+                      )}
                     </Modal>
                   )}
                 </>

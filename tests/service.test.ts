@@ -127,10 +127,10 @@ test('accounts, devices, conflict detection, durable alarms, backup and restorat
     const cookies = registered.cookies
         .map((c) => c.name + '=' + c.value)
         .join('; '),
-      { user, recovery } = registered.json(),
+      { user } = registered.json(),
       uid = user.id
     assert.equal(user.role, 'admin')
-    assert.ok(recovery)
+    assert.equal(registered.json().recovery, undefined)
     assert.equal(
       (await call('/api/auth/register', 'POST', { username: 'Else', secret }))
         .statusCode,
@@ -241,13 +241,25 @@ test('accounts, devices, conflict detection, durable alarms, backup and restorat
         uid,
       )
     ).json().token
-    const changed = await call('/api/auth/recover', 'POST', {
-      username: 'Admin',
-      secret: 'b'.repeat(64),
-      recovery,
-    })
-    assert.equal(changed.statusCode, 200)
-    assert.notEqual(changed.json().recovery, recovery)
+    const verify = await call('/api/account/security/verify/password', 'POST', {
+      action: 'recovery-add', secret,
+    }, cookies, uid)
+    assert.equal(verify.statusCode, 200, verify.body)
+    const { proof } = verify.json()
+    const prepared = await call('/api/account/security/recovery/options', 'POST', { action: 'recovery-add', proof }, cookies, uid)
+    assert.equal(prepared.statusCode, 200, prepared.body)
+    const { recovery, setup } = prepared.json()
+    assert.equal((await call('/api/account/security/recovery/confirm', 'POST',
+      { action: 'recovery-add', setup, proof, saved: true }, cookies, uid)).statusCode, 200)
+    const start = await call('/api/auth/recovery/start', 'POST', { username: 'Admin', recovery })
+    assert.equal(start.statusCode, 200, start.body)
+    const recoveryCookies = start.cookies.map(c => c.name + '=' + c.value).join('; ')
+    const changed = await call('/api/auth/recovery/finish', 'POST', {
+      ticket: start.json().ticket, newSecret: 'b'.repeat(64), totp: 'disable',
+    }, recoveryCookies)
+    assert.equal(changed.statusCode, 200, changed.body)
+    assert.equal(changed.json().user, undefined)
+    assert.equal(changed.json().recovery, undefined)
     assert.equal(
       (await call('/api/sync', 'GET', undefined, cookies, uid)).statusCode,
       401,
@@ -528,13 +540,18 @@ test('ALLOW_REGISTRATION env toggle and admin user management lifecycle', async 
     )
     assert.equal((await call('/api/auth/login', 'POST', { username: 'Alice', secret })).statusCode, 200)
 
-    // Delete Alice requires matching confirmationUsername and admin password
+    // Delete Alice requires matching confirmationUsername and a target-bound authorization.
+    const verified = await call('/api/account/security/verify/password', 'POST', {
+      action: 'admin-delete', target: aliceId, secret,
+    }, adminCookie, adminId)
+    assert.equal(verified.statusCode, 200, verified.body)
+    const { proof } = verified.json()
     assert.equal(
       (
         await call(
           '/api/admin/users/' + aliceId,
           'DELETE',
-          { confirmationUsername: 'Wrong', secret },
+          { confirmationUsername: 'Wrong', proof },
           adminCookie,
           adminId,
         )
@@ -546,7 +563,7 @@ test('ALLOW_REGISTRATION env toggle and admin user management lifecycle', async 
         await call(
           '/api/admin/users/' + aliceId,
           'DELETE',
-          { confirmationUsername: 'Alice', secret },
+          { confirmationUsername: 'Alice', proof },
           adminCookie,
           adminId,
         )

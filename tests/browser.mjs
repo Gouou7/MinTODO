@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect } from '@playwright/test'
+import { Secret, TOTP } from 'otpauth'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { createApp } from '../server/app.ts'
@@ -13,9 +14,29 @@ function verticalScrollRange(viewport) {
   return viewport.evaluate(element => element.scrollHeight - element.clientHeight)
 }
 
+async function expectMatchingLoginButtons(page) {
+  const password = page.getByRole('button', { name: '登录', exact: true })
+  const passkey = page.getByRole('button', { name: '通行密钥登录', exact: true })
+  await expect(password).toBeVisible()
+  await expect(passkey).toBeVisible()
+  const passwordBox = await password.boundingBox()
+  const passkeyBox = await passkey.boundingBox()
+  assert.equal(passwordBox.height, passkeyBox.height)
+  assert.ok(passwordBox.height < 44)
+}
+
+async function expectEqualDialogButtonHeights(dialog) {
+  const heights = await dialog.getByRole('button').evaluateAll(buttons =>
+    buttons.map(button => button.offsetHeight),
+  )
+  assert.ok(heights.length > 1 && heights.every(height => height > 0))
+  assert.equal(new Set(heights).size, 1)
+}
+
 const temp = mkdtempSync(join(tmpdir(), 'mintodo-browser-')),
   port = Number(process.env.TEST_PORT || 18879),
-  origin = 'http://127.0.0.1:' + port
+  origin = 'http://localhost:' + port
+process.env.TOTP_ENCRYPTION_KEY = '9'.repeat(64)
 const api = await createApp(join(temp, 'db.sqlite'), false),
   clients = []
 let browser
@@ -43,7 +64,8 @@ try {
   await p.getByLabel('用户名').fill('Tester')
   await p.getByLabel('密码', { exact: true }).fill('Test-Only-Password')
   await p.getByRole('button', { name: '创建管理员账号' }).click()
-  await p.getByRole('button', { name: '我已保存' }).click()
+  await p.getByRole('button', { name: '跳过', exact: true }).click()
+  await p.getByRole('button', { name: '跳过', exact: true }).click()
   await expect(
     p.getByRole('heading', { name: '收件箱', exact: true }),
   ).toBeVisible()
@@ -520,9 +542,156 @@ try {
     200,
   )
   await assert.rejects(ro.listTools())
+
+  {
+    const webAuthn = await context.newCDPSession(p)
+    await webAuthn.send('WebAuthn.enable')
+    await webAuthn.send('WebAuthn.addVirtualAuthenticator', {
+      options: {
+        protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+        hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+      },
+    })
+    await p.evaluate(() => {
+      const create = navigator.credentials.create.bind(navigator.credentials)
+      window.securityCreationCalls = 0
+      navigator.credentials.create = (...args) => {
+        window.securityCreationCalls++
+        if (window.securityCreationCalls === 1) throw new DOMException('test duplicate', 'InvalidStateError')
+        if (window.securityCreationCalls === 2) throw new DOMException('test cancellation', 'NotAllowedError')
+        return create(...args)
+      }
+    })
+
+    await p.getByRole('button', { name: '打开设置' }).click()
+    const security = p.getByRole('region', { name: '登录与安全', exact: true })
+    const dialog = title => p.getByRole('dialog', { name: title, exact: true })
+    const passwordVerification = async (modal, password, code) => {
+      await modal.getByLabel('当前密码', { exact: true }).fill(password)
+      if (code) await modal.getByLabel('验证码或备用码').fill(code)
+      await modal.getByRole('button', { name: '验证', exact: true }).click()
+    }
+    const addPasskey = security.getByRole('button', { name: '添加', exact: true }).first()
+    await addPasskey.click()
+    const passkeyDialog = dialog('添加通行密钥')
+    await p.route('**/api/account/security/passkeys/options', async route => {
+      await new Promise(resolve => setTimeout(resolve, 250))
+      await route.continue()
+    })
+    await passwordVerification(passkeyDialog, 'Test-Only-Password')
+    const createPasskey = passkeyDialog.getByRole('button', { name: '创建通行密钥', exact: true })
+    await expect(createPasskey).toBeEnabled()
+    assert.equal(await p.evaluate(() => window.securityCreationCalls), 0)
+    await createPasskey.click()
+    await expect(passkeyDialog.getByRole('alert')).toHaveText('该设备的通行密钥已经绑定')
+    await createPasskey.click()
+    await expect(passkeyDialog.getByRole('alert')).toHaveText('通行密钥验证失败、超时或已取消')
+    await passkeyDialog.getByLabel('通行密钥名称').fill('桌面虚拟通行密钥')
+    await createPasskey.click()
+    await expect(security.getByText('桌面虚拟通行密钥', { exact: true })).toBeVisible()
+    const passkeyRow = security.locator('.settings-list-row')
+    const createdAt = await passkeyRow.locator('time').getAttribute('datetime')
+    assert.ok(Number.isFinite(Date.parse(createdAt)))
+    await expect(passkeyRow.getByText('上次使用 暂无使用记录')).toBeVisible()
+    await expect(passkeyRow.locator('button > svg[data-icon="inline-start"]')).toHaveCount(2)
+
+    await security.getByRole('button', { name: '重命名', exact: true }).click()
+    const rename = dialog('重命名通行密钥')
+    await rename.getByLabel('通行密钥名称').fill('桌面通行密钥')
+    await rename.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(security.getByText('桌面通行密钥', { exact: true })).toBeVisible()
+
+    await security.getByRole('button', { name: '开启', exact: true }).click()
+    const enable = dialog('开启两步验证')
+    await passwordVerification(enable, 'Test-Only-Password')
+    const qr = enable.getByRole('img', { name: '两步验证二维码' })
+    const codeInput = enable.getByLabel('6 位验证码')
+    const setupKey = enable.getByLabel('验证器密钥')
+    await expect(qr).toBeVisible()
+    const qrBox = await qr.boundingBox()
+    const codeBox = await codeInput.boundingBox()
+    assert.ok(Math.abs(qrBox.x + qrBox.width / 2 - codeBox.x - codeBox.width / 2) <= 1)
+    await expect(setupKey).toHaveCount(0)
+    await expectEqualDialogButtonHeights(enable)
+    await enable.getByRole('button', { name: '显示密钥', exact: true }).click()
+    const seed = await setupKey.inputValue()
+    await enable.getByRole('button', { name: '隐藏密钥', exact: true }).click()
+    await expect(setupKey).toHaveCount(0)
+    const totp = new TOTP({ secret: Secret.fromBase32(seed) })
+    await codeInput.fill(totp.generate())
+    await enable.getByRole('button', { name: '保存', exact: true }).click()
+    const saveCodes = dialog('保存备用码')
+    const codes = (await saveCodes.getByLabel('备用码', { exact: true }).inputValue()).split('\n')
+    assert.equal(codes.length, 10)
+    await saveCodes.getByRole('button', { name: '我已保存', exact: true }).click()
+
+    await security.getByRole('button', { name: '修改', exact: true }).click()
+    const change = dialog('修改密码')
+    await change.getByRole('button', { name: '通行密钥验证', exact: true }).click()
+    await expectEqualDialogButtonHeights(change)
+    await change.getByRole('button', { name: '验证通行密钥', exact: true }).click()
+    await expect(change.getByLabel('保留当前验证器')).toBeChecked()
+    await change.getByLabel('新密码', { exact: true }).fill('Passkey-Reset-Password')
+    await change.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(change).toBeHidden()
+    await expect(passkeyRow.locator('time')).toHaveCount(2)
+    const usedForVerificationAt = await passkeyRow.locator('time').last().getAttribute('datetime')
+    assert.ok(Date.parse(usedForVerificationAt) >= Date.parse(createdAt))
+
+    await security.getByRole('button', { name: '添加', exact: true }).last().click()
+    const addRecovery = dialog('添加恢复密钥')
+    await passwordVerification(addRecovery, 'Passkey-Reset-Password', codes[0])
+    const recoveryKey = await addRecovery.getByLabel('恢复密钥', { exact: true }).inputValue()
+    await expectEqualDialogButtonHeights(addRecovery)
+    const savedCheckbox = addRecovery.getByRole('checkbox', { name: '我已妥善保存恢复密钥', exact: true })
+    const checkboxBox = await savedCheckbox.boundingBox()
+    const labelBox = await addRecovery.getByText('我已妥善保存恢复密钥', { exact: true }).boundingBox()
+    assert.ok(checkboxBox.width <= 20 && Math.abs(labelBox.x - checkboxBox.x - checkboxBox.width) <= 12)
+    const downloadPromise = p.waitForEvent('download')
+    await addRecovery.getByRole('button', { name: '下载', exact: true }).click()
+    const download = await downloadPromise
+    assert.equal(download.suggestedFilename(), 'MinTODO-recovery-key.txt')
+    await download.delete()
+    await expect(addRecovery.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+    await savedCheckbox.check()
+    await addRecovery.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(security.getByText(/创建于/)).toBeVisible()
+
+    assert.equal((await call('/auth/logout', 'POST', {})).status, 200)
+    await p.goto(origin)
+    await expectMatchingLoginButtons(p)
+    await p.getByRole('button', { name: '通行密钥登录', exact: true }).click()
+    await p.getByRole('button', { name: '验证通行密钥', exact: true }).click()
+    await expect(p.getByRole('button', { name: '打开设置' })).toBeVisible()
+    const { last_used_at: usedForLoginAt } = api.db.prepare('SELECT last_used_at FROM account_passkeys').get()
+    assert.ok(usedForLoginAt > Date.parse(usedForVerificationAt))
+
+    const recoveryContext = await browser.newContext({
+      viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true, locale: 'zh-CN',
+    })
+    const recoveryPage = await recoveryContext.newPage()
+    await recoveryPage.goto(origin)
+    await expectMatchingLoginButtons(recoveryPage)
+    await recoveryPage.getByRole('button', { name: '恢复账户', exact: true }).click()
+    await recoveryPage.getByLabel('用户名').fill('Tester')
+    await recoveryPage.getByLabel('恢复密钥', { exact: true }).fill(recoveryKey)
+    await recoveryPage.getByRole('button', { name: '验证恢复密钥', exact: true }).click()
+    await recoveryPage.getByLabel('新密码', { exact: true }).fill('Recovered-Password')
+    await recoveryPage.getByLabel('暂时关闭两步验证').check()
+    await recoveryPage.getByRole('button', { name: '恢复账户', exact: true }).click()
+    await expect(recoveryPage.getByRole('heading', { name: '账户已恢复' })).toBeVisible()
+    await expect(p.getByRole('heading', { name: 'MinTODO', exact: true })).toBeVisible()
+
+    await recoveryPage.getByRole('button', { name: '换发恢复密钥', exact: true }).click()
+    await recoveryPage.getByLabel('密码', { exact: true }).fill('Recovered-Password')
+    await recoveryPage.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(recoveryPage.getByRole('dialog', { name: '换发恢复密钥' })).toBeVisible()
+    await recoveryContext.close()
+    assert.equal(Number(api.db.prepare('SELECT COUNT(*) AS count FROM account_passkeys').get().count), 0)
+  }
   assert.deepEqual(errors, [])
   console.log(
-    'PASS: account bootstrap, real read/write MCP, group undo, offline reload and conflict resolution, mobile lists and sections, scheduled reminders, notification deep links, token revocation',
+    'PASS: account bootstrap, real read/write MCP, group undo, offline reload and conflict resolution, mobile lists and sections, scheduled reminders, notification deep links, token revocation, passkeys, TOTP, and account recovery',
   )
 } finally {
   for (const client of clients.reverse()) await client.close().catch(() => {})
