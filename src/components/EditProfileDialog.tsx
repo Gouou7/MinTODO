@@ -135,7 +135,7 @@ export function EditProfileDialog({
   )
 
   return (
-    <Modal key="profile" title="编辑用户信息" close={close} className="profile-edit-modal">
+    <Modal key="profile" title="编辑资料" close={close} className="profile-edit-modal">
       <form className="profile-edit-form" onSubmit={save}>
         <div className="profile-edit-avatar">
           <UserAvatar user={{ username: newUsername || user.username, displayName, avatar }} className="settings-profile-avatar" />

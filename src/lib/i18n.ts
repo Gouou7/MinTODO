@@ -120,7 +120,7 @@ const authStrings = {
     en: 'Switch account',
   },
   'auth.heading.recover': {
-    'zh-CN': '恢复账户',
+    'zh-CN': '恢复账号',
     'zh-TW': '復原帳號',
     en: 'Recover account',
   },
@@ -185,8 +185,8 @@ const authStrings = {
     en: 'Admin',
   },
   'auth.role.member': {
-    'zh-CN': '个人账号',
-    'zh-TW': '個人帳號',
+    'zh-CN': '普通用户',
+    'zh-TW': '一般使用者',
     en: 'Member',
   },
   'auth.offlineReady': {
@@ -200,7 +200,7 @@ const authStrings = {
     en: '{count} pending sync',
   },
   'auth.guidance.bootstrap': {
-    'zh-CN': '首次使用，请为这个工作区创建管理员账号。',
+    'zh-CN': '首次使用，请为此工作区创建管理员账号。',
     'zh-TW': '首次使用，請為此工作區建立管理員帳號。',
     en: 'First run: create an administrator account for this workspace.',
   },
@@ -280,7 +280,7 @@ const authStrings = {
     en: 'Sign up',
   },
   'auth.link.recover': {
-    'zh-CN': '恢复账户',
+    'zh-CN': '恢复账号',
     'zh-TW': '復原帳號',
     en: 'Recover account',
   },

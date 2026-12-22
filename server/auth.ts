@@ -380,7 +380,7 @@ export function authRoutes(
         }
       }
       if (db.prepare('SELECT 1 FROM users WHERE username=?').get(b.username))
-        throw new DomainError('用户名已使用', 409)
+        throw new DomainError('用户名已被占用', 409)
       const uid = randomUUID()
       const displayName =
         (b.displayName && b.displayName.trim()) || inviteDisplayName
@@ -431,7 +431,7 @@ export function authRoutes(
     return atomic(db, () => ({ user: signIn(r, p, id, true, true) }))
   })
   app.post('/api/auth/recover', limit, async () => {
-    throw new DomainError('请刷新页面以恢复账户，旧版恢复密钥已停用', 426)
+    throw new DomainError('请刷新页面以恢复账号，旧版恢复密钥已停用', 426)
   })
   app.post('/api/auth/switch', async (r, p) => {
     const u = requireUser(db, r)

@@ -318,13 +318,13 @@ export function Settings({
       !('PushManager' in window) ||
       !('Notification' in window)
     )
-      throw Error('此浏览器未提供推送。iPhone 请先添加到主屏幕。')
+      throw Error('当前浏览器不支持推送通知。iPhone 请先添加到主屏幕后再试。')
     if ((await Notification.requestPermission()) !== 'granted')
       throw Error('请在系统设置中允许 MinTODO 发送通知。')
     const registration =
       (await navigator.serviceWorker.getRegistration()) &&
       (await navigator.serviceWorker.ready)
-    if (!registration) throw Error('请在已构建的 PWA 中启用通知。')
+    if (!registration) throw Error('当前环境未注册后台服务，无法启用通知。')
     const { key } = await call('/push/key'),
       bytes = Uint8Array.from(
         atob(key.replace(/-/g, '+').replace(/_/g, '/')),
@@ -383,7 +383,7 @@ export function Settings({
         })
         triggerBlobDownload(blob, `mintodo-${day}.json`)
         if (!silent) {
-          setNotice('已从本机最新缓存导出 JSON 备份文件（包含尚未同步的更改）。')
+          setNotice('已从本机最新缓存导出 JSON 备份（含未同步更改）')
         }
         return
       }
@@ -396,7 +396,7 @@ export function Settings({
     const blob = await res.blob()
     triggerBlobDownload(blob, `mintodo-${day}.${format === 'json' ? 'json' : 'md'}`)
     if (!silent) {
-      setNotice(format === 'json' ? '已导出 JSON 备份文件。' : '已导出 Markdown 清单。')
+      setNotice(format === 'json' ? '已导出 JSON 备份' : '已导出 Markdown 清单')
     }
   }
 
@@ -444,7 +444,7 @@ export function Settings({
       await syncAll(user.id)
       const latestLocal = await localBackupState(user.id)
       if (latestLocal.conflict) {
-        throw new Error('当前本机存在尚未解决的同步冲突，请先在主界面解决冲突后再执行合并导入')
+        throw new Error('当前本机存在未解决的同步冲突，请先在主界面解决后再合并导入')
       }
     } else if (current.backupBeforeReplace && current.hasExistingData) {
       await downloadExport('json', true)
@@ -637,12 +637,12 @@ export function Settings({
                       <UserAvatar user={user} className="settings-profile-avatar" />
                       <div className="settings-profile-meta">
                         <strong>{displayName}</strong>
-                        <small>@{user.username} · {t(user.role === 'admin' ? '管理员' : '个人账号')}</small>
+                        <small>@{user.username} · {t(user.role === 'admin' ? '管理员' : '普通用户')}</small>
                       </div>
                     </div>
                     <Button size="small" variant="secondary" onClick={() => setEditingProfile(true)}>
                       <Pencil size={14} />
-                      {t('编辑用户信息')}
+                      {t('编辑资料')}
                     </Button>
                   </section>
                   <section className="settings-card">
@@ -651,7 +651,7 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('外观主题')}</span>
                         <span className="settings-help">
-                          {t('支持跟随系统或固定深浅色块主题')}
+                          {t('跟随系统外观，或固定使用浅色、深色主题')}
                         </span>
                       </div>
                       <div className="settings-segmented" role="group" aria-label={t('外观主题')}>
@@ -682,7 +682,7 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('语言')}</span>
                         <span className="settings-help">
-                          {t('设置整个应用的首选显示语言')}
+                          {t('选择界面显示语言')}
                         </span>
                       </div>
                       <div className="settings-item-control">
@@ -706,7 +706,7 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('列表密度')}</span>
                         <span className="settings-help">
-                          {t('调整任务行高与信息排布紧凑度')}
+                          {t('调整事项列表的行高与间距')}
                         </span>
                       </div>
                       <div className="settings-segmented" role="group" aria-label={t('列表密度')}>
@@ -732,17 +732,17 @@ export function Settings({
                   </section>
 
                   <section className="settings-card">
-                    <h3>{t('任务与启动视图')}</h3>
+                    <h3>{t('事项与启动')}</h3>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">{t('显示已完成任务')}</span>
+                        <span className="settings-item-title">{t('显示已完成事项')}</span>
                         <span className="settings-help">
-                          {t('在列表与「今天」视图中保留历史已完成事项')}
+                          {t('在列表与「今天」视图中显示已完成事项')}
                         </span>
                       </div>
                       <div className="settings-item-control">
                         <PreferenceSelect
-                          label={t('显示已完成任务')}
+                          label={t('显示已完成事项')}
                           value={resolveCompletedVisibility(preferences.showCompleted)}
                           options={{
                             '1d': t('最近 1 天'),
@@ -762,7 +762,7 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('启动时打开')}</span>
                         <span className="settings-help">
-                          {t('设置宽屏启动时打开的视图。窄屏启动时显示主屏。')}
+                          {t('宽屏启动时默认打开的视图，窄屏默认打开主屏')}
                         </span>
                       </div>
                       <div className="settings-item-control">
@@ -785,12 +785,12 @@ export function Settings({
                   <AccountSecurity user={user} />
 
                   <section className="settings-card">
-                    <h3>{t('数据备份、迁移与清理')}</h3>
+                    <h3>{t('数据与清理')}</h3>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">{t('导出个人待办')}</span>
+                        <span className="settings-item-title">{t('导出数据')}</span>
                         <span className="settings-help">
-                          {t('导出当前账号的完整 JSON 备份或可读 Markdown 清单')}
+                          {t('导出完整 JSON 备份或 Markdown 清单')}
                         </span>
                       </div>
                       <div className="settings-inline-actions">
@@ -818,7 +818,7 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('导入 JSON 备份')}</span>
                         <span className="settings-help">
-                          {t('从 MinTODO 导出的 JSON 备份恢复或合并列表、事项与偏好设置')}
+                          {t('从 MinTODO JSON 备份合并或恢复列表、事项与偏好设置')}
                         </span>
                       </div>
                       <div className="settings-inline-actions">
@@ -846,18 +846,18 @@ export function Settings({
                     </div>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">{t('清理历史已完成事项')}</span>
+                        <span className="settings-item-title">{t('清理已完成事项')}</span>
                         <span className="settings-help">
                           {preferences.trashRetention === 'off'
-                            ? t('移除指定时间前已完成的整组任务')
-                            : t('将指定时间前已完成的整组任务移入回收站')}
+                            ? t('永久删除指定时间前已完成的整组事项')
+                            : t('将指定时间前已完成的整组事项移入回收站')}
                         </span>
                       </div>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button size="small" variant="secondary" disabled={busy}>
                             <Trash2 size={14} />
-                            {t('清理历史事项')}
+                            {t('清理事项')}
                             <ChevronDown size={14} />
                           </Button>
                         </DropdownMenuTrigger>
@@ -871,7 +871,7 @@ export function Settings({
                               key={days}
                               onSelect={() => setArchiveDays(days)}
                             >
-                              {t('清理 {days} 天前已完成', { days })}
+                              {t('{days} 天前已完成', { days })}
                             </DropdownMenuItem>
                           ))}
                         </DropdownMenuContent>
@@ -892,7 +892,7 @@ export function Settings({
                               }
                               descriptionNode={
                                 <AlertDialogDescription className="confirm-dialog-desc">
-                                  {t('仅清理整组均已完成且完成时间早于 {days} 天前的任务。', {
+                                  {t('仅清理整组均已完成且完成时间早于 {days} 天前的事项。', {
                                     days: archiveDays,
                                   })}
                                 </AlertDialogDescription>
@@ -1023,12 +1023,12 @@ export function Settings({
                         <span className="settings-help">
                           {t(
                             pushStatus === 'subscribed'
-                              ? '通过完整 Web Push 链路向当前设备发送测试通知'
+                              ? '向当前设备发送一条测试通知'
                               : pushStatus === 'denied'
-                                ? '浏览器通知权限已被拒绝，请在浏览器或系统设置中允许通知后重试'
+                                ? '通知权限已被拒绝，请在浏览器或系统设置中允许后重试'
                                 : pushStatus === 'unsupported'
                                   ? '当前浏览器环境不支持 Web Push 通知'
-                                  : '请先点击上方“开启通知”并完成推送订阅后再测试',
+                                  : '请先开启通知后再测试',
                           )}
                         </span>
                       </div>
@@ -1067,7 +1067,7 @@ export function Settings({
                         <p className="settings-help">
                           {t(
                             storageStatus === 'persisted'
-                              ? '浏览器已启用持久化存储，待同步离线编辑不易被系统清理'
+                              ? '已启用持久化存储，离线数据不易被浏览器自动清理'
                               : storageStatus === 'not-persisted'
                                 ? '尚未授予持久化存储，浏览器空间紧张时可能清理离线缓存'
                                 : '当前浏览器不支持查询持久化存储状态',
@@ -1093,7 +1093,7 @@ export function Settings({
                             }
                           >
                             <HardDrive size={14} />
-                            {t('申请持久存储')}
+                            {t('申请持久化存储')}
                           </Button>
                         </div>
                       )}
@@ -1132,27 +1132,25 @@ export function Settings({
                             </span>
                             <div className="settings-list-details">
                               <strong title={summary}>
-                                <span>{isCurrent ? '当前设备' : summary}</span>
+                                <span>{summary}</span>
                                 {isCurrent ? (
                                   <span className="settings-pill is-accent">
-                                    当前设备
+                                    {t('当前设备')}
                                   </span>
                                 ) : isLoggedOut ? (
                                   <span className="settings-pill">
-                                    已退出登录
+                                    {t('已退出登录')}
                                   </span>
                                 ) : null}
                               </strong>
                               <small>
-                                {isCurrent
-                                  ? summary
-                                  : isLoggedOut
-                                    ? d.loggedOutAt
-                                      ? `退出于 ${new Date(d.loggedOutAt).toLocaleDateString('zh-CN')}`
-                                      : '已退出登录'
-                                    : d.until && d.until > Date.now()
-                                      ? '已记住设备 · 支持离线缓存'
-                                      : '临时会话'}
+                                {isLoggedOut
+                                  ? d.loggedOutAt
+                                    ? `退出于 ${new Date(d.loggedOutAt).toLocaleDateString('zh-CN')}`
+                                    : t('已退出登录')
+                                  : d.until && d.until > Date.now()
+                                    ? t('已记住设备 · 支持离线缓存')
+                                    : t('临时会话')}
                               </small>
                             </div>
                             {!isCurrent && (
@@ -1185,7 +1183,7 @@ export function Settings({
                                         disabled={busy}
                                       >
                                         <LogOut size={14} />
-                                        {t('退出登出')}
+                                        {t('退出登录')}
                                       </Button>
                                     </AlertDialogTrigger>
                                     <AlertDialogContent className="confirm-dialog-modal">
@@ -1249,9 +1247,9 @@ export function Settings({
                   <section className="settings-card">
                     <div className="settings-card-head">
                       <div>
-                        <h3>Streamable HTTP MCP 端点</h3>
+                        <h3>{t('Streamable HTTP MCP 端点')}</h3>
                         <p className="settings-help">
-                          使用 Bearer 应用令牌接入 Agent 读取或更新待办事项
+                          {t('使用应用令牌接入 MCP 客户端或 Agent，读写事项数据')}
                         </p>
                       </div>
                       <Button
@@ -1259,7 +1257,7 @@ export function Settings({
                         onClick={() => setShowTokenForm((v) => !v)}
                       >
                         <Plus size={14} />
-                        创建应用令牌
+                        {t('创建应用令牌')}
                       </Button>
                     </div>
                     <div className="settings-endpoint-bar">
@@ -1306,29 +1304,29 @@ export function Settings({
                         }}
                       >
                         <label>
-                          连接名称
+                          {t('连接名称')}
                           <FormInput
                             name="name"
-                            placeholder="例如，桌面 Agent"
+                            placeholder={t('例如：桌面 Agent')}
                             required
                           />
                         </label>
                         <div className="pair">
                           <label>
-                            权限
+                            {t('权限')}
                             <select name="scope" defaultValue="read">
-                              <option value="read">只读</option>
-                              <option value="write_safe">读写（禁止删除）</option>
-                              <option value="write">完整读写</option>
-                              <option value="calendar">仅日历订阅 (.ics)</option>
+                              <option value="read">{t('只读')}</option>
+                              <option value="write_safe">{t('读写（禁删）')}</option>
+                              <option value="write">{t('完整读写')}</option>
+                              <option value="calendar">{t('日历订阅 (.ics)')}</option>
                             </select>
                           </label>
                           <label>
-                            有效期
+                            {t('有效期')}
                             <select name="days" defaultValue="30">
-                              <option value="30">30 天</option>
-                              <option value="90">90 天</option>
-                              <option value="">长期</option>
+                              <option value="30">{t('30 天')}</option>
+                              <option value="90">{t('90 天')}</option>
+                              <option value="">{t('长期')}</option>
                             </select>
                           </label>
                         </div>
@@ -1408,12 +1406,12 @@ export function Settings({
                                   }
                                 >
                                   {token.scope === 'read'
-                                    ? '只读'
+                                    ? t('只读')
                                     : token.scope === 'write_safe'
-                                      ? '读写（禁删）'
+                                      ? t('读写（禁删）')
                                       : token.scope === 'calendar'
-                                        ? '日历订阅'
-                                        : '完整读写'}
+                                        ? t('日历订阅 (.ics)')
+                                        : t('完整读写')}
                                 </span>
                               </strong>
                               <small>
@@ -1422,7 +1420,7 @@ export function Settings({
                                   : '长期有效'}
                                 {' · '}
                                 {token.lastUsedAt
-                                  ? `最近使用 ${new Date(token.lastUsedAt).toLocaleString('zh-CN')}`
+                                  ? `上次使用 ${new Date(token.lastUsedAt).toLocaleString('zh-CN')}`
                                   : '尚未使用'}
                                 {token.scope === 'write'
                                   ? ' · 读取 / 写入 / 批量 / 删除 / 撤销'
@@ -1465,7 +1463,7 @@ export function Settings({
                                       </AlertDialogDescription>
                                     }
                                     banner={t(
-                                      '此操作不可撤销 · 如需继续接入请重新创建令牌',
+                                      '撤销后无法恢复，如需继续接入请重新生成令牌',
                                     )}
                                     footer={
                                       <>
@@ -1531,9 +1529,9 @@ export function Settings({
                     >
                       <div className="settings-card-head">
                         <div>
-                          <h3>创建待激活账户</h3>
+                          <h3>创建待激活账号</h3>
                           <p className="settings-help">
-                            关闭公开注册时，由管理员指定用户名生成一次性激活码（72 小时有效）
+                            为指定用户名生成一次性激活码，有效期 72 小时
                           </p>
                         </div>
                         <Button size="small" disabled={busy}>
@@ -1546,13 +1544,13 @@ export function Settings({
                           用户名
                           <FormInput
                             name="username"
-                            placeholder="例如 alice"
+                            placeholder="例如：alice"
                             required
                           />
                         </label>
                         <label>
                           显示名称（可选）
-                          <FormInput name="displayName" placeholder="例如 Alice" />
+                          <FormInput name="displayName" placeholder="例如：Alice" />
                         </label>
                       </div>
                     </form>
@@ -1617,7 +1615,7 @@ export function Settings({
                                   })
                                 }
                               >
-                                取消
+                                撤销
                               </Button>
                             </div>
                           </div>
@@ -1628,7 +1626,7 @@ export function Settings({
 
                   <section className="settings-card">
                     <div className="settings-card-head">
-                      <h3>已有用户</h3>
+                      <h3>用户列表</h3>
                       <span className="settings-help">
                         共 {adminUsers.length} 位用户
                       </span>
@@ -1666,7 +1664,7 @@ export function Settings({
                               <small>
                                 @{entry.username} ·{' '}
                                 {entry.role === 'admin' ? '管理员' : '普通用户'}{' '}
-                                · {entry.taskCount} 项任务 · {entry.deviceCount}{' '}
+                                · {entry.taskCount} 项事项 · {entry.deviceCount}{' '}
                                 台设备
                               </small>
                             </div>
@@ -1733,9 +1731,9 @@ export function Settings({
                           })} />
                       ) : (
                         <form className="fields security-flow" onSubmit={event => { event.preventDefault(); setVerifyAdminDelete(true) }}>
-                          <p className="muted">此操作将永久删除该用户的全部待办列表、任务、设备会话与应用令牌，且无法撤销。</p>
+                          <p className="muted">将永久删除该用户的全部列表、事项、设备会话与应用令牌，删除后无法恢复。</p>
                           <label>
-                            请输入目标用户名确认（{deleteTarget.username}）
+                            输入用户名「{deleteTarget.username}」以确认
                             <FormInput value={confirmUsername} onChange={e => setConfirmUsername(e.target.value)}
                               placeholder={deleteTarget.username} required />
                           </label>
@@ -1759,7 +1757,7 @@ export function Settings({
                       <h3>回收站</h3>
                       <p className="settings-help">
                         {(preferences.trashRetention ?? '30d') === 'off'
-                          ? '已关闭回收站，删除事项或列表时将直接永久移除'
+                          ? '已关闭回收站，删除事项或列表时将直接永久删除'
                           : (preferences.trashRetention ?? '30d') === 'forever'
                             ? '已删除的事项与列表将永久保留在回收站'
                             : `已删除的事项与列表将在回收站保留 ${(preferences.trashRetention ?? '30d') === '7d' ? 7 : (preferences.trashRetention ?? '30d') === '365d' ? 365 : 30} 天`}
@@ -1846,10 +1844,10 @@ export function Settings({
                                   titleNode={<AlertDialogTitle className="confirm-dialog-title">永久删除「{item.title}」？</AlertDialogTitle>}
                                   descriptionNode={
                                     <AlertDialogDescription className="confirm-dialog-desc">
-                                      将从回收站彻底移除该记录及其关联数据，无法再次恢复。
+                                      将从回收站彻底删除该记录及关联数据。
                                     </AlertDialogDescription>
                                   }
-                                  banner="此操作不可撤销 · 删除后无法恢复"
+                                  banner="删除后无法恢复"
                                   footer={
                                     <>
                                       <AlertDialogCancel className="confirm-dialog-cancel">取消</AlertDialogCancel>
@@ -1909,7 +1907,7 @@ export function Settings({
           onSaved={(profile) => {
             onProfileChange(profile)
             setEditingProfile(false)
-            setNotice('已保存用户信息。')
+            setNotice('已保存资料')
           }}
         />
       )}
@@ -1977,7 +1975,7 @@ export function Settings({
                   <strong>{t('合并到当前账号（推荐）')}</strong>
                   <span>
                     {t(
-                      '保留现有全部待办与全局设置；收件箱事项并入当前收件箱，其余列表、智能列表与模板追加导入。',
+                      '保留现有全部事项与偏好设置；收件箱事项并入当前收件箱，其余列表、智能列表与模板追加导入。',
                     )}
                   </span>
                 </div>
@@ -2003,7 +2001,7 @@ export function Settings({
                   <strong>{t('覆盖当前账号（完整恢复）')}</strong>
                   <span>
                     {t(
-                      '清空当前账号全部列表、事项与回收站，完整还原备份中的工作区、完成时间与偏好设置。',
+                      '清空当前账号全部列表、事项与回收站，完整还原备份中的工作区、完成记录与偏好设置。',
                     )}
                   </span>
                 </div>
@@ -2026,7 +2024,7 @@ export function Settings({
                 <AlertTriangle size={15} />
                 <span>
                   {t(
-                    '当前本机存在尚未解决的同步冲突，请先在主界面解决冲突后再执行合并导入。',
+                    '当前本机存在未解决的同步冲突，请先在主界面解决后再合并导入',
                   )}
                 </span>
               </div>
@@ -2046,10 +2044,10 @@ export function Settings({
                   <span>
                     {pendingImport.localPending > 0 || pendingImport.localConflict
                       ? t(
-                          '覆盖后将清空当前账号现有的全部待办、回收站及本机未同步的更改，此操作不可撤销。',
+                          '覆盖将清空全部事项、回收站及本机未同步更改，且无法撤销。',
                         )
                       : t(
-                          '覆盖后将清空当前账号现有的全部待办与回收站记录，此操作不可撤销。',
+                          '覆盖将清空全部事项与回收站记录，且无法撤销。',
                         )}
                   </span>
                 </div>

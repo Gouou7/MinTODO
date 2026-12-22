@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import { entries, subtree, type Task, type Workspace } from '../../shared/model'
-import { type SmartList } from '../../shared/preferences'
+import { type SmartList, type TrashRetention } from '../../shared/preferences'
 import { DangerConfirmModal, Modal } from './Common'
 import { DatePicker, TimePicker, SearchableCombobox } from './Pickers'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
 export type TaskAction = { kind: 'date' | 'move' | 'tag' | 'remove'; tasks: Task[] }
-export function TaskActionDialog({ action, workspace, today, close, apply }: {
+export function TaskActionDialog({ action, workspace, today, trashRetention = '30d', close, apply }: {
   action: TaskAction
   workspace: Workspace
   today: string
+  trashRetention?: TrashRetention
   close: () => void
   apply: (value: { due: string | null; time: string | null | undefined; destination: string; tag: string }) => Promise<boolean>
 }) {
@@ -48,12 +49,18 @@ export function TaskActionDialog({ action, workspace, today, close, apply }: {
     const single = action.tasks.length === 1 ? action.tasks[0] : null
     const subCount = Math.max(0, affectedCount - action.tasks.length)
     const title = single
-      ? (subCount > 0 ? `删除事项及 ${subCount} 个子任务？` : `删除「${single.title}」？`)
-      : `删除选中的 ${action.tasks.length} 项任务？`
+      ? (subCount > 0 ? `删除事项及 ${subCount} 个子事项？` : `删除「${single.title}」？`)
+      : `删除选中的 ${action.tasks.length} 项事项？`
+    const retentionNote =
+      trashRetention === 'off'
+        ? '当前已关闭回收站，删除后无法恢复。'
+        : trashRetention === 'forever'
+          ? '删除记录将永久保留在回收站，随时可以恢复。'
+          : `删除记录将在回收站保留 ${trashRetention === '7d' ? 7 : trashRetention === '365d' ? 365 : 30} 天，期间可以恢复。`
     const description = single
-      ? `将删除「${single.title}」${subCount > 0 ? '及其全部子事项' : ''}。删除记录将在回收站保留 30 天，随时可以恢复。`
-      : `将删除选中的 ${action.tasks.length} 项任务${subCount > 0 ? '及其全部子事项' : ''}。删除记录将在回收站保留 30 天，随时可以恢复。`
-    const banner = `共影响 ${affectedCount} 项任务${hasRepeat ? ' · 含重复规则' : ''}`
+      ? `将删除「${single.title}」${subCount > 0 ? '及其全部子事项' : ''}。${retentionNote}`
+      : `将删除选中的 ${action.tasks.length} 项事项${subCount > 0 ? '及其全部子事项' : ''}。${retentionNote}`
+    const banner = `共影响 ${affectedCount} 项事项${hasRepeat ? ' · 含重复规则' : ''}${trashRetention === 'off' ? ' · 删除后无法恢复' : ''}`
     return (
       <DangerConfirmModal
         title={title}

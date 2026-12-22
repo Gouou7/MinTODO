@@ -25,13 +25,13 @@ const titles: Record<Operation['action'], string> = {
   rename: '重命名通行密钥',
   'recovery-manage': '管理恢复密钥',
   'recovery-add': '添加恢复密钥',
-  'recovery-replace': '换发恢复密钥',
+  'recovery-replace': '重新生成恢复密钥',
   'recovery-revoke': '撤销恢复密钥',
 }
 const destructive: Partial<Record<Action, string>> = {
   'totp-disable': '当前验证器和备用码将失效。',
   'totp-backup': '已有备用码将立即失效，请保存新备用码。',
-  'passkey-revoke': '该通行密钥将失效。请确认你仍可使用其他凭据登录。',
+  'passkey-revoke': '撤销后该通行密钥将立即失效，请确认仍可通过其他方式登录。',
   'recovery-revoke': '当前恢复密钥将立即失效。',
 }
 
@@ -185,7 +185,7 @@ function SecurityOperation({ user, status, operation, close, done }: {
         {recovery && (
           <>
             <p className="security-warning">
-              {t('持有有效恢复密钥即可完整恢复账户，即使已开启两步验证。此密钥仅展示一次，请离线妥善保管。')}
+              {t('持有恢复密钥即可恢复账号（即使已开启两步验证）。密钥仅显示一次，请离线妥善保存。')}
             </p>
             <SecretDisplay value={recovery.recovery} filename="MinTODO-recovery-key.txt" label="恢复密钥" />
             <label className="check-label">
@@ -236,7 +236,7 @@ export function AccountSecurity({ user }: { user: User }) {
       <div className="settings-item security-subitem">
         <div className="settings-item-copy">
           <span className="settings-item-title">{t('两步验证')}</span>
-          <span className="settings-help">{t(status?.totp ? '已开启' : status && !status.totpAvailable ? '部署者需先配置两步验证密钥' : '未开启')}</span>
+          <span className="settings-help">{t(status?.totp ? '已开启' : status && !status.totpAvailable ? '服务器未配置两步验证密钥' : '未开启')}</span>
         </div>
         <Button variant="secondary" size="small" disabled={!status || (!status.totp && !status.totpAvailable)}
           onClick={() => open(status?.totp ? 'totp-manage' : 'totp-enable')}>
@@ -264,7 +264,7 @@ export function AccountSecurity({ user }: { user: User }) {
                 <span>{key.name}</span>
                 <small>{t('创建时间')} <time dateTime={new Date(key.createdAt).toISOString()}>{formatDate.format(key.createdAt)}</time></small>
                 <small>{t('上次使用')} {key.lastUsedAt == null
-                  ? t('暂无使用记录')
+                  ? t('尚未使用')
                   : <time dateTime={new Date(key.lastUsedAt).toISOString()}>{formatDate.format(key.lastUsedAt)}</time>}
                 </small>
               </div>
@@ -306,7 +306,7 @@ export function AccountSecurity({ user }: { user: User }) {
               </>
             ) : (
               <>
-                <Button variant="secondary" size="small" onClick={() => open('recovery-replace')}><RefreshCw data-icon="inline-start" />{t('换发')}</Button>
+                <Button variant="secondary" size="small" onClick={() => open('recovery-replace')}><RefreshCw data-icon="inline-start" />{t('重新生成')}</Button>
                 <Button variant="danger" size="small" onClick={() => open('recovery-revoke')}><Ban data-icon="inline-start" />{t('撤销')}</Button>
               </>
             )}
@@ -338,12 +338,12 @@ export function SecurityOnboarding({ user, mode, close }: { user: User; mode: 'o
   if (mode === 'onboarding' && configuring && status)
     return <SecurityOperation key={step} user={user} status={status} operation={{ action: step }} close={next} done={() => { refresh(); next() }} />
   return (
-    <Modal key={step} title={t(mode === 'recovery' ? '换发恢复密钥' : titles[step])} close={mode === 'onboarding' ? next : close} className="security-modal">
+    <Modal key={step} title={t(mode === 'recovery' ? '重新生成恢复密钥' : titles[step])} close={mode === 'onboarding' ? next : close} className="security-modal">
       <div className="security-flow">
         {error && <p className="error" role="alert">{t(error)}</p>}
         {mode === 'onboarding' && (
           <>
-            <p className="muted">{t(step === 'totp-enable' ? '使用验证器给密码登录加一道验证。' : '你可以用系统或密码管理器中的通行密钥登录。')}</p>
+            <p className="muted">{t(step === 'totp-enable' ? '使用验证器应用为密码登录增加二次验证。' : '使用设备或密码管理器中的通行密钥登录。')}</p>
             <div className="settings-inline-actions">
               <Button size="small" onClick={() => setConfiguring(true)} disabled={step === 'totp-enable'
                 ? !status?.totpAvailable : !status?.passkeyAvailable || !webAuthnAvailable()}>

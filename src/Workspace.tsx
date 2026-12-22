@@ -126,7 +126,7 @@ import { BatchTaskMenuItems, ListMenuItems, SectionMenuItems, SmartListMenuItems
 import { SidebarAccountSwitcher } from './components/AccountSwitcher'
 import { UserAvatar } from './components/UserAvatar'
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from './components/ui/command'
-import { resolveCompletedVisibility, type SmartList, type TaskTemplate } from '../shared/preferences'
+import { resolveCompletedVisibility, type SmartList, type TaskTemplate, type TrashRetention } from '../shared/preferences'
 import Details, { type Target } from './Details'
 import type { SettingsTab } from './Settings'
 const LazySettings = lazy(() =>
@@ -195,13 +195,13 @@ const SHORTCUT_GROUPS: { title: string; items: { label: string; keys: ShortcutTo
       { label: '移动选择', keys: ['↑', '↓'] },
       { label: '打开详情', keys: ['Enter'] },
       { label: '完成 / 重开', keys: ['Space'] },
-      { label: '折叠 / 展开子任务', keys: ['←', '→'] },
+      { label: '折叠 / 展开子事项', keys: ['←', '→'] },
     ],
   },
   {
     title: '创建与整理',
     items: [
-      { label: '新建任务', keys: ['N'] },
+      { label: '新建事项', keys: ['N'] },
       { label: '重命名', keys: ['F2'] },
       { label: '制作副本', keys: [MOD_KEY, { sep: '+' }, 'D'] },
       { label: '缩进 / 提升层级', keys: ['Tab', { sep: '/' }, SHIFT_KEY, { sep: '+' }, 'Tab'] },
@@ -2171,7 +2171,7 @@ export function WorkspaceView({
               className="draft-input"
               data-draft-focus
               aria-label="行内新建事项"
-              placeholder={draft.parentId ? '输入子事项标题…' : '输入待办标题…'}
+              placeholder={draft.parentId ? '输入子事项标题…' : '输入事项标题…'}
               value={draft.title}
               onChange={e => {
                 const title = e.target.value
@@ -2302,7 +2302,7 @@ export function WorkspaceView({
                 <Check strokeWidth={2.6} />
               </button>
             </span>
-            {rename?.id === t.id ? <input autoFocus className="row-rename" aria-label="任务标题"
+            {rename?.id === t.id ? <input autoFocus className="row-rename" aria-label="事项标题"
               value={rename.title} maxLength={500} onChange={e => setRename({ id: t.id, title: e.target.value })}
               onBlur={e => void commitTitle(t.id, e.currentTarget.value)}
               onKeyDown={e => {
@@ -2601,9 +2601,9 @@ export function WorkspaceView({
   const emptyState = !visible.length && !draft ? (
     <div className="empty">
       <div className="empty-icon">{view === 'done' ? <CheckCheck /> : <Inbox />}</div>
-      <h2>{t(filtering ? '没有匹配的事项' : view === 'today' ? '今天没有待办'
-        : view === 'done' ? '还没有已完成的事项' : '暂无事项')}</h2>
-      {!filtering && view !== 'done' && <p>{t('点击「新建事项」或空白处添加待办。')}</p>}
+      <h2>{t(filtering ? '没有匹配的事项' : view === 'today' ? '今天没有事项'
+        : view === 'done' ? '暂无已完成事项' : '暂无事项')}</h2>
+      {!filtering && view !== 'done' && <p>{t('新建事项或在空白处添加')}</p>}
     </div>
   ) : null
 
@@ -2656,7 +2656,7 @@ export function WorkspaceView({
           }}
         >
           <Search size={15} aria-hidden="true" />
-          <span><span className="desktop-only">{t('搜索或命令…')}</span><span className="mobile-only">{t('搜索任务、列表或命令…')}</span></span>
+          <span><span className="desktop-only">{t('搜索或命令…')}</span><span className="mobile-only">{t('搜索事项、列表或命令…')}</span></span>
           <kbd className="desktop-only">{MOD_KEY} K</kbd>
         </button>
         <ScrollArea label="工作区导航" className="scroll-area-fill" viewportProps={{ className: 'nav-scroll', 'data-drag-scroll': true }}>
@@ -2866,7 +2866,7 @@ export function WorkspaceView({
           </div>
         </header>
         <ScrollArea
-          label="任务列表"
+          label="事项列表"
           className="scroll-area-fill canvas-scroll-area"
           viewportProps={{
             className: 'canvas-surface',
@@ -2931,7 +2931,7 @@ export function WorkspaceView({
                   const local = d.after, remote = data.confirmed[d.id]
                   const labels: Record<string, string> = {
                     title: '标题', notes: '备注', due: '截止日期', time: '时间', zone: '时区', remindAt: '提醒',
-                    location: '地点', tags: '标签', repeat: '重复', done: '完成状态', parentId: '父任务',
+                    location: '地点', tags: '标签', repeat: '重复', done: '完成状态', parentId: '父事项',
                     listId: '列表', sectionId: '分区', order: '排序',
                   }
                   const a = (local ?? {}) as Fields, b = (remote ?? {}) as Fields
@@ -3071,7 +3071,7 @@ export function WorkspaceView({
             >
               {emptyState ?? (!draft && (
                 <span className="blank-hint" aria-hidden="true">
-                  {t('点击空白处快速添加待办')}
+                  {t('在空白处添加事项')}
                 </span>
               ))}
             </div>
@@ -3144,7 +3144,7 @@ export function WorkspaceView({
         </div>, document.body,
       )}
       {palette && <Modal title="命令面板" close={() => setPalette(false)} initialFocusRef={paletteSearchRef}>
-        <Command label="搜索命令"><CommandInput ref={paletteSearchRef} placeholder="搜索任务、列表或命令…" />
+        <Command label="搜索命令"><CommandInput ref={paletteSearchRef} placeholder="搜索事项、列表或命令…" />
           <CommandList><CommandEmpty>没有匹配的结果</CommandEmpty>
             <CommandGroup heading="操作">
               {([
@@ -3187,7 +3187,7 @@ export function WorkspaceView({
                 </CommandItem>
               ))}
             </CommandGroup>
-            <CommandGroup heading="任务">
+            <CommandGroup heading="事项">
               {tasks.map(t => {
                 const done = progress(w, t).complete
                 return (
@@ -3232,6 +3232,7 @@ export function WorkspaceView({
         </ScrollArea>
       </Modal>}
       {taskAction && <TaskActionDialog action={taskAction} today={now} workspace={w}
+        trashRetention={preferences.trashRetention ?? '30d'}
         close={() => setTaskAction(null)} apply={applyTaskAction} />}
       {objectMenu && menuTitle && (
         <WorkspaceActionMenu anchor={objectMenu.anchor} title={menuTitle} close={closeObjectMenu}>
@@ -3337,7 +3338,7 @@ export function WorkspaceView({
       {removingSmart && (
         <DangerConfirmModal
           title={`移除智能列表「${removingSmart.title}」？`}
-          description="移除后，原列表中的事项仍会保留，不会删除任何任务。"
+          description="移除后不会删除任何事项，原列表数据保持不变。"
           confirmLabel="确认移除"
           close={() => setRemovingSmart(null)}
           onConfirm={() => {
@@ -3349,7 +3350,7 @@ export function WorkspaceView({
       )}
       {templateList && <Modal title="从模板新建" close={() => setTemplateListId(null)}>
         <p>创建到「{templateList.title}」</p>
-        {!(preferences.templates?.length) && <p>在任务菜单中选择「保存为模板」。</p>}
+        {!(preferences.templates?.length) && <p>在事项菜单中选择「保存为模板」。</p>}
         {preferences.templates?.map(template => <div className="settings-row" key={template.id}>
           <span>{template.title}（{template.items.length}）</span>
           <Button size="small" variant="outline" onClick={() => void applyTemplate(template)}>使用模板</Button>
@@ -3435,6 +3436,7 @@ export function WorkspaceView({
         <CollectionDialog
           value={manage}
           workspace={w}
+          trashRetention={preferences.trashRetention ?? '30d'}
           close={() => setManage(null)}
           save={dispatch}
           listId={selected?.id || inbox?.id || ''}
@@ -3449,6 +3451,7 @@ export function WorkspaceView({
 function CollectionDialog({
   value,
   workspace,
+  trashRetention,
   close,
   save,
   listId,
@@ -3458,6 +3461,7 @@ function CollectionDialog({
 }: {
   value: Collection
   workspace: Workspace
+  trashRetention: TrashRetention
   close: () => void
   save: (c: Input) => Promise<boolean>
   listId: string
@@ -3474,15 +3478,21 @@ function CollectionDialog({
   const showIconPicker = kind === 'list' && intent !== 'rename' && !(row?.kind === 'list' && row.inbox)
   const SelectedListIcon = getListIcon(icon)
   if (remove && row) {
+    const retentionNote =
+      trashRetention === 'off'
+        ? '当前已关闭回收站，删除后无法恢复。'
+        : trashRetention === 'forever'
+          ? '删除记录将永久保留在回收站，随时可以恢复。'
+          : `删除记录将在回收站保留 ${trashRetention === '7d' ? 7 : trashRetention === '365d' ? 365 : 30} 天，期间可以恢复。`
     return (
       <DangerConfirmModal
-        title={kind === 'list' ? `删除列表「${row.title}」？` : `删除分区「${row.title}」？`}
-        description={
-          kind === 'list'
-            ? `将删除「${row.title}」及其中的全部事项。删除记录将在回收站保留 30 天，随时可以恢复。`
-            : `将删除「${row.title}」及其中的全部事项。删除记录将在回收站保留 30 天，随时可以恢复。`
+        title={`删除${noun}「${row.title}」？`}
+        description={`将删除「${row.title}」及其中的全部事项。${retentionNote}`}
+        banner={
+          trashRetention === 'off'
+            ? `${noun}与其中全部事项将被永久删除`
+            : `${noun}与其中全部事项将一并移入回收站`
         }
-        banner={kind === 'list' ? '列表与其中全部事项将一并移入回收站' : '分区与其中全部事项将一并移入回收站'}
         error={error || null}
         confirmLabel="确认删除"
         close={intent === 'delete' ? close : () => setRemove(false)}
@@ -3568,36 +3578,6 @@ function CollectionDialog({
           <Button variant="danger" onClick={() => setRemove(true)}>
             删除{noun}
           </Button>
-        </div>
-      )}
-      {remove && row && (
-        <div className="error detail-confirm">
-          <p>
-            {kind === 'list'
-              ? `删除「${row.title}」？列表及其中的全部事项将移入回收站。`
-              : '移除分区并将事项放回列表？'}
-          </p>
-          <div className="detail-unsaved-actions">
-            <Button
-              size="small"
-              variant="danger"
-              onClick={async () => {
-                if (await save({ action: 'remove', id: row.id, kind })) {
-                  if (kind === 'list' && row.id === listId) leaveRemovedList()
-                  close()
-                } else setError('删除失败，请重试。')
-              }}
-            >
-              确认删除
-            </Button>
-            <Button
-              size="small"
-              variant="ghost"
-              onClick={intent === 'delete' ? close : () => setRemove(false)}
-            >
-              取消
-            </Button>
-          </div>
         </div>
       )}
       {error && <p role="alert">{error}</p>}

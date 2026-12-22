@@ -91,7 +91,7 @@ export function Auth({
     mode === 'totp' ? ui('两步验证')
     : mode === 'passkey' ? ui('通行密钥登录')
     : mode === 'reset' ? ui('重设密码与两步验证')
-    : mode === 'complete' ? ui('账户已恢复')
+    : mode === 'complete' ? ui('账号已恢复')
     : mode === 'login'
       ? 'MinTODO'
       : mode === 'chooser'
@@ -106,7 +106,7 @@ export function Auth({
 
   const submitLabel =
     mode === 'recover' ? ui('验证恢复密钥')
-    : mode === 'reset' ? ui('恢复账户')
+    : mode === 'reset' ? ui('恢复账号')
     : mode === 'totp' ? ui('验证并登录')
     : mode === 'login'
       ? t('auth.submit.login')
@@ -349,7 +349,7 @@ export function Auth({
             {complete.codes && <SecretDisplay value={complete.codes.join('\n')} filename="MinTODO-backup-codes.txt" label="备用码" />}
             <div className="settings-inline-actions">
               <Button onClick={() => { setRotate(false); backToLogin() }}>{ui('登录')}</Button>
-              <Button variant="secondary" onClick={() => { setRotate(true); backToLogin() }}>{ui('换发恢复密钥')}</Button>
+              <Button variant="secondary" onClick={() => { setRotate(true); backToLogin() }}>{ui('重新生成恢复密钥')}</Button>
             </div>
           </div>
         ) : mode === 'passkey' ? (

@@ -691,9 +691,9 @@ function DetailsBody({
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value={NONE}>一次性事项</SelectItem>
+                  <SelectItem value={NONE}>不重复</SelectItem>
                   <SelectItem value="day">每天</SelectItem>
-                  <SelectItem value="weekday">每个工作日</SelectItem>
+                  <SelectItem value="weekday">工作日</SelectItem>
                   <SelectItem value="week">每周</SelectItem>
                   <SelectItem value="biweek">每两周</SelectItem>
                   <SelectItem value="month">每月</SelectItem>
@@ -884,7 +884,7 @@ function DetailsBody({
               onClick={() => onSaveTemplate(existing)}
             >
               <Plus />
-              存为模板
+              保存为模板
             </Button>
           ) : (
             <Button

@@ -10,7 +10,7 @@ const EN: Record<string, string> = {
   '通行密钥名称': 'Passkey name',
   '创建时间': 'Created',
   '上次使用': 'Last used',
-  '暂无使用记录': 'No usage recorded',
+  '尚未使用': 'Never used',
   '通行密钥登录': 'Sign in with a passkey',
   '密码验证': 'Password',
   '通行密钥验证': 'Passkey',
@@ -20,8 +20,8 @@ const EN: Record<string, string> = {
   '验证并登录': 'Verify and sign in',
   '验证恢复密钥': 'Verify recovery key',
   '重设密码与两步验证': 'Reset password and two-step verification',
-  '恢复账户': 'Recover account',
-  '账户已恢复': 'Account recovered',
+  '恢复账号': 'Recover account',
+  '账号已恢复': 'Account recovered',
   '已重设密码。': 'Your password was reset.',
   '恢复将作废现有通行密钥、已登录设备和应用连接。': 'Recovery will revoke current passkeys, device sessions, and app connections.',
   '已绑定新验证器并生成新备用码。': 'Your new authenticator and backup codes are ready.',
@@ -58,8 +58,8 @@ const EN: Record<string, string> = {
   '添加通行密钥': 'Add passkey',
   '重命名通行密钥': 'Rename passkey',
   '撤销通行密钥': 'Revoke passkey',
-  '该通行密钥将失效。请确认你仍可使用其他凭据登录。':
-    'This passkey will stop working. Make sure you can sign in with another credential.',
+  '撤销后该通行密钥将立即失效，请确认仍可通过其他方式登录。':
+    'This passkey will stop working immediately. Make sure you can still sign in another way.',
   '当前浏览器或访问地址无法创建通行密钥': 'Your browser or this site address does not support passkey creation.',
   '该设备的通行密钥已经绑定': 'This device already has a registered passkey.',
   '通行密钥验证失败、超时或已取消': 'Passkey verification failed, timed out, or was canceled.',
@@ -68,16 +68,16 @@ const EN: Record<string, string> = {
   '已取消通行密钥操作': 'Passkey operation canceled.',
   '添加恢复密钥': 'Add recovery key',
   '管理恢复密钥': 'Manage recovery key',
-  '换发恢复密钥': 'Replace recovery key',
+  '重新生成恢复密钥': 'Regenerate recovery key',
   '撤销恢复密钥': 'Revoke recovery key',
   '当前恢复密钥将立即失效。': 'The current recovery key will stop working immediately.',
-  '持有有效恢复密钥即可完整恢复账户，即使已开启两步验证。此密钥仅展示一次，请离线妥善保管。':
+  '持有恢复密钥即可恢复账号（即使已开启两步验证）。密钥仅显示一次，请离线妥善保存。':
     'Anyone with this key can recover your account, even with two-step verification enabled. This key is shown once. Store it safely offline.',
   '我已妥善保存恢复密钥': 'I have safely stored my recovery key',
   '已启用 · 创建于 {date}': 'Enabled · Created {date}',
-  '部署者需先配置两步验证密钥': 'The administrator needs to configure the two-step verification key.',
-  '使用验证器给密码登录加一道验证。': 'Add an authenticator to protect password sign-in.',
-  '你可以用系统或密码管理器中的通行密钥登录。': 'Use a passkey from your device or password manager to sign in.',
+  '服务器未配置两步验证密钥': 'The server has not configured a two-step verification key.',
+  '使用验证器应用为密码登录增加二次验证。': 'Use an authenticator app to add a second step to password sign-in.',
+  '使用设备或密码管理器中的通行密钥登录。': 'Use a passkey from your device or password manager to sign in.',
   '无法访问剪贴板，请手动复制或下载': 'Clipboard unavailable. Copy the text manually or download it.',
   '验证码或备用码无效，或已使用': 'The verification or backup code is invalid or was already used.',
   '账号或恢复密钥无效': 'The username or recovery key is invalid.',
@@ -127,32 +127,32 @@ const EN: Record<string, string> = {
     'Sync or resolve conflicts first. Unsynced changes are still saved locally.',
   '复制失败，请手动选中复制': 'Copy failed. Please select and copy manually.',
   '管理员': 'Admin',
-  '个人账号': 'Personal',
-  '编辑用户信息': 'Edit profile',
-  '已保存用户信息。': 'Profile saved.',
+  '普通用户': 'Member',
+  '编辑资料': 'Edit profile',
+  '已保存资料': 'Profile saved',
 
   // Settings - General
   '外观与显示': 'Appearance & Display',
   '外观主题': 'Theme',
-  '支持跟随系统或固定深浅色块主题': 'Follow system appearance or pin light/dark theme',
+  '跟随系统外观，或固定使用浅色、深色主题': 'Follow system appearance or pin a light/dark theme',
   '系统': 'System',
   '浅色': 'Light',
   '深色': 'Dark',
   '语言': 'Language',
-  '设置整个应用的首选显示语言': 'Choose the display language for the entire app',
+  '选择界面显示语言': 'Choose the display language',
   '界面语言': 'Language',
   '跟随系统': 'System',
   '列表密度': 'List density',
-  '调整任务行高与信息排布紧凑度': 'Adjust task row height and spacing',
+  '调整事项列表的行高与间距': 'Adjust task row height and spacing',
   '紧凑': 'Compact',
   '标准': 'Standard',
   '宽松': 'Comfortable',
-  '任务与启动视图': 'Tasks & Startup',
-  '显示已完成任务': 'Show completed tasks',
-  '在列表与「今天」视图中保留历史已完成事项': 'Keep completed tasks visible in lists and Today',
+  '事项与启动': 'Tasks & Startup',
+  '显示已完成事项': 'Show completed tasks',
+  '在列表与「今天」视图中显示已完成事项': 'Show completed tasks in lists and Today',
   '启动时打开': 'Open on launch',
-  '设置宽屏启动时打开的视图。窄屏启动时显示主屏。':
-    'Choose the initial view on wide screens. Narrow screens open on Home.',
+  '宽屏启动时默认打开的视图，窄屏默认打开主屏':
+    'Initial view on wide screens; narrow screens open on Home',
   '收件箱': 'Inbox',
   '今天': 'Today',
   '上次打开的列表': 'Last opened list',
@@ -178,21 +178,20 @@ const EN: Record<string, string> = {
   '新恢复密钥仅显示一次，请妥善保存': 'Shown only once — store this key safely',
 
   // Settings - Export & Cleanup
-  '数据导出与清理': 'Export & Cleanup',
-  '数据备份、迁移与清理': 'Backup, Migration & Cleanup',
-  '导出个人待办': 'Export tasks',
-  '导出当前账号的完整 JSON 备份或可读 Markdown 清单':
-    'Download a full JSON backup or readable Markdown checklist',
+  '数据与清理': 'Data & Cleanup',
+  '导出数据': 'Export data',
+  '导出完整 JSON 备份或 Markdown 清单':
+    'Download a full JSON backup or Markdown checklist',
   '导出 JSON': 'Export JSON',
   '导出 Markdown': 'Export Markdown',
   '导出失败': 'Export failed',
-  '已导出 JSON 备份文件。': 'JSON backup exported.',
-  '已从本机最新缓存导出 JSON 备份文件（包含尚未同步的更改）。':
-    'JSON backup exported from latest local cache (includes unsynced changes).',
-  '已导出 Markdown 清单。': 'Markdown checklist exported.',
+  '已导出 JSON 备份': 'JSON backup exported',
+  '已从本机最新缓存导出 JSON 备份（含未同步更改）':
+    'JSON backup exported from local cache (includes unsynced changes)',
+  '已导出 Markdown 清单': 'Markdown checklist exported',
   '导入 JSON 备份': 'Import JSON backup',
-  '从 MinTODO 导出的 JSON 备份恢复或合并列表、事项与偏好设置':
-    'Restore or merge lists, tasks, and preferences from a MinTODO JSON backup',
+  '从 MinTODO JSON 备份合并或恢复列表、事项与偏好设置':
+    'Merge or restore lists, tasks, and preferences from a MinTODO JSON backup',
   '导入 JSON': 'Import JSON',
   '备份文件过大（上限 16 MB）': 'Backup file is too large (max 16 MB)',
   '文件不是有效的 JSON 格式': 'File is not valid JSON',
@@ -204,18 +203,16 @@ const EN: Record<string, string> = {
   '智能列表与模板': 'Smart lists & templates',
   '导入方式': 'Import mode',
   '合并到当前账号（推荐）': 'Merge into current account (Recommended)',
-  '保留现有全部待办与全局设置；收件箱事项并入当前收件箱，其余列表、智能列表与模板追加导入。':
-    'Keep all existing tasks and global settings; inbox tasks merge into your Inbox, and other lists, smart lists, and templates are appended.',
+  '保留现有全部事项与偏好设置；收件箱事项并入当前收件箱，其余列表、智能列表与模板追加导入。':
+    'Keep all existing tasks and preferences; inbox tasks merge into your Inbox, and other lists, smart lists, and templates are appended.',
   '覆盖当前账号（完整恢复）': 'Replace current account (Full restore)',
-  '清空当前账号全部列表、事项与回收站，完整还原备份中的工作区、完成时间与偏好设置。':
+  '清空当前账号全部列表、事项与回收站，完整还原备份中的工作区、完成记录与偏好设置。':
     'Clear all existing lists, tasks, and Trash, and fully restore the backup workspace, completion history, and preferences.',
-  '当前本机存在尚未解决的同步冲突，请先在主界面解决冲突后再执行合并导入。':
+  '当前本机存在未解决的同步冲突，请先在主界面解决后再合并导入':
     'Unresolved local sync conflict detected. Resolve it in the main view before merging.',
-  '当前本机存在尚未解决的同步冲突，请先在主界面解决冲突后再执行合并导入':
-    'Unresolved local sync conflict detected. Resolve it in the main view before merging',
-  '覆盖后将清空当前账号现有的全部待办、回收站及本机未同步的更改，此操作不可撤销。':
+  '覆盖将清空全部事项、回收站及本机未同步更改，且无法撤销。':
     'Replacing will clear all current tasks, Trash, and unsynced local changes. This cannot be undone.',
-  '覆盖后将清空当前账号现有的全部待办与回收站记录，此操作不可撤销。':
+  '覆盖将清空全部事项与回收站记录，且无法撤销。':
     'Replacing will clear all current tasks and Trash records. This cannot be undone.',
   '覆盖前先自动下载一份当前账号的 JSON 备份':
     'Download a JSON backup of the current account before replacing',
@@ -225,17 +222,16 @@ const EN: Record<string, string> = {
     'Restored {lists} lists and {tasks} tasks from backup.',
   '已合并导入 {lists} 个列表、{tasks} 项事项。':
     'Merged {lists} lists and {tasks} tasks from backup.',
-  '清理久远已完成事项': 'Archive old completed tasks',
-  '清理历史已完成事项': 'Clean up completed history',
-  '移除指定时间前已完成的整组任务':
-    'Remove task groups completed before the selected period',
-  '将指定时间前已完成的整组任务移入回收站':
+  '清理已完成事项': 'Clean up completed tasks',
+  '永久删除指定时间前已完成的整组事项':
+    'Permanently delete task groups completed before the selected period',
+  '将指定时间前已完成的整组事项移入回收站':
     'Move task groups completed before the selected period to Trash',
-  '清理历史事项': 'Clean up history',
+  '清理事项': 'Clean up tasks',
   '选择清理时间范围': 'Select time range',
-  '清理 {days} 天前已完成': 'Older than {days} days',
+  '{days} 天前已完成': 'Older than {days} days',
   '清理 {days} 天前已完成事项？': 'Clean up tasks completed over {days} days ago?',
-  '仅清理整组均已完成且完成时间早于 {days} 天前的任务。':
+  '仅清理整组均已完成且完成时间早于 {days} 天前的事项。':
     'Only fully completed task groups older than {days} days will be cleaned up.',
   '当前已关闭回收站，清理后将永久删除且不可恢复':
     'Trash is currently disabled; cleaned items will be permanently deleted.',
@@ -261,27 +257,27 @@ const EN: Record<string, string> = {
   '此设备已开启提醒。': 'Reminders enabled on this device.',
   '已关闭此设备的提醒。': 'Reminders disabled on this device.',
   '测试推送通知': 'Test Push Notification',
-  '通过完整 Web Push 链路向当前设备发送测试通知':
-    'Send a real Web Push test notification to this device.',
-  '浏览器通知权限已被拒绝，请在浏览器或系统设置中允许通知后重试':
+  '向当前设备发送一条测试通知':
+    'Send a test notification to this device',
+  '通知权限已被拒绝，请在浏览器或系统设置中允许后重试':
     'Notification permission is blocked. Allow notifications in browser or OS settings.',
   '当前浏览器环境不支持 Web Push 通知': 'Web Push notifications are not supported in this browser.',
-  '请先点击上方“开启通知”并完成推送订阅后再测试':
-    'Click Enable above to subscribe this device before testing.',
+  '请先开启通知后再测试':
+    'Enable notifications above before testing.',
   '测试': 'Test',
   '测试通知已发送，请留意系统通知栏。若未收到，请检查系统勿扰模式或浏览器通知权限。':
     'Test notification sent. Check your system notifications (and Do Not Disturb / browser permissions if missing).',
   '本地离线存储': 'Offline Storage',
-  '浏览器已启用持久化存储，待同步离线编辑不易被系统清理':
-    'Persistent storage is granted; offline edits are protected from eviction.',
+  '已启用持久化存储，离线数据不易被浏览器自动清理':
+    'Persistent storage is granted; offline data is protected from automatic eviction.',
   '尚未授予持久化存储，浏览器空间紧张时可能清理离线缓存':
     'Persistent storage is not granted yet; cached data may be cleared under storage pressure.',
   '当前浏览器不支持查询持久化存储状态': 'This browser does not support checking storage persistence.',
-  '申请持久存储': 'Request persistence',
+  '申请持久化存储': 'Request persistence',
   '已登录设备': 'Signed-in Devices',
   '当前设备': 'This device',
   '已退出登录': 'Signed out',
-  '退出登出': 'Sign out',
+  '退出登录': 'Sign out',
   '移除': 'Remove',
   '退出设备「{device}」的登录？': 'Sign out of "{device}"?',
   '该设备的登录状态将立即失效，重新登录后可恢复云端同步。':
@@ -293,17 +289,17 @@ const EN: Record<string, string> = {
 
   // Settings - Connections / Trash / Admin / About
   'Streamable HTTP MCP 端点': 'Streamable HTTP MCP Endpoint',
-  '使用 Bearer 应用令牌接入 Agent 读取或更新待办事项':
-    'Connect AI agents with a Bearer app token to read or update tasks',
+  '使用应用令牌接入 MCP 客户端或 Agent，读写事项数据':
+    'Connect MCP clients or agents with an app token to read or update tasks',
   '创建应用令牌': 'New app token',
   '复制地址': 'Copy URL',
   '连接名称': 'Connection name',
-  '例如，桌面 Agent': 'e.g. Desktop Agent',
+  '例如：桌面 Agent': 'e.g. Desktop Agent',
   '权限': 'Scope',
   '只读': 'Read-only',
-  '读写（禁止删除）': 'Read/Write (no delete)',
+  '读写（禁删）': 'Read/Write (no delete)',
   '完整读写': 'Full read/write',
-  '仅日历订阅 (.ics)': 'Calendar feed only (.ics)',
+  '日历订阅 (.ics)': 'Calendar feed (.ics)',
   '有效期': 'Expiration',
   '30 天': '30 days',
   '90 天': '90 days',
@@ -315,17 +311,10 @@ const EN: Record<string, string> = {
   '撤销应用令牌「{name}」？': 'Revoke app token "{name}"?',
   '撤销后该令牌将立即失效，使用此令牌的外部应用或 Agent 将无法继续访问你的数据。':
     'This token will stop working immediately, and any app or agent using it will lose access to your data.',
-  '此操作不可撤销 · 如需继续接入请重新创建令牌':
-    'This cannot be undone · Create a new token to reconnect',
+  '撤销后无法恢复，如需继续接入请重新生成令牌':
+    'This cannot be undone. Generate a new token to reconnect.',
   '确认撤销': 'Revoke token',
   '回收站为空': 'Trash is empty',
-  '删除的任务和列表会在回收站保留 30 天，到期后自动清理':
-    'Deleted tasks and lists stay in Trash for 30 days before automatic cleanup.',
-  '关于 MinTODO': 'About MinTODO',
-  '当前版本': 'Version',
-  '极简、离线优先的自托管待办清单与 AI 协同工作区':
-    'Minimal, offline-first self-hosted to-do list and AI workspace',
-  '项目主页': 'Project Homepage',
 
   // Workspace - Navigation & Smart Views
   '计划': 'Scheduled',
@@ -342,14 +331,13 @@ const EN: Record<string, string> = {
   '搜索当前视图…': 'Search this view…',
   '搜索当前视图': 'Search this view',
   '搜索或命令…': 'Search or commands…',
-  '搜索任务、列表或命令…': 'Search tasks, lists, or commands…',
-  '搜索任务或命令…': 'Search tasks or commands…',
+  '搜索事项、列表或命令…': 'Search tasks, lists, or commands…',
   '搜索事项': 'Search tasks',
   '展开事项详情': 'Show task details',
   '没有匹配的事项': 'No matching tasks',
-  '今天没有待办': 'Nothing due today',
-  '还没有已完成的事项': 'No completed tasks yet',
-  '点击「新建事项」或空白处添加待办。': 'Click "New task" or an empty area to add one.',
+  '今天没有事项': 'Nothing due today',
+  '暂无已完成事项': 'No completed tasks',
+  '新建事项或在空白处添加': 'Create a task or add one in the empty area',
   '筛选': 'Filter',
   '筛选标签': 'Filter by tag',
   '全部标签': 'All tags',
@@ -372,8 +360,8 @@ const EN: Record<string, string> = {
   '保留本机修改': 'Keep local changes',
   '采用服务器版本': 'Use server version',
   '查看两个版本': 'Compare versions',
-  '点击空白处快速添加待办': 'Click empty area to add a task',
-  '输入待办标题…': 'Enter task title…',
+  '在空白处添加事项': 'Add a task in the empty area',
+  '输入事项标题…': 'Enter task title…',
   '输入子事项标题…': 'Enter subtask title…',
   '事项': 'Tasks',
   '取消选择': 'Clear selection',
@@ -384,7 +372,6 @@ const EN: Record<string, string> = {
   '暂无事项': 'No tasks',
   '今天没有待办事项': 'Nothing due today',
   '暂无已计划事项': 'No scheduled tasks',
-  '暂无已完成事项': 'No completed tasks',
   '没有符合筛选条件的事项': 'No tasks match your filter',
   '全部完成': 'All done',
   '明天': 'Tomorrow',
@@ -432,7 +419,6 @@ const EN: Record<string, string> = {
   '添加子任务': 'Add subtask',
   '标记完成': 'Mark complete',
   '标为未完成': 'Mark incomplete',
-  '编辑资料': 'Edit profile',
   '切换账号': 'Switch account',
   '登录其他账号': 'Sign in with another account',
   '当前账号': 'Current account',

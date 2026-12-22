@@ -124,7 +124,7 @@ export function pushService(
       .prepare('SELECT endpoint, data FROM subscriptions WHERE device=?')
       .all(device)
     if (subs.length === 0)
-      throw new DomainError('当前设备尚未开启通知，请先点击“开启通知”', 400)
+      throw new DomainError('当前设备尚未开启通知，请先开启通知', 400)
     const sentAt = new Date().toISOString()
     let delivered = 0,
       expired = 0,
@@ -137,7 +137,7 @@ export function pushService(
             type: 'test',
             user: uid,
             title: 'MinTODO 测试通知',
-            body: '推送链路正常，此设备可以接收任务提醒。',
+            body: '推送正常，此设备可接收事项提醒。',
             sentAt,
           }),
           {
@@ -183,7 +183,7 @@ export function pushService(
         .prepare('SELECT 1 FROM subscriptions WHERE device=? LIMIT 1')
         .get(u.device)
       if (!exists)
-        throw new DomainError('当前设备尚未开启通知，请先点击“开启通知”', 400)
+        throw new DomainError('当前设备尚未开启通知，请先开启通知', 400)
       const timer = setTimeout(() => {
         testTimers.delete(timer)
         void sendTestNotification(u.id, u.device).catch((e) => {
@@ -310,7 +310,7 @@ export async function notifyNewDeviceLogin(
     type: 'security',
     user: uid,
     title: '新设备登录提醒',
-    body: `您的账号刚刚在新设备（${deviceSummary}）上登录，如非本人操作请及时检查已登录设备。`,
+    body: `你的账号刚在新设备（${deviceSummary}）上登录，如非本人操作，请及时检查已登录设备。`,
     sentAt: new Date().toISOString(),
   })
   const options = {
