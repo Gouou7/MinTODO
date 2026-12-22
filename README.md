@@ -12,7 +12,7 @@
   <a href="#核心特性">核心特性</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#agent-接入mcp">Agent 接入</a> ·
-  <a href="#备份恢复与升级">备份与升级</a> ·
+  <a href="docs/deployment.md">部署指南</a> ·
   <a href="#本地运行">本地运行</a> ·
   <a href="https://github.com/gouou7/MinTODO/issues">反馈问题</a>
 </p>
@@ -30,61 +30,9 @@ MinTODO 采用单进程 Node.js 服务与内置 SQLite 存储，无需额外数�
 
 ## 快速开始
 
-生产部署建议使用 **Docker Engine + Docker Compose v2**，并在前置配置 **HTTPS 反向代理**（如 Nginx、Caddy）。
+使用 Docker Compose 部署 MinTODO。将 `.env.example` 复制为 `.env` 并按需编辑，然后运行 `docker compose up --build -d`。生产环境请配置 HTTPS 反向代理。
 
-### 1. 配置环境变量并启动
-
-```bash
-cp .env.example .env
-# 按需编辑 .env 后启动
-docker compose up --build -d
-docker compose ps
-```
-
-> [!NOTE]
-> - 仓库的 [`compose.yaml`](compose.yaml) 默认从当前源码构建；如需使用 Docker Hub 预构建的多平台镜像（`linux/amd64`、`linux/arm64`），可将 `build: .` 替换为 `image: gouou7/mintodo:latest` 后执行 `docker compose pull && docker compose up -d`。
-> - 容器默认仅监听宿主机 `127.0.0.1:8788`，可通过 `curl http://127.0.0.1:8788/api/health` 检查服务状态。
-
-完整配置示例见[中文版](.env.example)和[英文版](.env.en.example)。下表列出常用环境变量。
-
-| 变量名 | 默认值 | 说明 |
-| --- | --- | --- |
-| `VAPID_SUBJECT` | `mailto:admin@example.com` | Web Push 推送服务的管理员联系邮箱，需保留 `mailto:` 前缀；使用推送提醒时请填写真实邮箱，避免被推送服务商拒收 |
-| `ALLOW_REGISTRATION` | `false` | 是否开放公开注册。管理员可在「设置 → 管理员设置 → 新增用户」生成激活码 |
-| `TOTP_ENCRYPTION_KEY` | 空 | 两步验证种子的服务端加密密钥。启用两步验证前，用 `openssl rand -hex 32` 生成 64 位十六进制字符串并填入 |
-| `BACKUP_KEEP` | `14` | 启用 `backup` profile 时的最大备份保留份数 |
-| `BACKUP_INTERVAL_SECONDS` | `86400` | 启用 `backup` profile 时的定时备份间隔（秒） |
-| `LOG_LEVEL` | `info` | 日志级别：`trace`、`debug`、`info`、`warn`、`error`、`fatal`、`silent`；排查问题时可临时设为 `debug` |
-| `LOG_FORMAT` | `pretty` | 日志格式：`pretty` 输出单行可读文本（终端下带颜色）；`json` 输出结构化日志，便于 Loki、ELK 等采集 |
-
-> [!TIP]
-> 使用 `docker compose logs -f mintodo` 查看日志。每个 API 请求输出一行（方法、路径、状态码、耗时、用户 ID、客户端 IP 及失败原因），并带有请求 ID；该 ID 会通过 `X-Request-Id` 响应头返回，反向代理传入合法的 `X-Request-Id` 时沿用其值，便于串联代理与应用日志。URL 中的令牌等敏感参数会自动脱敏。
-
-### 2. 配置 HTTPS 反向代理
-
-参考 [`deploy/nginx.conf.example`](deploy/nginx.conf.example) 将独立域名（或子域名）的**根路径**全部反向代理至宿主机的 `127.0.0.1:8788`（包含 `/api` 与 `/mcp`），并注意：
-
-- 保留原始 `Host` 头（例如 Nginx 的 `proxy_set_header Host $http_host;`）并清空客户端伪造的 `X-Forwarded-Host`
-- 将 `X-Forwarded-Proto` 设置为 `https`（例如 `proxy_set_header X-Forwarded-Proto $scheme;`）
-- 为实时同步 SSE 端点 `/api/events` 关闭代理缓冲（`proxy_buffering off;`）并延长读超时
-
-> [!NOTE]
-> 通过反代后的 HTTPS 域名访问应用时，「设置 → 应用连接」会自动显示对应的公网 MCP 地址（`https://<你的域名>/mcp`）。
-
-### 3. 初始化管理员账号
-
-通过 HTTPS 域名首次访问站点，创建第一个管理员账号。注册后的两步验证和通行密钥引导均可跳过。
-
-### 4. 设置登录与安全
-
-- 在「设置 → 账户与安全」管理密码、两步验证和通行密钥。启用两步验证后，使用密码登录时输入验证器验证码或一次性备用码。启用前已记住的设备下次续签时需要完整登录，之后可以重新记住。通行密钥可直接登录。
-- 通行密钥与创建时的访问域名绑定。生产环境使用 HTTPS，开发环境可使用 localhost。迁移域名时，可先用密码登录，再在新域名下添加通行密钥。
-- 恢复密钥默认未启用，可在安全设置中主动添加。保存确认后立即生效，能完整恢复账户。升级会停用旧版自动生成的密钥，请按需添加新密钥。通过登录页「恢复账户」重设密码后，原有登录会话、通行密钥、两步验证凭据和外部连接会失效，恢复密钥可继续使用。
-- 单独备份 `TOTP_ENCRYPTION_KEY` 和数据库。迁移或还原数据库时加载原密钥，否则已有验证器会无法校验。用户仍可使用有效备用码、通行密钥或恢复密钥。
-
-> [!IMPORTANT]
-> - 关闭公开注册时，可在「设置 → 管理员设置 → 新增用户」为指定用户名生成激活码。管理员设置也可禁用、启用或删除已有用户。
-> - 账号、设备与应用令牌独立于 MintNotes。任务数据、备份文件及浏览器本地缓存包含可读内容，请将数据卷与已记住的设备交由可信用户管理。
+镜像部署、反向代理、账号初始化、可选定时备份、恢复和升级步骤见[部署指南](docs/deployment.md)。
 
 ## 使用要点
 
@@ -160,46 +108,6 @@ pnpm mcp:check
 ```
 
 批量回执中的 `refs` 将临时名称映射到正式 UUID。`summary` 提供逐条摘要，`full` 附带目标实体的完整信息。用同一个 `operationId` 和相同请求可在修订记录保留期间取回原回执。若携带 `baseCursor` 且当前工作区已更新，请先重新读取再提交。
-
-## 备份、恢复与升级
-
-数据库、会话、推送密钥与投递记录均持久化在 `mintodo-data` 卷中。服务端默认保留最近 500 条修订历史用于增量同步与去重（回收站内未过期记录额外保留）；早于已裁剪版本的客户端同步会自动回退为全量快照。
-
-### 手动在线备份
-
-在线备份通过 SQLite 备份 API 生成一致快照并校验完整性（目标文件需尚未存在）：
-
-```bash
-docker compose exec mintodo node server/backup.ts /tmp/mintodo-backup.sqlite
-docker compose cp mintodo:/tmp/mintodo-backup.sqlite ./mintodo-backup.sqlite
-```
-
-### 定时自动备份
-
-启用内置 `backup` profile（默认每 24 小时备份一次，保留最近 14 份至 `mintodo-backups` 卷）：
-
-```bash
-docker compose --profile backup up --build -d
-```
-
-### 从备份恢复
-
-恢复前先停止服务并保留原卷，再通过空的新数据卷导入备份，避免原库 WAL 文件干扰。以下示例使用独立的 Compose 项目名创建新卷：
-
-```bash
-docker compose stop mintodo
-docker compose -p mintodo-restored build
-docker compose -p mintodo-restored run --rm --no-deps -T mintodo sh -c 'cat > /data/mintodo.sqlite' < mintodo-backup.sqlite
-docker compose -p mintodo-restored up --build -d
-```
-
-### 版本升级
-
-升级前建议先制作备份，再重新拉取/构建并启动容器。程序启动时会在事务中自动执行数据库迁移，旧版本程序会拒绝打开已迁移的新版本数据库。
-
-```bash
-docker compose up --build -d
-```
 
 ## 本地运行
 

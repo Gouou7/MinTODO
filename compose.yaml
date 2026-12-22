@@ -2,6 +2,7 @@ services:
   mintodo:
     build: .
     init: true
+    user: "${PUID:-1000}:${PGID:-1000}"
     restart: unless-stopped
     environment:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
@@ -10,7 +11,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-pretty}
     ports:
-      - '127.0.0.1:8788:8788'
+      - "127.0.0.1:${HOST_PORT:-8788}:8788"
     volumes:
       - mintodo-data:/data
     healthcheck:
@@ -24,26 +25,5 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-  backup:
-    build: .
-    profiles: ['backup']
-    init: true
-    restart: unless-stopped
-    environment:
-      DB_PATH: /data/mintodo.sqlite
-      BACKUP_KEEP: ${BACKUP_KEEP:-14}
-      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      LOG_FORMAT: ${LOG_FORMAT:-pretty}
-    volumes:
-      - mintodo-data:/data:ro
-      - mintodo-backups:/backups
-    command:
-      [
-        'sh',
-        '-c',
-        'mkdir -p /backups; while true; do f="/backups/mintodo-$(date -u +%Y%m%dT%H%M%SZ).sqlite"; node server/backup.ts "$f" && ls -1t /backups/mintodo-*.sqlite | tail -n +$((BACKUP_KEEP + 1)) | xargs -r rm -f; sleep "$BACKUP_INTERVAL_SECONDS"; done',
-      ]
 volumes:
   mintodo-data:
-  mintodo-backups:
