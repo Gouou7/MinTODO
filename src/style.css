@@ -742,6 +742,25 @@
   place-content: center;
   background: var(--chrome);
 }
+.loading-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  min-height: 0;
+  opacity: 1;
+  transition: opacity 260ms var(--ease-out);
+}
+.loading-splash .brand {
+  transition: opacity 220ms var(--ease-out), transform 260ms var(--ease-out);
+}
+.loading-splash.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.loading-splash.is-leaving .brand {
+  opacity: 0;
+  transform: scale(0.97);
+}
 .floating-message {
   position: fixed;
   z-index: 40;
@@ -766,6 +785,7 @@
   height: var(--app-height);
   display: grid;
   background: var(--chrome);
+  animation: fade-in 260ms var(--ease-out);
 }
 .auth-viewport {
   display: grid;
@@ -1154,6 +1174,7 @@
   position: fixed;
   inset: var(--app-inset-top) 0 auto;
   background: var(--chrome);
+  animation: fade-in 260ms var(--ease-out);
 }
 .workspace.sidebar-collapsed { --left-track: 0px; }
 .workspace[data-resizing-pane] { transition: none; cursor: col-resize; user-select: none; }
@@ -4403,8 +4424,14 @@
   .progress-ring.is-popping .ring-pie-wrap,
   .task-node.is-entering > .task-node-inner > .task-row,
   .task-node.is-entering > .task-node-inner > .task-row::after,
-  .batch-actions-dock {
+  .batch-actions-dock,
+  .workspace,
+  .auth-shell {
     animation: none;
+  }
+  .loading-splash,
+  .loading-splash .brand {
+    transition: none;
   }
   .progress-ring .ring-rays {
     display: none;

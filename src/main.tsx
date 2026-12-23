@@ -13,6 +13,7 @@ import { TooltipProvider } from './components/ui/tooltip'
 import { Toaster } from './components/ui/sonner'
 import { usePwaShell } from './lib/usePwaShell'
 import { useVisualViewport } from './lib/useVisualViewport'
+import { motionDuration } from './lib/motion'
 import { WorkspaceView } from './Workspace'
 import './style.css'
 
@@ -20,6 +21,7 @@ const activeKey = 'mintodo.remembered'
 const accountsKey = 'mintodo.remembered.accounts'
 const REMEMBER_TTL = 90 * 86400000
 const STARTUP_AUTH_TIMEOUT_MS = 4000
+const BOOT_SPLASH_EXIT_MS = 260
 
 type StoredAccount = { user: User; until: number }
 
@@ -94,12 +96,25 @@ function App() {
   const [offline, setOffline] = useState(() => !navigator.onLine)
   const [failure, setFailure] = useState('')
   const [swWaiting, setSwWaiting] = useState<ServiceWorker | null>(null)
+  const [showBootSplash, setShowBootSplash] = useState(() => !user)
   const startEpochRef = useRef(0)
+  const booting = !user && !state
 
   useEffect(() => {
     applyTheme(getTheme())
     applyLanguagePreference(getLanguagePreference())
   }, [])
+
+  useEffect(() => {
+    if (booting || !showBootSplash) return
+    const delay = motionDuration(BOOT_SPLASH_EXIT_MS, 0)
+    if (delay === 0) {
+      setShowBootSplash(false)
+      return
+    }
+    const timer = window.setTimeout(() => setShowBootSplash(false), delay)
+    return () => window.clearTimeout(timer)
+  }, [booting, showBootSplash])
 
   useEffect(() => {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
@@ -372,8 +387,12 @@ function App() {
             </div>
           )}
         </>
-      ) : (
-        <div className="loading">
+      ) : null}
+      {showBootSplash && (
+        <div
+          className={'loading loading-splash' + (booting ? '' : ' is-leaving')}
+          aria-hidden={!booting || undefined}
+        >
           <Brand />
         </div>
       )}
