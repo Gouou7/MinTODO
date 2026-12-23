@@ -39,26 +39,48 @@ export async function api<T = any>(
   method = 'GET',
   body?: unknown,
   uid?: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<T> {
-  const r = await fetch('/api' + path, {
-    method,
-    cache: 'no-store',
-    headers: {
-      'x-mintodo-protocol': String(SYNC_PROTOCOL),
-      'x-mintodo-auth': AUTH_VERSION,
-      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      ...(uid ? { 'x-mintodo-account': uid } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const json = await r.json()
-  if (!r.ok) {
-    if (r.status === 426) {
-      void navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {})
-    }
-    throw new ApiError(r.status, json.error || '请求失败')
+  const controller =
+    options?.timeoutMs !== undefined || options?.signal
+      ? new AbortController()
+      : undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const onAbort = () => controller?.abort(options?.signal?.reason)
+  if (controller && options?.signal) {
+    if (options.signal.aborted) controller.abort(options.signal.reason)
+    else options.signal.addEventListener('abort', onAbort, { once: true })
   }
-  return json as T
+  if (controller && options?.timeoutMs !== undefined) {
+    timer = setTimeout(() => {
+      controller.abort(new DOMException('Request timeout', 'TimeoutError'))
+    }, options.timeoutMs)
+  }
+  try {
+    const r = await fetch('/api' + path, {
+      method,
+      cache: 'no-store',
+      signal: controller?.signal,
+      headers: {
+        'x-mintodo-protocol': String(SYNC_PROTOCOL),
+        'x-mintodo-auth': AUTH_VERSION,
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(uid ? { 'x-mintodo-account': uid } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const json = await r.json()
+    if (!r.ok) {
+      if (r.status === 426) {
+        void navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {})
+      }
+      throw new ApiError(r.status, json.error || '请求失败')
+    }
+    return json as T
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    if (options?.signal) options.signal.removeEventListener('abort', onAbort)
+  }
 }
 type Pending = {
   mutation: Mutation
@@ -489,7 +511,7 @@ function syncPreferences(uid: string): Promise<void> {
   return task
 }
 
-export function useWorkspace(uid: string, onAuth: () => void) {
+export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true) {
   const [data, setData] = useState<Local>(),
     [error, setError] = useState(''),
     [offline, setOffline] = useState(!navigator.onLine)
@@ -498,6 +520,24 @@ export function useWorkspace(uid: string, onAuth: () => void) {
     const sub = liveQuery(() => db.accounts.get(uid)).subscribe((v) => {
       if (alive) setData(v)
     })
+    void ensurePersistentStorage()
+    return () => {
+      alive = false
+      sub.unsubscribe()
+    }
+  }, [uid])
+  useEffect(() => {
+    if (!syncEnabled) {
+      const updateOnline = () => setOffline(!navigator.onLine)
+      updateOnline()
+      window.addEventListener('online', updateOnline)
+      window.addEventListener('offline', updateOnline)
+      return () => {
+        window.removeEventListener('online', updateOnline)
+        window.removeEventListener('offline', updateOnline)
+      }
+    }
+    let alive = true
     const refresh = async () => {
       if (!alive) return
       setOffline(!navigator.onLine)
@@ -512,7 +552,6 @@ export function useWorkspace(uid: string, onAuth: () => void) {
         }
       }
     }
-    void ensurePersistentStorage()
     void refresh()
     let source: EventSource | null = null
     let sseConnected = false
@@ -564,7 +603,6 @@ export function useWorkspace(uid: string, onAuth: () => void) {
     window.addEventListener('focus', refresh)
     return () => {
       alive = false
-      sub.unsubscribe()
       source?.close()
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
@@ -572,7 +610,7 @@ export function useWorkspace(uid: string, onAuth: () => void) {
       window.removeEventListener('offline', refresh)
       window.removeEventListener('focus', refresh)
     }
-  }, [uid, onAuth])
+  }, [uid, onAuth, syncEnabled])
   return { data, error, offline }
 }
 export async function derivedSecret(username: string, password: string) {

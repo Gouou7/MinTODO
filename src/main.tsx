@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { AuthDestination, AuthState } from './Auth'
 const LazyAuth = lazy(() =>
@@ -19,6 +19,7 @@ import './style.css'
 const activeKey = 'mintodo.remembered'
 const accountsKey = 'mintodo.remembered.accounts'
 const REMEMBER_TTL = 90 * 86400000
+const STARTUP_AUTH_TIMEOUT_MS = 4000
 
 type StoredAccount = { user: User; until: number }
 
@@ -72,17 +73,28 @@ function remembered(): User | null {
   }
 }
 
+function initialLocalUser(): User | null {
+  const deepAccount = new URLSearchParams(location.search).get('account')
+  if (deepAccount) {
+    const matched = readStoredAccounts().find((a) => a.id === deepAccount)
+    if (matched) return matched
+  }
+  return remembered()
+}
+
 function App() {
   usePwaShell()
   useVisualViewport()
   const t = useT()
-  const [user, setUser] = useState<User | null>(null)
+  const [user, setUser] = useState<User | null>(() => initialLocalUser())
   const [state, setState] = useState<AuthState | null>(null)
+  const [authReady, setAuthReady] = useState(() => !navigator.onLine)
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'chooser'>('login')
   const [destination, setDestination] = useState<AuthDestination>()
-  const [offline, setOffline] = useState(false)
+  const [offline, setOffline] = useState(() => !navigator.onLine)
   const [failure, setFailure] = useState('')
   const [swWaiting, setSwWaiting] = useState<ServiceWorker | null>(null)
+  const startEpochRef = useRef(0)
 
   useEffect(() => {
     applyTheme(getTheme())
@@ -130,6 +142,7 @@ function App() {
       localStorage.removeItem(activeKey)
     }
     setUser(u)
+    setAuthReady(true)
     setDestination(afterLogin)
     setOffline(false)
     setState((prev) => {
@@ -166,34 +179,13 @@ function App() {
   }
 
   async function start() {
-    try {
-      const s = await api<AuthState>('/auth/state')
-      writeStoredAccounts(s.accounts)
-      setState(s)
-      setOffline(false)
-      setFailure('')
-      if (s.user) select(s.user, s.remembered)
-      else {
-        const deepAccount = new URLSearchParams(location.search).get('account')
-        const u = remembered()
-        const targetId =
-          (deepAccount && s.accounts.some((a) => a.id === deepAccount)
-            ? deepAccount
-            : null) ??
-          (u && s.accounts.some((a) => a.id === u.id) ? u.id : null)
-        if (targetId) {
-          const r = await api('/auth/resume', 'POST', { id: targetId })
-          select(r.user, true)
-        } else {
-          localStorage.removeItem(activeKey)
-          setAuthInitialMode(s.accounts.length > 0 ? 'chooser' : 'login')
-        }
-      }
-    } catch {
+    const epoch = ++startEpochRef.current
+    const fallbackOffline = () => {
+      if (startEpochRef.current !== epoch) return
       const localAccounts = readStoredAccounts()
-      const u = remembered()
+      const u = initialLocalUser()
       if (u) {
-        setUser(u)
+        setUser((current) => current ?? u)
         setOffline(true)
       } else {
         setFailure(t('无法连接服务器，请检查网络后重试。'))
@@ -210,6 +202,49 @@ function App() {
             accounts: localAccounts,
           },
       )
+      setAuthReady(true)
+    }
+    if (!navigator.onLine) {
+      fallbackOffline()
+      return
+    }
+    try {
+      const s = await api<AuthState>('/auth/state', 'GET', undefined, undefined, {
+        timeoutMs: STARTUP_AUTH_TIMEOUT_MS,
+      })
+      if (startEpochRef.current !== epoch) return
+      writeStoredAccounts(s.accounts)
+      setState(s)
+      setOffline(false)
+      setFailure('')
+      if (s.user) select(s.user, s.remembered)
+      else {
+        const deepAccount = new URLSearchParams(location.search).get('account')
+        const u = remembered()
+        const targetId =
+          (deepAccount && s.accounts.some((a) => a.id === deepAccount)
+            ? deepAccount
+            : null) ??
+          (u && s.accounts.some((a) => a.id === u.id) ? u.id : null)
+        if (targetId) {
+          const r = await api<{ user: User }>(
+            '/auth/resume',
+            'POST',
+            { id: targetId },
+            undefined,
+            { timeoutMs: STARTUP_AUTH_TIMEOUT_MS },
+          )
+          if (startEpochRef.current !== epoch) return
+          select(r.user, true)
+        } else {
+          localStorage.removeItem(activeKey)
+          setUser(null)
+          setAuthInitialMode(s.accounts.length > 0 ? 'chooser' : 'login')
+        }
+      }
+      setAuthReady(true)
+    } catch {
+      fallbackOffline()
     }
   }
 
@@ -218,7 +253,9 @@ function App() {
   }, [])
 
   const onAuth = useCallback(() => {
+    startEpochRef.current++
     setUser(null)
+    setAuthReady(true)
     localStorage.removeItem(activeKey)
     setAuthInitialMode('login')
     api<AuthState>('/auth/state')
@@ -230,6 +267,7 @@ function App() {
   }, [])
 
   const switchAccount = useCallback(async (account: User) => {
+    startEpochRef.current++
     try {
       const r = await api<{ user: User }>('/auth/resume', 'POST', {
         id: account.id,
@@ -252,6 +290,7 @@ function App() {
 
   async function leave(logout: boolean, targetMode?: 'login' | 'chooser') {
     if (!user) return
+    startEpochRef.current++
     const currentId = user.id
     if (logout) {
       try {
@@ -305,6 +344,7 @@ function App() {
           key={user.id}
           user={user}
           accounts={rememberedAccounts}
+          syncEnabled={authReady}
           onAuth={onAuth}
           onProfileChange={updateProfile}
           onSwitchAccount={switchAccount}

@@ -28,8 +28,20 @@ self.addEventListener('fetch', (event) => {
     return
   if (url.pathname === '/manifest.webmanifest')
     event.respondWith(
-      fetch(r).catch(() =>
-        caches.open(cacheName).then((c) => c.match('/manifest.webmanifest')),
+      caches.open(cacheName).then((c) =>
+        c.match('/manifest.webmanifest').then((cached) => {
+          const update = fetch(r)
+            .then((res) => {
+              if (res.ok) void c.put('/manifest.webmanifest', res.clone())
+              return res
+            })
+            .catch(() => cached)
+          if (cached) {
+            event.waitUntil(update)
+            return cached
+          }
+          return update
+        }),
       ),
     )
   else if (r.mode === 'navigate')

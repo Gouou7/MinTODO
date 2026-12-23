@@ -231,6 +231,7 @@ function isEditableElement(el: HTMLElement | null) {
 export function WorkspaceView({
   user,
   accounts,
+  syncEnabled = true,
   onAuth,
   onProfileChange,
   onSwitchAccount,
@@ -239,6 +240,7 @@ export function WorkspaceView({
 }: {
   user: User
   accounts: User[]
+  syncEnabled?: boolean
   onAuth: () => void
   onProfileChange: (user: User) => void
   onSwitchAccount: (account: User) => Promise<void>
@@ -246,7 +248,7 @@ export function WorkspaceView({
   leave: (logout: boolean) => Promise<void>
 }) {
   const { locale, t } = useLanguage()
-  const { data, error, offline } = useWorkspace(user.id, onAuth)
+  const { data, error, offline } = useWorkspace(user.id, onAuth, syncEnabled)
   const preferences = effectivePreferences(data)
   const [displayPrefs, setDisplayPrefs] = useState(() => ({
     density: readLocalPreference('density', 'standard'),
