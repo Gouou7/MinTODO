@@ -1159,6 +1159,9 @@
    Workspace 3-Column Color-Block Shell
    =========================== */
 .workspace {
+  --view-toolbar-height: 56px;
+  --canvas-bottom-gap: 12px;
+  --canvas-radius: 16px;
   --task-row-size: max(var(--task-row-height, 44px), var(--task-row-min-height, 0px));
   --task-indent-base: 8px;
   --task-indent-step: 20px;
@@ -1215,7 +1218,7 @@
 }
 .pane-resize-handle {
   position: absolute;
-  inset-block: 0;
+  inset-block: var(--view-toolbar-height) var(--canvas-bottom-gap);
   z-index: 7;
   width: 12px;
   cursor: col-resize;
@@ -1227,7 +1230,7 @@
 .pane-resize-handle::before {
   content: '';
   position: absolute;
-  inset-block: 0;
+  inset-block: var(--canvas-radius);
   width: 2px;
   border-radius: 2px;
   background: var(--accent);
@@ -1605,7 +1608,7 @@
   min-width: 0;
   min-height: 0;
   height: var(--app-height);
-  padding: 0 8px 12px 0;
+  padding: 0 8px var(--canvas-bottom-gap) 0;
   background: var(--chrome);
   position: relative;
   overflow: hidden;
@@ -1617,7 +1620,7 @@
 .view-toolbar {
   container-type: inline-size;
   flex: none;
-  height: 56px;
+  height: var(--view-toolbar-height);
   display: flex;
   align-items: center;
   padding: 0 10px;
@@ -1715,7 +1718,7 @@
 
 /* Inset L0 Task Canvas */
 .canvas-scroll-area {
-  border-radius: 16px;
+  border-radius: var(--canvas-radius);
   overflow: hidden;
 }
 .canvas-surface {
