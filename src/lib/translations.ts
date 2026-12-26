@@ -439,6 +439,8 @@ const EN: Record<string, string> = {
   '切换账号': 'Switch account',
   '登录其他账号': 'Sign in with another account',
   '当前账号': 'Current account',
+  '添加事项到 {name}': 'Add task to {name}',
+  '{done}/{total} 已完成': '{done}/{total} done',
 }
 
 // Traditional Chinese phrase overrides (applied before char-level SC->TC)

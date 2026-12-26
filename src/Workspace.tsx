@@ -1499,11 +1499,19 @@ export function WorkspaceView({
   const insideTarget = dragPreview?.target?.destination.kind === 'inside' ? dragPreview.target.destination.id : null
   const dropLine = dragPreview?.target?.line
 
-  function foldableGroup(id: string, title: string, items: React.ReactNode) {
+  function sectionStats(tasks: Task[]) {
+    let done = 0
+    for (const task of tasks) {
+      if (stats.get(task.id)?.complete) done++
+    }
+    return { total: tasks.length, done }
+  }
+
+  function foldableGroup(id: string, title: string, items: React.ReactNode, count?: number, doneCount?: number) {
     const closed = groupClosed(id)
     const group = w[id]
     const section = group?.kind === 'section' ? group : null
-    return <section className="task-section" data-task-group={group?.id}
+    return <section className={'task-section' + (closed ? ' is-collapsed' : '')} data-task-group={group?.id}
       data-drop-inside={insideTarget === id ? '' : undefined} key={id}>
       <header data-drop-task={group?.id} data-sort-section={section?.id}
         data-drag-origin={dragPreview?.source.id === section?.id && !!section ? '' : undefined}
@@ -1512,11 +1520,29 @@ export function WorkspaceView({
           startTouchLongPress({ kind: 'section', id: section.id }, e, section)
           drag.start(section, e)
         } : undefined}>
-        <h2><button className="group-toggle" data-drag-surface={section ? '' : undefined}
-          aria-expanded={!closed} onClick={() => setGroupClosed(id, !closed)}>
-          <ChevronRight className={closed ? '' : 'turned'} />{title}
-        </button></h2></header>
-      <Collapsible open={!closed}>{items}</Collapsible>
+        <h2>
+          <button type="button" className="group-toggle" data-drag-surface={section ? '' : undefined}
+            aria-expanded={!closed} onClick={() => setGroupClosed(id, !closed)}>
+            <span className="group-toggle-main">
+              <span className="group-fold-box" aria-hidden="true">
+                <ChevronRight className={closed ? '' : 'turned'} />
+              </span>
+              <span className="group-title">{title}</span>
+              {count !== undefined && <small className="section-count" aria-hidden="true">{count}</small>}
+            </span>
+            {closed && count !== undefined && count > 0 && doneCount !== undefined && (
+              <span className="section-collapsed-summary" aria-hidden="true">
+                {t('{done}/{total} 已完成', { done: doneCount, total: count })}
+              </span>
+            )}
+          </button>
+        </h2>
+      </header>
+      <Collapsible open={!closed}>
+        <div className="section-rule" aria-hidden="true" />
+        {items}
+        <div className="section-end-pad" aria-hidden="true" />
+      </Collapsible>
     </section>
   }
   const markedVisibleTasks = visible.filter(t => marked.has(t.id))
@@ -2138,10 +2164,12 @@ export function WorkspaceView({
               if (e.target !== draftInputRef.current) e.preventDefault()
             }}
           >
-            <span className="progress-ring draft-ring" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="20" height="20">
-                <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
-              </svg>
+            <span className="task-lead-slot">
+              <span className="progress-ring draft-ring" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20">
+                  <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
+                </svg>
+              </span>
             </span>
             <input
               ref={draftInputRef}
@@ -2245,6 +2273,23 @@ export function WorkspaceView({
               drag.start(t, e)
             }}
           >
+            {!flat && subs.length > 0 && (
+              <button
+                type="button"
+                className={'disclosure task-fold-btn' + (isOpen ? ' is-open' : '')}
+                aria-label={(isOpen ? '折叠' : '展开') + ' ' + t.title}
+                aria-expanded={isOpen}
+                data-no-drag
+                onClick={(e) => {
+                  e.stopPropagation()
+                  changeCollapsed([t.id], isOpen)
+                }}
+              >
+                <span className="task-fold-box" aria-hidden="true">
+                  <ChevronRight />
+                </span>
+              </button>
+            )}
             <span className={'task-lead-slot' + (multiSelect ? ' is-multi' : '')}>
               <Ring
                 percent={p.percent}
@@ -2333,21 +2378,12 @@ export function WorkspaceView({
               onClick={() => actionFor('date', [t])}>{relativeDue(t, localZone, now)}</button>}
             <div className="row-actions">
               {children(w, t.id).length > 0 && (
-                <span className="count-pill" title={p.done + '/' + p.total}>
+                <span
+                  className={'count-pill' + (!flat && subs.length > 0 && isOpen ? ' is-open' : '')}
+                  title={p.done + '/' + p.total}
+                >
                   {p.done}/{p.total}
                 </span>
-              )}
-              {!flat && subs.length > 0 && (
-                <button
-                  className={'disclosure' + (isOpen ? ' is-open' : '')}
-                  aria-label={(isOpen ? '折叠' : '展开') + ' ' + t.title}
-                  aria-expanded={isOpen}
-                  onClick={() =>
-                    changeCollapsed([t.id], isOpen)
-                  }
-                >
-                  <ChevronRight />
-                </button>
               )}
             </div>
           </div>
@@ -2356,8 +2392,13 @@ export function WorkspaceView({
               open={isOpen || hasChildDraft}
               skipAnimation={subs.length > 50}
             >
-              {renderSiblings(subs, depth + 1)}
-              {hasChildDraft && !draft?.afterId && renderDraftRow(depth + 1)}
+              <div
+                className="task-children"
+                style={{ '--guide-depth': Math.min(depth, 5) } as CSSProperties}
+              >
+                {renderSiblings(subs, depth + 1)}
+                {hasChildDraft && !draft?.afterId && renderDraftRow(depth + 1)}
+              </div>
             </Collapsible>
           )}
         </div>
@@ -2956,7 +2997,8 @@ export function WorkspaceView({
               {smartGroups[view] ? smartGroups[view].map(group => {
                 const rows = visible.filter(t => smartGroup(view, t, stats.get(t.id)!.complete,
                   data?.completionTimes?.[t.id], currentRetained.has(t.id), localZone, now) === group)
-                return rows.length > 0 && foldableGroup(group, group, rows.map(t => renderTask(t)))
+                const s = sectionStats(rows)
+                return rows.length > 0 && foldableGroup(group, group, rows.map(t => renderTask(t)), s.total, s.done)
               }) : visible.map(t => renderTask(t))}
               {draft && renderDraftRow()}
             </>
@@ -2964,6 +3006,7 @@ export function WorkspaceView({
             <>{lists.map(list => {
               const listTasks = visible.filter(t => t.listId === list.id && !t.parentId)
               if (!listTasks.length && draft?.listId !== list.id) return null
+              const ls = sectionStats(listTasks)
               return foldableGroup(list.id, list.title, <>
                 {renderSiblings(listTasks.filter(t => !t.sectionId))}
                 {rootDraftHere(list.id, null) && renderDraftRow()}
@@ -2971,12 +3014,13 @@ export function WorkspaceView({
                   .map(section => {
                     const rows = listTasks.filter(t => t.sectionId === section.id)
                     const hasDraft = rootDraftHere(list.id, section.id)
+                    const ss = sectionStats(rows)
                     return (rows.length > 0 || hasDraft) && foldableGroup(section.id, section.title, <>
                       {renderSiblings(rows)}
                       {hasDraft && renderDraftRow()}
-                    </>)
+                    </>, ss.total, ss.done)
                   })}
-              </>)
+              </>, ls.total, ls.done)
             })}</>
           ) : (
             (visible.some(t => !t.parentId && t.sectionId === null) || (!!selected && rootDraftHere(selected.id, null))
@@ -2991,14 +3035,16 @@ export function WorkspaceView({
               )
               const hasDraftHere = !!selected && rootDraftHere(selected.id, secId)
               if (!section && !roots.length && !hasDraftHere) return null
+              const { total: rootCount, done: doneCount } = sectionStats(roots)
+              const isEmptySection = rootCount === 0 && !hasDraftHere
               return (
                 <section
-                  className="task-section"
+                  className={'task-section' + (closed ? ' is-collapsed' : '')}
                   data-task-group={secId ?? ''}
                   data-drop-inside={insideTarget && insideTarget === (section?.id ?? selected?.id) ? '' : undefined}
                   key={section?.id ?? 'unsectioned'}
                 >
-                  {(section || roots.length > 0 || hasDraftHere) && (
+                  {(section || rootCount > 0 || hasDraftHere) && (
                     <header data-drop-task={section?.id ?? selected?.id}
                       data-sort-section={section?.id}
                       data-drag-origin={section && dragPreview?.source.id === section.id ? '' : undefined}
@@ -3008,27 +3054,47 @@ export function WorkspaceView({
                         drag.start(section, e)
                       } : undefined}>
                       <h2>
-                        <button className="group-toggle" data-drag-surface={section ? '' : undefined}
+                        <button type="button" className="group-toggle" data-drag-surface={section ? '' : undefined}
                           aria-expanded={!closed}
-                          onClick={() => setGroupClosed(groupId, !closed)}><ChevronRight className={closed ? '' : 'turned'} />
-                          {section?.title ?? '事项'}
+                          onClick={() => setGroupClosed(groupId, !closed)}>
+                          <span className="group-toggle-main">
+                            <span className="group-fold-box" aria-hidden="true">
+                              <ChevronRight className={closed ? '' : 'turned'} />
+                            </span>
+                            <span className="group-title">{section?.title ?? '事项'}</span>
+                            <small className="section-count" aria-hidden="true">{rootCount}</small>
+                          </span>
+                          {closed && rootCount > 0 && (
+                            <span className="section-collapsed-summary" aria-hidden="true">
+                              {t('{done}/{total} 已完成', { done: doneCount, total: rootCount })}
+                            </span>
+                          )}
                         </button>
-                        <small>{roots.length}</small>
                       </h2>
                     </header>
                   )}
                   <Collapsible open={!closed}>
+                    {(section || rootCount > 0 || hasDraftHere) && (
+                      <div className="section-rule" aria-hidden="true" />
+                    )}
                     {renderSiblings(roots)}
                     {hasDraftHere && renderDraftRow(0)}
                     {section && view !== 'done' && (
                       <div
-                        className="section-blank-add"
+                        className={'section-blank-add' + (isEmptySection ? ' is-empty' : '')}
                         data-blank-add={section.id}
                         onMouseDown={(e) => {
                           if (draft && e.target === e.currentTarget) e.preventDefault()
                         }}
                         onClick={e => addFromBlank(e, section.id)}
-                      />
+                      >
+                        {isEmptySection && (
+                          <span className="section-empty-prompt" aria-hidden="true">
+                            <span className="section-empty-plus"><Plus /></span>
+                            <span>{t('添加事项到 {name}', { name: section.title })}</span>
+                          </span>
+                        )}
+                      </div>
                     )}
                   </Collapsible>
                 </section>
