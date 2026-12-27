@@ -187,6 +187,33 @@ try {
   await expect(
     p.getByRole('button', { name: '离线新增', exact: true }),
   ).toBeVisible()
+  // Attach a long screenshot to the offline task and reopen before uploading.
+  const screenshot = await p.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1024
+    canvas.height = 4400
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.font = '16px sans-serif'
+    for (let y = 24; y < 4400; y += 24) {
+      ctx.fillStyle = '#16293d'
+      ctx.fillText(`MinTODO attachment test · record ${String(y).padStart(4, '0')}`, 24, y)
+    }
+    return canvas.toDataURL('image/png').split(',')[1]
+  })
+  await p.getByRole('button', { name: '离线新增', exact: true }).click()
+  await p.locator('.task-attachments input[type=file]').setInputFiles({
+    name: 'long-screenshot.png', mimeType: 'image/png', buffer: Buffer.from(screenshot, 'base64'),
+  })
+  await expect(p.getByText('待上传', { exact: true })).toBeVisible()
+  await p.reload()
+  await expect(p.getByRole('heading', { name: '收件箱', exact: true })).toBeVisible()
+  if (!await p.getByRole('button', { name: '打开图片 1' }).isVisible())
+    await p.getByRole('button', { name: '离线新增', exact: true }).click()
+  await expect(p.getByRole('button', { name: '打开图片 1' })).toBeVisible()
+  await expect(p.getByText('待上传', { exact: true })).toBeVisible()
+  await p.getByRole('button', { name: '关闭详情', exact: true }).click()
   await change('edit', root, { title: '远程旅行计划' })
   await context.setOffline(false)
   await expect(p.getByRole('alert').getByText('同步冲突', { exact: true })).toBeVisible({
@@ -204,6 +231,32 @@ try {
     (await invoke(ro, 'search_tasks', { text: '离线新增' })).total,
     1,
   )
+  const offlineTask = (await invoke(ro, 'search_tasks', { text: '离线新增' })).tasks[0]
+  assert.equal(offlineTask.imageCount, 1)
+  await p.getByRole('button', { name: '离线新增', exact: true }).click()
+  await p.getByRole('button', { name: '打开图片 1' }).click()
+  const preview = p.getByRole('dialog', { name: '图片附件' })
+  await expect(preview).toBeVisible()
+  await expect.poll(() => preview.locator('img').evaluate(image => image.naturalWidth)).toBe(1024)
+  assert.equal(await preview.locator('img').evaluate(image => image.naturalHeight), 4400)
+  await preview.getByRole('button', { name: '实际大小' }).click()
+  assert.ok(await verticalScrollRange(preview.locator('.task-image-viewport')) > 1000)
+  await preview.getByRole('button', { name: '关闭', exact: true }).click()
+  await p.getByRole('button', { name: '关闭详情', exact: true }).click()
+  await p.getByRole('button', { name: '打开设置' }).click()
+  const exportWait = p.waitForEvent('download')
+  await p.getByRole('button', { name: '导出 ZIP', exact: true }).click()
+  const zipBackup = await exportWait
+  assert.match(zipBackup.suggestedFilename(), /^mintodo-.*\.zip$/)
+  const zipPath = join(temp, 'mintodo-browser-test.zip')
+  await zipBackup.saveAs(zipPath)
+  await zipBackup.delete()
+  await p.locator('input[accept=".zip,.json,application/zip,application/json"]').setInputFiles(zipPath)
+  const importPreview = p.getByRole('dialog', { name: '导入备份', exact: true })
+  await expect(importPreview).toBeVisible()
+  await expect(importPreview).toContainText('mintodo-browser-test.zip')
+  await importPreview.getByRole('button', { name: '取消', exact: true }).click()
+  await p.getByRole('button', { name: '关闭', exact: true }).click()
   // Persistence across a second browser session, including the current half-complete group.
   const mobile = await browser.newContext({
     viewport: { width: 375, height: 812 },
@@ -796,7 +849,7 @@ try {
   }
   assert.deepEqual(errors, [])
   console.log(
-    'PASS: account bootstrap, real read/write MCP, group undo, offline reload and conflict resolution, mobile lists and sections, scheduled reminders, notification deep links, token revocation, passkeys, TOTP, and account recovery',
+    'PASS: account bootstrap, real read/write MCP, group undo, offline reload, image attachment and ZIP backup, conflict resolution, mobile lists and sections, scheduled reminders, notification deep links, token revocation, passkeys, TOTP, and account recovery',
   )
 } finally {
   for (const client of clients.reverse()) await client.close().catch(() => {})

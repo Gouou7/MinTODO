@@ -1,4 +1,6 @@
-import { AUTH_VERSION } from '../shared/security'
+import { api, ApiError } from './lib/api'
+import { clearAttachments, flushAttachments, pendingAttachments, trackAttachmentAccount } from './attachment-cache'
+export { api, ApiError } from './lib/api'
 import Dexie, { liveQuery } from 'dexie'
 import type { Table } from 'dexie'
 import { useEffect, useState } from 'react'
@@ -8,7 +10,6 @@ import {
   validateWorkspace,
   DomainError,
   equal,
-  SYNC_PROTOCOL,
 } from '../shared/model.ts'
 import { completionDelta, type CompletionDelta, type CompletionTimes } from '../shared/completions.ts'
 import { applyPreference, defaultPreferences, type PreferenceChange, type Preferences } from '../shared/preferences.ts'
@@ -26,61 +27,6 @@ export type User = {
   displayName?: string
   avatar?: string | null
   role: string
-}
-export class ApiError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-export async function api<T = any>(
-  path: string,
-  method = 'GET',
-  body?: unknown,
-  uid?: string,
-  options?: { timeoutMs?: number; signal?: AbortSignal },
-): Promise<T> {
-  const controller =
-    options?.timeoutMs !== undefined || options?.signal
-      ? new AbortController()
-      : undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const onAbort = () => controller?.abort(options?.signal?.reason)
-  if (controller && options?.signal) {
-    if (options.signal.aborted) controller.abort(options.signal.reason)
-    else options.signal.addEventListener('abort', onAbort, { once: true })
-  }
-  if (controller && options?.timeoutMs !== undefined) {
-    timer = setTimeout(() => {
-      controller.abort(new DOMException('Request timeout', 'TimeoutError'))
-    }, options.timeoutMs)
-  }
-  try {
-    const r = await fetch('/api' + path, {
-      method,
-      cache: 'no-store',
-      signal: controller?.signal,
-      headers: {
-        'x-mintodo-protocol': String(SYNC_PROTOCOL),
-        'x-mintodo-auth': AUTH_VERSION,
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-        ...(uid ? { 'x-mintodo-account': uid } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-    const json = await r.json()
-    if (!r.ok) {
-      if (r.status === 426) {
-        void navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {})
-      }
-      throw new ApiError(r.status, json.error || '请求失败')
-    }
-    return json as T
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-    if (options?.signal) options.signal.removeEventListener('abort', onAbort)
-  }
 }
 type Pending = {
   mutation: Mutation
@@ -217,7 +163,10 @@ export function undoLast(row: Local) {
       target: row.undo.op,
     })
 }
-export const forgetCache = (uid: string) => db.accounts.delete(uid)
+export async function forgetCache(uid: string) {
+  await clearAttachments(uid)
+  await db.accounts.delete(uid)
+}
 export async function localBackupState(uid: string): Promise<{
   pending: number
   conflict: boolean
@@ -225,10 +174,10 @@ export async function localBackupState(uid: string): Promise<{
   customListCount: number
   snapshot: BackupPayload | null
 }> {
-  const row = await db.accounts.get(uid)
+  const [row, imagesPending] = await Promise.all([db.accounts.get(uid), pendingAttachments(uid)])
   if (!row || !row.initialized) {
     return {
-      pending: (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0),
+      pending: (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0) + imagesPending,
       conflict: Boolean(row?.conflict),
       taskCount: 0,
       customListCount: 0,
@@ -242,7 +191,7 @@ export async function localBackupState(uid: string): Promise<{
     else if (entity.kind === 'list' && !entity.inbox) customListCount++
   }
   return {
-    pending: row.queue.length + (row.preferenceQueue?.length ?? 0),
+    pending: row.queue.length + (row.preferenceQueue?.length ?? 0) + imagesPending,
     conflict: Boolean(row.conflict),
     taskCount,
     customListCount,
@@ -259,6 +208,7 @@ export async function syncAll(uid: string) {
 }
 export async function refreshAfterImport(uid: string, mode: ImportMode) {
   if (mode === 'replace') {
+    await clearAttachments(uid)
     await write(uid, (row) => {
       row.queue = []
       row.preferenceQueue = []
@@ -271,15 +221,15 @@ export async function refreshAfterImport(uid: string, mode: ImportMode) {
   await syncAll(uid)
 }
 export async function pendingCount(uid: string) {
-  const row = await db.accounts.get(uid)
-  return (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0)
+  const [row, imagesPending] = await Promise.all([db.accounts.get(uid), pendingAttachments(uid)])
+  return (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0) + imagesPending
 }
 export async function pendingCounts(uids: string[]): Promise<Record<string, number>> {
   const rows = await db.accounts.bulkGet(uids)
   const out: Record<string, number> = {}
   for (let i = 0; i < uids.length; i++) {
     const row = rows[i]
-    out[uids[i]] = (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0)
+    out[uids[i]] = (row?.queue.length ?? 0) + (row?.preferenceQueue?.length ?? 0) + await pendingAttachments(uids[i])
   }
   return out
 }
@@ -328,6 +278,11 @@ async function pull(uid: string) {
   })
 }
 const running = new Map<string, Promise<void>>()
+export async function syncNewAttachments(uid: string) {
+  await running.get(uid)?.catch(() => {})
+  await sync(uid)
+}
+
 export function sync(uid: string): Promise<void> {
   const active = running.get(uid)
   if (active) return active
@@ -360,9 +315,14 @@ export function sync(uid: string): Promise<void> {
     }
   }
   const task = (async () => {
+    const syncAccount = async () => {
+      await work()
+      const row = await db.accounts.get(uid)
+      if (row && navigator.onLine) await flushAttachments(uid, row.confirmed, !row.conflict && row.queue.length === 0)
+    }
     if (navigator.locks)
-      await navigator.locks.request('mintodo-sync-' + uid, work)
-    else await work()
+      await navigator.locks.request('mintodo-sync-' + uid, syncAccount)
+    else await syncAccount()
   })().finally(() => running.delete(uid))
   running.set(uid, task)
   return task
@@ -514,16 +474,22 @@ function syncPreferences(uid: string): Promise<void> {
 export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true) {
   const [data, setData] = useState<Local>(),
     [error, setError] = useState(''),
+    [imagesPending, setImagesPending] = useState(0),
     [offline, setOffline] = useState(!navigator.onLine)
   useEffect(() => {
     let alive = true
     const sub = liveQuery(() => db.accounts.get(uid)).subscribe((v) => {
       if (alive) setData(v)
     })
+    const imageSub = liveQuery(() => pendingAttachments(uid)).subscribe({
+      next: count => { if (alive) setImagesPending(count) },
+      error: () => {},
+    })
     void ensurePersistentStorage()
     return () => {
       alive = false
       sub.unsubscribe()
+      imageSub.unsubscribe()
     }
   }, [uid])
   useEffect(() => {
@@ -538,6 +504,7 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
       }
     }
     let alive = true
+    const untrackAttachments = trackAttachmentAccount(uid)
     const refresh = async () => {
       if (!alive) return
       setOffline(!navigator.onLine)
@@ -603,6 +570,7 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
     window.addEventListener('focus', refresh)
     return () => {
       alive = false
+      untrackAttachments()
       source?.close()
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
@@ -611,7 +579,7 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
       window.removeEventListener('focus', refresh)
     }
   }, [uid, onAuth, syncEnabled])
-  return { data, error, offline }
+  return { data, error, offline, imagesPending }
 }
 export async function derivedSecret(username: string, password: string) {
   const enc = new TextEncoder(),

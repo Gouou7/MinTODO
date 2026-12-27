@@ -49,6 +49,7 @@ docker compose up -d
 - 保留原始 `Host` 头（例如 Nginx 的 `proxy_set_header Host $http_host;`）并清空客户端伪造的 `X-Forwarded-Host`
 - 将 `X-Forwarded-Proto` 设置为 `https`（例如 `proxy_set_header X-Forwarded-Proto $scheme;`）
 - 为实时同步 SSE 端点 `/api/events` 关闭代理缓冲（`proxy_buffering off;`）并延长读超时
+- 若代理限制请求体大小，将 `/api/account/import-zip` 的上限设为 96 MiB。示例配置已为备份导入单独设置上限。
 
 > [!NOTE]
 > 通过反代后的 HTTPS 域名访问应用时，「设置 → 应用连接」会自动显示对应的公网 MCP 地址（`https://<你的域名>/mcp`）。

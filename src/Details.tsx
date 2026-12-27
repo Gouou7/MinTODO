@@ -24,6 +24,7 @@ import {
 } from '../shared/model'
 import { extractTrailingTags, formatTags, parseTagField, reschedule } from './lib/taskInput'
 import type { Input, Priority, Task, Workspace, Fields } from '../shared/model'
+import { TaskAttachments } from './components/TaskAttachments'
 import { NotesField } from './components/NotesField'
 import { Button } from './components/ui/button'
 import { Ring, localZone } from './components/Common'
@@ -81,6 +82,7 @@ export type Target = {
   due?: string | null
 }
 type DetailsProps = {
+  accountId?: string
   notice: string
   w: Workspace
   target: Target
@@ -110,6 +112,7 @@ export default function Details(props: DetailsProps) {
   )
 }
 function DetailsBody({
+  accountId,
   w,
   target,
   dispatch,
@@ -539,13 +542,17 @@ function DetailsBody({
             </div>
           )}
 
-          <label>备注
-            <NotesField
-              value={form.notes}
-              onChange={(notes) => update({ notes })}
-              onBlur={handleFieldBlur}
-            />
-          </label>
+          {accountId && existing?.kind === 'task' ? (
+            <TaskAttachments uid={accountId} taskId={existing.id} offline={Boolean(offline)}>
+              <label>备注
+                <NotesField value={form.notes} onChange={(notes) => update({ notes })} onBlur={handleFieldBlur} />
+              </label>
+            </TaskAttachments>
+          ) : (
+            <label>备注
+              <NotesField value={form.notes} onChange={(notes) => update({ notes })} onBlur={handleFieldBlur} />
+            </label>
+          )}
         </div>
 
       {existing && (

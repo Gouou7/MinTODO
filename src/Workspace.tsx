@@ -248,7 +248,7 @@ export function WorkspaceView({
   leave: (logout: boolean) => Promise<void>
 }) {
   const { locale, t } = useLanguage()
-  const { data, error, offline } = useWorkspace(user.id, onAuth, syncEnabled)
+  const { data, error, offline, imagesPending } = useWorkspace(user.id, onAuth, syncEnabled)
   const preferences = effectivePreferences(data)
   const [displayPrefs, setDisplayPrefs] = useState(() => ({
     density: readLocalPreference('density', 'standard'),
@@ -2505,7 +2505,7 @@ export function WorkspaceView({
       navigation.back(undefined, expectedDepth)
     },
   })
-  const pendingCount = (data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0)
+  const pendingCount = (data?.queue.length ?? 0) + (data?.preferenceQueue?.length ?? 0) + imagesPending
   const hasUnsavedChanges = pendingCount > 0 || Boolean(draft?.title.trim())
 
   useEffect(() => {
@@ -3416,6 +3416,7 @@ export function WorkspaceView({
       )}
       {detailActive && detail && (
         <Details
+          accountId={user.id}
           w={w}
           target={detail}
           dispatch={dispatch}

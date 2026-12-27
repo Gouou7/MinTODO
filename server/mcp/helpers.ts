@@ -1,3 +1,4 @@
+import { attachmentCounts } from '../attachments.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { Temporal } from '@js-temporal/polyfill'
 import { v5 } from 'uuid'
@@ -269,7 +270,11 @@ export function buildAgenda(
       totalTaskCount: e.totalTaskCount,
     }))
 
-  const format = (task: Task) => describeForRead(w, task, detail, includeNotes)
+  const counts = attachmentCounts(db, uid)
+  const format = (task: Task) => ({
+    ...describeForRead(w, task, detail, includeNotes),
+    ...(counts.has(task.id) ? { imageCount: counts.get(task.id) } : {}),
+  })
   return {
     zone,
     today: now,

@@ -325,6 +325,7 @@ export function mergeBackupIntoWorkspace(
   workspace: Workspace
   preferences: Preferences
   addedCompletionTimes: Record<string, string>
+  taskMap: Map<string, string>
   stats: ImportStats
 } {
   const nextWorkspace: Workspace = { ...currentWorkspace }
@@ -544,6 +545,7 @@ export function mergeBackupIntoWorkspace(
     workspace: nextWorkspace,
     preferences: nextPrefs,
     addedCompletionTimes,
+    taskMap,
     stats: {
       lists: addedLists,
       sections: addedSections,

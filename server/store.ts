@@ -25,7 +25,9 @@ import {
   type ImportStats,
 } from '../shared/backup.ts'
 
-const schemaVersion = 13
+import { checkAttachmentQuota, insertAttachment, type AttachmentFile } from './attachments.ts'
+
+const schemaVersion = 14
 
 export function openStore(
   file: string,
@@ -217,6 +219,23 @@ export function openStore(
     atomic(db, () => db.exec(`
       ALTER TABLE account_passkeys ADD COLUMN last_used_at INTEGER;
       PRAGMA user_version=13;
+    `))
+  }
+  if (version < 14) {
+    atomic(db, () => db.exec(`
+      CREATE TABLE IF NOT EXISTS attachments (
+        uid TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+        task TEXT NOT NULL,
+        id TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        data BLOB NOT NULL,
+        created TEXT NOT NULL,
+        deleted_op TEXT,
+        PRIMARY KEY(uid,id)
+      );
+      CREATE INDEX IF NOT EXISTS attachments_task ON attachments(uid,task,created,id);
+      CREATE INDEX IF NOT EXISTS attachments_trash ON attachments(uid,deleted_op) WHERE deleted_op IS NOT NULL;
+      PRAGMA user_version=14;
     `))
   }
   log?.info({ module: 'store', file, schema: schemaVersion }, 'database ready')
@@ -556,9 +575,21 @@ export function mutate(db: DB, uid: string, m: Mutation, result?: RevisionResult
       JSON.stringify(completion.before),
     )
     const retention = preferences(db, uid).trashRetention ?? '30d'
-    if (restoresDeleted) db.prepare('DELETE FROM trash WHERE uid=? AND op=?').run(uid, m.command.target!)
-    if (retention !== 'off' && m.command.action !== 'undo' && changes.some(d => d.before && !d.after))
+    if (restoresDeleted) {
+      const restore = db.prepare('UPDATE attachments SET deleted_op=NULL WHERE uid=? AND task=? AND deleted_op=?')
+      for (const d of changes) if (!d.before && d.after?.kind === 'task')
+        restore.run(uid, d.id, m.command.target!)
+      db.prepare('DELETE FROM trash WHERE uid=? AND op=?').run(uid, m.command.target!)
+    }
+    const goesToTrash = retention !== 'off' && m.command.action !== 'undo' && changes.some(d => d.before && !d.after)
+    if (goesToTrash)
       db.prepare('INSERT INTO trash VALUES(?,?,?)').run(uid, m.opId, now)
+    if (removed.size) {
+      const remove = db.prepare(goesToTrash
+        ? 'UPDATE attachments SET deleted_op=? WHERE uid=? AND task=? AND deleted_op IS NULL'
+        : 'DELETE FROM attachments WHERE uid=? AND task=? AND deleted_op IS NULL')
+      for (const id of removed) remove.run(...(goesToTrash ? [m.opId, uid, id] : [uid, id]))
+    }
     cleanupTrash(db, uid, retention)
     const nextCursor = rev + 1
     if (nextCursor > 500 && nextCursor % 50 === 0) {
@@ -589,20 +620,27 @@ export function mutateAndNotify(db: DB, uid: string, m: Mutation, response?: Rev
 export function importBackup(
   db: DB,
   uid: string,
-  input: { opId: string; mode: ImportMode; data: unknown },
+  input: { opId: string; mode: ImportMode; data: unknown; attachments?: readonly AttachmentFile[] },
 ): { ok: true; cursor: number; stats: ImportStats } {
   const backup = parseAndNormalizeBackup(input.data)
-  const signature = createHash('sha256')
-    .update(JSON.stringify({ mode: input.mode, backup }))
-    .digest('hex')
+  const hash = createHash('sha256').update(JSON.stringify({ mode: input.mode, backup }))
+  for (const { data, ...metadata } of input.attachments ?? []) {
+    hash.update(JSON.stringify(metadata)).update(data)
+  }
+  const signature = hash.digest('hex')
   const summary = summarizeBackup(backup)
 
   const result = atomic(db, () => {
     const saved = receipt(db, uid, input.opId)
     if (saved) {
-      if (saved.request !== signature) {
-        throw new DomainError('操作标识已被使用', 409)
+      const prefix = `backup:${signature}:`
+      if (String(saved.request).startsWith(prefix)) {
+        const stats = JSON.parse(String(saved.request).slice(prefix.length)) as ImportStats
+        return { ok: true as const, cursor: Number(saved.seq), stats }
       }
+      // Older JSON import receipts stored only the signature.
+      if (saved.request !== signature)
+        throw new DomainError('操作标识已被使用', 409)
       return {
         ok: true as const,
         cursor: Number(saved.seq),
@@ -634,11 +672,13 @@ export function importBackup(
     let nextWorkspace: Workspace
     let nextPrefs: Preferences
     let stats: ImportStats
+    let taskMap: Map<string, string> | undefined
 
     if (input.mode === 'replace') {
       nextWorkspace = backup.workspace
       nextPrefs = backup.preferences
 
+      db.prepare('DELETE FROM attachments WHERE uid=?').run(uid)
       db.prepare('DELETE FROM objects WHERE uid=?').run(uid)
       for (const [id, entity] of Object.entries(nextWorkspace)) {
         insertObject.run(uid, id, JSON.stringify(entity))
@@ -681,6 +721,7 @@ export function importBackup(
       const currentP = preferences(db, uid)
       const merged = mergeBackupIntoWorkspace(currentW, currentP, backup, input.opId)
       nextWorkspace = merged.workspace
+      taskMap = merged.taskMap
       nextPrefs = merged.preferences
       stats = merged.stats
 
@@ -709,6 +750,20 @@ export function importBackup(
       )
     }
 
+    if (input.attachments?.length) {
+      checkAttachmentQuota(db, uid, input.attachments)
+      for (const file of input.attachments) {
+        const taskId = taskMap ? taskMap.get(file.taskId) : file.taskId
+        if (!taskId || nextWorkspace[taskId]?.kind !== 'task')
+          throw new DomainError('备份中的图片关联不正确')
+        insertAttachment(db, uid, {
+          ...file,
+          taskId,
+          id: input.mode === 'merge' ? randomUUID() : file.id,
+        })
+      }
+    }
+
     db.prepare('UPDATE users SET head=?, pruned_through=? WHERE id=?').run(
       nextCursor,
       nextCursor,
@@ -718,7 +773,7 @@ export function importBackup(
       uid,
       nextCursor,
       input.opId,
-      signature,
+      `backup:${signature}:${JSON.stringify(stats)}`,
       '[]',
       '{}',
     )
@@ -782,16 +837,15 @@ const trashWindow: Record<Exclude<TrashRetention, 'forever' | 'off'>, string> = 
   '30d': '-30 days',
   '365d': '-365 days',
 }
-function cleanupTrash(db: DB, uid: string, retention: TrashRetention) {
-  if (retention === 'forever') return
-  if (retention === 'off') {
-    db.prepare('DELETE FROM trash WHERE uid=?').run(uid)
-    return
-  }
-  db.prepare(`DELETE FROM trash WHERE uid=? AND deleted_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now',?)`).run(
-    uid,
-    trashWindow[retention],
-  )
+export function cleanupTrash(db: DB, uid: string, retention = preferences(db, uid).trashRetention ?? '30d') {
+  if (retention === 'off') db.prepare('DELETE FROM trash WHERE uid=?').run(uid)
+  else if (retention !== 'forever')
+    db.prepare(`DELETE FROM trash WHERE uid=? AND deleted_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now',?)`).run(
+      uid, trashWindow[retention],
+    )
+  db.prepare(`DELETE FROM attachments WHERE uid=? AND deleted_op IS NOT NULL
+    AND ((deleted_op='' AND created <= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days'))
+      OR (deleted_op<>'' AND NOT EXISTS (SELECT 1 FROM trash WHERE uid=attachments.uid AND op=attachments.deleted_op)))`).run(uid)
 }
 function liveTrashFilter(retention: TrashRetention) {
   if (retention === 'off') return '0'
@@ -820,6 +874,7 @@ export function trash(db: DB, uid: string) {
 export function purgeTrash(db: DB, uid: string, op: string) {
   atomic(db, () => {
     db.prepare('DELETE FROM trash WHERE uid=? AND op=?').run(uid, op)
+    db.prepare('DELETE FROM attachments WHERE uid=? AND deleted_op=?').run(uid, op)
     const rev = db
       .prepare('SELECT seq FROM revisions WHERE uid=? AND op=?')
       .get(uid, op)

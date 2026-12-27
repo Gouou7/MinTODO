@@ -9,8 +9,10 @@ import { commandSchema, DomainError, MIN_SYNC_PROTOCOL } from '../shared/model.t
 import { authRoutes, calendarIdentity, isHttps, requireUser, session } from './auth.ts'
 import {
   archiveCompletedTasks,
+  atomic,
   changePreferences,
   changesSince,
+  cleanupTrash,
   completionTimes,
   head,
   importBackup,
@@ -23,6 +25,9 @@ import {
   trashEntry,
   workspace,
 } from './store.ts'
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_ZIP_BYTES } from '../shared/attachments.ts'
+import { accountAttachments, listAttachments, putAttachment, readAttachment, removeAttachment } from './attachments.ts'
+import { buildBackupZip, readBackupZip } from './backup-zip.ts'
 import { workspaceToIcs, workspaceToMarkdown } from './export.ts'
 import { buildBackupPayload, importModeSchema, MAX_BACKUP_BYTES } from '../shared/backup.ts'
 import { preferenceChange } from '../shared/preferences.ts'
@@ -177,13 +182,44 @@ export async function createApp(
       command: { action: 'undo', target: op, id: op, kind: 'task', values: {} },
     })
   })
+  app.addContentTypeParser([...IMAGE_TYPES, 'application/zip'], { parseAs: 'buffer' }, (_r, body, done) => done(null, body))
+  const attachmentsPath = '/api/tasks/:taskId/attachments'
+  const taskParams = z.object({ taskId: z.string().uuid() })
+  const imageParams = taskParams.extend({ id: z.string().uuid() })
+  app.get(attachmentsPath, async r => {
+    const { id: uid } = requireUser(db, r)
+    const { taskId } = taskParams.parse(r.params)
+    return listAttachments(db, uid, taskId)
+  })
+  app.get(attachmentsPath + '/:id', async (r, p) => {
+    const { id: uid } = requireUser(db, r)
+    const { taskId, id } = imageParams.parse(r.params)
+    const file = readAttachment(db, uid, taskId, id)
+    return p.type(file.mime).send(Buffer.from(file.data))
+  })
+  app.put(attachmentsPath + '/:id', { bodyLimit: MAX_IMAGE_BYTES }, async r => {
+    const { id: uid } = requireUser(db, r)
+    const { taskId, id } = imageParams.parse(r.params)
+    if (!Buffer.isBuffer(r.body)) throw new DomainError('请求没有包含图片')
+    const data = r.body
+    return atomic(db, () => {
+      cleanupTrash(db, uid)
+      return putAttachment(db, uid, taskId, id, r.headers['content-type'] ?? '', data)
+    })
+  })
+  app.delete(attachmentsPath + '/:id', async r => {
+    const { id: uid } = requireUser(db, r)
+    const { taskId, id } = imageParams.parse(r.params)
+    removeAttachment(db, uid, taskId, id)
+    return { ok: true }
+  })
   app.get(
     '/api/account/export',
     { config: { rateLimit: { max: 20, timeWindow: '5 minutes' } } },
     async (r, p) => {
       const u = requireUser(db, r)
       const { format } = z
-        .object({ format: z.enum(['json', 'markdown']).default('json') })
+        .object({ format: z.enum(['json', 'markdown', 'zip']).default('json') })
         .parse(r.query)
       const day = new Date().toISOString().slice(0, 10)
       const w = workspace(db, u.id)
@@ -196,23 +232,17 @@ export async function createApp(
           )
           .send(workspaceToMarkdown(w))
       }
+      const payload = buildBackupPayload(w, preferences(db, u.id), completionTimes(db, u.id))
+      if (format === 'zip') {
+        return p
+          .type('application/zip')
+          .header('Content-Disposition', `attachment; filename="mintodo-${day}.zip"`)
+          .send(buildBackupZip(payload, accountAttachments(db, u.id)))
+      }
       return p
         .header('Content-Type', 'application/json; charset=utf-8')
-        .header(
-          'Content-Disposition',
-          `attachment; filename="mintodo-${day}.json"`,
-        )
-        .send(
-          JSON.stringify(
-            buildBackupPayload(
-              w,
-              preferences(db, u.id),
-              completionTimes(db, u.id),
-            ),
-            null,
-            2,
-          ),
-        )
+        .header('Content-Disposition', `attachment; filename="mintodo-${day}.json"`)
+        .send(JSON.stringify(payload, null, 2))
     },
   )
   app.post(
@@ -244,6 +274,18 @@ export async function createApp(
       return result
     },
   )
+  app.post('/api/account/import-zip', {
+    onRequest: async r => { requireSyncProtocol(r); requireUser(db, r) },
+    bodyLimit: MAX_ZIP_BYTES,
+    config: { rateLimit: { max: 10, timeWindow: '5 minutes' } },
+  }, async r => {
+    const u = requireUser(db, r)
+    const { opId, mode } = z.object({ opId: z.string().uuid(), mode: importModeSchema }).parse(r.query)
+    if (!Buffer.isBuffer(r.body) || r.headers['content-type'] !== 'application/zip')
+      throw new DomainError('请选择 ZIP 备份', 415)
+    const { payload, attachments } = readBackupZip(r.body)
+    return importBackup(db, u.id, { opId, mode, data: payload, attachments })
+  })
   app.post(
     '/api/account/archive-completed',
     { config: { rateLimit: { max: 10, timeWindow: '5 minutes' } } },
@@ -423,7 +465,7 @@ export async function createApp(
         }
         res.setHeader(
           'Content-Security-Policy',
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
         )
       },
     })

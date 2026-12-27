@@ -1,5 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { MAX_TASK_IMAGES } from '../../shared/attachments.ts'
+import { attachmentCounts, listAttachments, readAttachment } from '../attachments.ts'
 import type { DB } from '../store.ts'
 import {
   changesSince,
@@ -68,7 +70,7 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
     'search_tasks',
     {
       description:
-        'Search tasks, including filters for list, section, tag, date and progress. Use view=open for all unfinished tasks, including undated tasks. Parent completion is calculated from its leaf tasks. Use detail=compact for summaries. If hasMore is true, pass nextOffset to read the next page.',
+        'Search tasks. For plans use view=open with detail=compact (includes undated tasks). Use view=completed for history, or view=all for all tasks. Parent progress uses leaves. Pass nextOffset as offset to continue. View attachments with read_task_image.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         text: z.string().optional(),
@@ -170,6 +172,7 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
 
       const end = b.offset + b.limit
       const hasMore = end < matched.length
+      const counts = attachmentCounts(db, uid)
       return toolResult({
         total: matched.length,
         offset: b.offset,
@@ -177,7 +180,10 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
         hasMore,
         nextOffset: hasMore ? end : null,
         zone,
-        tasks: matched.slice(b.offset, end).map((t) => describeForRead(w, t, b.detail, b.includeNotes, times)),
+        tasks: matched.slice(b.offset, end).map((t) => ({
+          ...describeForRead(w, t, b.detail, b.includeNotes, times),
+          ...(counts.has(t.id) ? { imageCount: counts.get(t.id) } : {}),
+        })),
         cursor: head(db, uid),
       })
     },
@@ -196,9 +202,28 @@ export function registerReadTools(server: McpServer, db: DB, uid: string) {
         times = b.detail === 'full' ? completionTimes(db, uid) : undefined,
         t = w[b.id]
       if (t?.kind !== 'task') throw new DomainError('找不到事项', 404)
+      const counts = attachmentCounts(db, uid)
       return toolResult({
-        tasks: subtree(w, t).map((item) => describeForRead(w, item, b.detail, b.includeNotes, times)),
+        tasks: subtree(w, t).map((item) => ({
+          ...describeForRead(w, item, b.detail, b.includeNotes, times),
+          ...(counts.has(item.id) ? { imageCount: counts.get(item.id) } : {}),
+        })),
       })
+    },
+  )
+
+  server.registerTool(
+    'read_task_image',
+    {
+      description: 'Read a single image attached to a task. Images are numbered from 1 in attachment order.',
+      annotations: readOnlyAnnotations,
+      inputSchema: { taskId: idSchema, index: z.number().int().min(1).max(MAX_TASK_IMAGES).default(1) },
+    },
+    async ({ taskId, index }) => {
+      const item = listAttachments(db, uid, taskId)[index - 1]
+      if (!item) throw new DomainError('找不到图片', 404)
+      const image = readAttachment(db, uid, taskId, item.id)
+      return { content: [{ type: 'image', mimeType: image.mime, data: Buffer.from(image.data).toString('base64') }] }
     },
   )
 

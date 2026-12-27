@@ -47,6 +47,8 @@ import {
   type StoragePersistence,
   type User,
 } from './cache'
+import { pendingAttachments } from './attachment-cache'
+import { MAX_ZIP_BYTES } from '../shared/attachments'
 import {
   MAX_BACKUP_BYTES,
   parseAndNormalizeBackup,
@@ -205,6 +207,8 @@ export function Settings({
   const importInputRef = useRef<HTMLInputElement>(null)
   const [pendingImport, setPendingImport] = useState<{
     fileName: string
+    opId: string
+    zip?: File
     payload: BackupPayload
     summary: BackupSummary
     mode: ImportMode
@@ -373,10 +377,15 @@ export function Settings({
     URL.revokeObjectURL(url)
   }
 
-  async function downloadExport(format: 'json' | 'markdown', silent = false) {
+  async function downloadExport(format: 'json' | 'markdown' | 'zip', silent = false) {
     const day = new Date().toISOString().slice(0, 10)
     if (navigator.onLine) {
       await syncAll(user.id).catch(() => {})
+    }
+    if (format === 'zip') {
+      const local = await localBackupState(user.id)
+      if (!navigator.onLine || local.pending || local.conflict)
+        throw new Error('完整 ZIP 备份需要联网并同步所有更改')
     }
     if (format === 'json') {
       const local = await localBackupState(user.id)
@@ -397,9 +406,9 @@ export function Settings({
     })
     if (!res.ok) throw new Error('导出失败')
     const blob = await res.blob()
-    triggerBlobDownload(blob, `mintodo-${day}.${format === 'json' ? 'json' : 'md'}`)
+    triggerBlobDownload(blob, `mintodo-${day}.${format === 'markdown' ? 'md' : format}`)
     if (!silent) {
-      setNotice(format === 'json' ? '已导出 JSON 备份' : '已导出 Markdown 清单')
+      setNotice(format === 'zip' ? '已导出 ZIP 备份' : format === 'json' ? '已导出 JSON 备份' : '已导出 Markdown 清单')
     }
   }
 
@@ -408,15 +417,23 @@ export function Settings({
     setError('')
     setNotice('')
     try {
-      if (file.size > MAX_BACKUP_BYTES) {
-        throw new Error('备份文件过大（上限 16 MB）')
-      }
-      const text = await file.text()
+      const isZip = /\.zip$/i.test(file.name)
+      if (file.size > (isZip ? MAX_ZIP_BYTES : MAX_BACKUP_BYTES))
+        throw new Error(isZip ? 'ZIP 备份文件过大（上限 96 MiB）' : '备份文件过大（上限 16 MB）')
       let raw: unknown
       try {
-        raw = JSON.parse(text)
+        if (isZip) {
+          const { strFromU8, unzipSync } = await import('fflate')
+          const files = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter(entry) {
+            return entry.name === 'backup.json' && entry.compression === 0 &&
+              entry.size === entry.originalSize && entry.size <= MAX_BACKUP_BYTES
+          } })
+          raw = JSON.parse(strFromU8(files['backup.json']))
+        } else {
+          raw = JSON.parse(await file.text())
+        }
       } catch {
-        throw new Error('文件不是有效的 JSON 格式')
+        throw new Error(isZip ? '文件不是有效的 MinTODO ZIP 备份' : '文件不是有效的 JSON 格式')
       }
       const payload = parseAndNormalizeBackup(raw)
       const summary = summarizeBackup(payload)
@@ -424,6 +441,8 @@ export function Settings({
       const hasExistingData = local.taskCount > 0 || local.customListCount > 0
       setPendingImport({
         fileName: file.name,
+        opId: crypto.randomUUID(),
+        ...(isZip ? { zip: file } : {}),
         payload,
         summary,
         mode: 'merge',
@@ -450,17 +469,19 @@ export function Settings({
         throw new Error('当前本机存在未解决的同步冲突，请先在主界面解决后再合并导入')
       }
     } else if (current.backupBeforeReplace && current.hasExistingData) {
-      await downloadExport('json', true)
+      await downloadExport('zip', true)
     }
-    const res = await call<{ ok: true; cursor: number; stats: ImportStats }>(
-      '/account/import',
-      'POST',
-      {
-        opId: crypto.randomUUID(),
-        mode: current.mode,
-        data: current.payload,
-      },
-    )
+    if (current.mode === 'replace' && await pendingAttachments(user.id))
+      throw new Error('请先同步待上传或待移除的图片，再覆盖恢复')
+    type ImportResult = { ok: true; cursor: number; stats: ImportStats }
+    const res = current.zip
+      ? await call<ImportResult>(
+          '/account/import-zip?' + new URLSearchParams({ opId: current.opId, mode: current.mode }),
+          'POST', current.zip.slice(0, current.zip.size, 'application/zip'),
+        )
+      : await call<ImportResult>('/account/import', 'POST', {
+          opId: current.opId, mode: current.mode, data: current.payload,
+        })
     await refreshAfterImport(user.id, current.mode)
     setPendingImport(null)
     setNotice(
@@ -923,10 +944,15 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('导出数据')}</span>
                         <span className="settings-help">
-                          {t('导出完整 JSON 备份或 Markdown 清单')}
+                          {t('ZIP 备份包含图片。也可导出 JSON 或 Markdown 清单。')}
                         </span>
                       </div>
                       <div className="settings-inline-actions">
+                        <Button size="small" variant="secondary" disabled={busy}
+                          onClick={() => run(() => downloadExport('zip'))}>
+                          <Download size={14} data-icon="inline-start" />
+                          {t('导出 ZIP')}
+                        </Button>
                         <Button
                           size="small"
                           variant="secondary"
@@ -949,16 +975,16 @@ export function Settings({
                     </div>
                     <div className="settings-item">
                       <div className="settings-item-copy">
-                        <span className="settings-item-title">{t('导入 JSON 备份')}</span>
+                        <span className="settings-item-title">{t('导入备份')}</span>
                         <span className="settings-help">
-                          {t('从 MinTODO JSON 备份合并或恢复列表、事项与偏好设置')}
+                          {t('从 MinTODO ZIP 或 JSON 备份合并或恢复数据')}
                         </span>
                       </div>
                       <div className="settings-inline-actions">
                         <input
                           ref={importInputRef}
                           type="file"
-                          accept=".json,application/json"
+                          accept=".zip,.json,application/zip,application/json"
                           className="sr-only"
                           onChange={(e) => {
                             const file = e.target.files?.[0] ?? null
@@ -973,7 +999,7 @@ export function Settings({
                           onClick={() => importInputRef.current?.click()}
                         >
                           <Upload size={14} />
-                          {t('导入 JSON')}
+                          {t('导入备份')}
                         </Button>
                       </div>
                     </div>
@@ -1853,7 +1879,7 @@ export function Settings({
       )}
       {pendingImport && (
         <Modal
-          title={t('导入 JSON 备份')}
+          title={t('导入备份')}
           close={() => !busy && setPendingImport(null)}
           className="import-preview-modal"
         >
@@ -1908,7 +1934,7 @@ export function Settings({
                   name="import-mode"
                   checked={pendingImport.mode === 'merge'}
                   onChange={() =>
-                    setPendingImport((prev) => (prev ? { ...prev, mode: 'merge' } : null))
+                    setPendingImport((prev) => (prev ? { ...prev, mode: 'merge', opId: prev.mode === 'merge' ? prev.opId : crypto.randomUUID() } : null))
                   }
                 />
                 <div className="import-mode-copy">
@@ -1933,7 +1959,7 @@ export function Settings({
                   checked={pendingImport.mode === 'replace'}
                   onChange={() =>
                     setPendingImport((prev) =>
-                      prev ? { ...prev, mode: 'replace' } : null,
+                      prev ? { ...prev, mode: 'replace', opId: prev.mode === 'replace' ? prev.opId : crypto.randomUUID() } : null,
                     )
                   }
                 />
@@ -1984,10 +2010,10 @@ export function Settings({
                   <span>
                     {pendingImport.localPending > 0 || pendingImport.localConflict
                       ? t(
-                          '覆盖将清空全部事项、回收站及本机未同步更改，且无法撤销。',
+                          '覆盖将清空现有事项、图片、回收站及本机未同步更改，且无法撤销。',
                         )
                       : t(
-                          '覆盖将清空全部事项与回收站记录，且无法撤销。',
+                          '覆盖将清空现有事项、图片和回收站记录，且无法撤销。',
                         )}
                   </span>
                 </div>
@@ -2004,7 +2030,7 @@ export function Settings({
                         )
                       }
                     />
-                    <span>{t('覆盖前先自动下载一份当前账号的 JSON 备份')}</span>
+                    <span>{t('覆盖前先自动下载一份当前账号的 ZIP 备份')}</span>
                   </label>
                 )}
               </div>
