@@ -487,6 +487,7 @@
     color: var(--text);
     user-select: none;
     -webkit-user-select: none;
+    caret-color: transparent;
   }
   img,
   svg {
@@ -499,6 +500,12 @@
   nav,
   .settings-tabs {
     -webkit-touch-callout: none;
+  }
+  input,
+  textarea,
+  [contenteditable],
+  [contenteditable='true'] {
+    caret-color: auto;
   }
   input,
   textarea,
