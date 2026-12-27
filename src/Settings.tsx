@@ -944,7 +944,7 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('导出数据')}</span>
                         <span className="settings-help">
-                          {t('ZIP 备份包含图片。也可导出 JSON 或 Markdown 清单。')}
+                          {t('仅 ZIP 备份包含图片，Markdown 为事项清单')}
                         </span>
                       </div>
                       <div className="settings-inline-actions">
@@ -977,7 +977,7 @@ export function Settings({
                       <div className="settings-item-copy">
                         <span className="settings-item-title">{t('导入备份')}</span>
                         <span className="settings-help">
-                          {t('从 MinTODO ZIP 或 JSON 备份合并或恢复数据')}
+                          {t('支持 ZIP 和 JSON 备份，可合并到当前账号或覆盖现有数据')}
                         </span>
                       </div>
                       <div className="settings-inline-actions">

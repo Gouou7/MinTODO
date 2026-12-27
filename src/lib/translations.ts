@@ -26,8 +26,8 @@ const EN: Record<string, string> = {
   '导出 ZIP': 'Export ZIP',
   '已导出 ZIP 备份': 'ZIP backup exported',
   '导入备份': 'Import backup',
-  'ZIP 备份包含图片。也可导出 JSON 或 Markdown 清单。': 'ZIP backups include images. You can also export JSON or Markdown.',
-  '从 MinTODO ZIP 或 JSON 备份合并或恢复数据': 'Merge or restore data from a MinTODO ZIP or JSON backup',
+  '仅 ZIP 备份包含图片，Markdown 为事项清单': 'Only ZIP backups include images, and Markdown exports are task lists',
+  '支持 ZIP 和 JSON 备份，可合并到当前账号或覆盖现有数据': 'Merge a ZIP or JSON backup into your account or replace its existing data',
   'ZIP 备份文件过大（上限 96 MiB）': 'ZIP backup exceeds the 96 MiB limit',
   '文件不是有效的 MinTODO ZIP 备份': 'This file is not a valid MinTODO ZIP backup',
   '完整 ZIP 备份需要联网并同步所有更改': 'Connect and sync all changes before exporting a complete ZIP backup',
@@ -480,6 +480,8 @@ const EN: Record<string, string> = {
 
 // Traditional Chinese phrase overrides (applied before char-level SC->TC)
 const ZH_TW_PHRASES: [string, string][] = [
+  ['仅 ZIP 备份包含图片，Markdown 为事项清单', '僅 ZIP 備份包含圖片，Markdown 為事項清單'],
+  ['支持 ZIP 和 JSON 备份，可合并到当前账号或覆盖现有数据', '支援 ZIP 和 JSON 備份，可合併至目前帳號或覆蓋現有資料'],
   ['设置', '設定'],
   ['登录', '登入'],
   ['账号', '帳號'],
