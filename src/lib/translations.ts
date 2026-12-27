@@ -407,6 +407,7 @@ const EN: Record<string, string> = {
   '正在连接': 'Connecting',
   '当前离线，更改已保存在本机': 'Offline — changes saved locally',
   '已同步最新数据': 'Synced latest data',
+  '暂时无法同步，将保留本机更改。': 'Unable to sync right now. Local changes will be kept.',
   '同步失败，请稍后重试': 'Sync failed. Please try again.',
   '同步冲突，请检查并选择保留版本': 'Sync conflict — please choose a version to keep',
   '保留本机修改': 'Keep local changes',

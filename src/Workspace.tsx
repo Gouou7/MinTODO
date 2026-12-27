@@ -17,6 +17,7 @@ import { PWA_SYNC_EVENT } from './lib/usePwaShell'
 import { Temporal } from '@js-temporal/polyfill'
 import { toast } from 'sonner'
 import {
+  AlertCircle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -248,7 +249,7 @@ export function WorkspaceView({
   leave: (logout: boolean) => Promise<void>
 }) {
   const { locale, t } = useLanguage()
-  const { data, error, offline, imagesPending } = useWorkspace(user.id, onAuth, syncEnabled)
+  const { data, error, offline, imagesPending, retrySync } = useWorkspace(user.id, onAuth, syncEnabled)
   const preferences = effectivePreferences(data)
   const [displayPrefs, setDisplayPrefs] = useState(() => ({
     density: readLocalPreference('density', 'standard'),
@@ -1524,17 +1525,19 @@ export function WorkspaceView({
           <button type="button" className="group-toggle" data-drag-surface={section ? '' : undefined}
             aria-expanded={!closed} onClick={() => setGroupClosed(id, !closed)}>
             <span className="group-toggle-main">
-              <span className="group-fold-box" aria-hidden="true">
-                <ChevronRight className={closed ? '' : 'turned'} />
-              </span>
               <span className="group-title">{title}</span>
               {count !== undefined && <small className="section-count" aria-hidden="true">{count}</small>}
             </span>
-            {closed && count !== undefined && count > 0 && doneCount !== undefined && (
-              <span className="section-collapsed-summary" aria-hidden="true">
-                {t('{done}/{total} 已完成', { done: doneCount, total: count })}
+            <span className="group-toggle-end" aria-hidden="true">
+              {closed && count !== undefined && count > 0 && doneCount !== undefined && (
+                <span className="section-collapsed-summary">
+                  {t('{done}/{total} 已完成', { done: doneCount, total: count })}
+                </span>
+              )}
+              <span className="group-fold-box">
+                <ChevronRight className={closed ? '' : 'turned'} />
               </span>
-            )}
+            </span>
           </button>
         </h2>
       </header>
@@ -2273,23 +2276,6 @@ export function WorkspaceView({
               drag.start(t, e)
             }}
           >
-            {!flat && subs.length > 0 && (
-              <button
-                type="button"
-                className={'disclosure task-fold-btn' + (isOpen ? ' is-open' : '')}
-                aria-label={(isOpen ? '折叠' : '展开') + ' ' + t.title}
-                aria-expanded={isOpen}
-                data-no-drag
-                onClick={(e) => {
-                  e.stopPropagation()
-                  changeCollapsed([t.id], isOpen)
-                }}
-              >
-                <span className="task-fold-box" aria-hidden="true">
-                  <ChevronRight />
-                </span>
-              </button>
-            )}
             <span className={'task-lead-slot' + (multiSelect ? ' is-multi' : '')}>
               <Ring
                 percent={p.percent}
@@ -2376,16 +2362,33 @@ export function WorkspaceView({
               title={relativeDue(t, localZone, now)}
               aria-label={'改期 ' + t.title + '，' + relativeDue(t, localZone, now)}
               onClick={() => actionFor('date', [t])}>{relativeDue(t, localZone, now)}</button>}
-            <div className="row-actions">
-              {children(w, t.id).length > 0 && (
-                <span
-                  className={'count-pill' + (!flat && subs.length > 0 && isOpen ? ' is-open' : '')}
-                  title={p.done + '/' + p.total}
+            {children(w, t.id).length > 0 && (
+              <span
+                className={'count-pill' + (!flat && subs.length > 0 && isOpen ? ' is-open' : '')}
+                title={p.done + '/' + p.total}
+              >
+                {p.done}/{p.total}
+              </span>
+            )}
+            <span className="task-fold-slot">
+              {!flat && subs.length > 0 && (
+                <button
+                  type="button"
+                  className={'disclosure task-fold-btn' + (isOpen ? ' is-open' : '')}
+                  aria-label={(isOpen ? '折叠' : '展开') + ' ' + t.title}
+                  aria-expanded={isOpen}
+                  data-no-drag
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    changeCollapsed([t.id], isOpen)
+                  }}
                 >
-                  {p.done}/{p.total}
-                </span>
+                  <span className="task-fold-box" aria-hidden="true">
+                    <ChevronRight />
+                  </span>
+                </button>
               )}
-            </div>
+            </span>
           </div>
           {!flat && (subs.length > 0 || hasChildDraft) && (
             <Collapsible
@@ -2543,10 +2546,21 @@ export function WorkspaceView({
     if (offline || syncing) return
     setSyncing(true)
     try {
-      await sync(user.id)
-      toast.success(t('已同步最新数据'))
-    } catch {
-      toast.error(t('同步失败，请稍后重试'))
+      const ok = await retrySync()
+      if (ok) toast.success(t('已同步最新数据'))
+      else toast.error(t('同步失败，请稍后重试'))
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function retryBannerSync() {
+    if (syncing) return
+    setSyncing(true)
+    try {
+      const ok = await retrySync()
+      if (ok) toast.success(t('已同步最新数据'))
+      else toast.error(t('同步失败，请稍后重试'))
     } finally {
       setSyncing(false)
     }
@@ -2937,7 +2951,31 @@ export function WorkspaceView({
               </button>
             </div>
           )}
-          {error && <p className="muted">{error}</p>}
+          {(offline || error) && (() => {
+            const bannerText = error || '暂时无法同步，将保留本机更改。'
+            const isWarning = offline || bannerText === '暂时无法同步，将保留本机更改。'
+            return (
+              <div
+                className={'sync-banner ' + (isWarning ? 'is-warning' : 'is-error')}
+                role="alert"
+              >
+                <span className="sync-banner-main">
+                  {isWarning
+                    ? <CloudOff className="sync-banner-icon" aria-hidden="true" />
+                    : <AlertCircle className="sync-banner-icon" aria-hidden="true" />}
+                  <span>{t(bannerText)}</span>
+                </span>
+                <button
+                  type="button"
+                  className="sync-banner-retry"
+                  disabled={syncing}
+                  onClick={() => void retryBannerSync()}
+                >
+                  {syncing ? t('正在同步…') : t('重试')}
+                </button>
+              </div>
+            )
+          })()}
           {conflict && (
             <div className="conflict" role="alert">
               <strong>同步冲突</strong>
@@ -3058,17 +3096,19 @@ export function WorkspaceView({
                           aria-expanded={!closed}
                           onClick={() => setGroupClosed(groupId, !closed)}>
                           <span className="group-toggle-main">
-                            <span className="group-fold-box" aria-hidden="true">
-                              <ChevronRight className={closed ? '' : 'turned'} />
-                            </span>
                             <span className="group-title">{section?.title ?? '事项'}</span>
                             <small className="section-count" aria-hidden="true">{rootCount}</small>
                           </span>
-                          {closed && rootCount > 0 && (
-                            <span className="section-collapsed-summary" aria-hidden="true">
-                              {t('{done}/{total} 已完成', { done: doneCount, total: rootCount })}
+                          <span className="group-toggle-end" aria-hidden="true">
+                            {closed && rootCount > 0 && (
+                              <span className="section-collapsed-summary">
+                                {t('{done}/{total} 已完成', { done: doneCount, total: rootCount })}
+                              </span>
+                            )}
+                            <span className="group-fold-box">
+                              <ChevronRight className={closed ? '' : 'turned'} />
                             </span>
-                          )}
+                          </span>
                         </button>
                       </h2>
                     </header>

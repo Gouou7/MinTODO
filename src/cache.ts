@@ -3,7 +3,7 @@ import { clearAttachments, flushAttachments, pendingAttachments, trackAttachment
 export { api, ApiError } from './lib/api'
 import Dexie, { liveQuery } from 'dexie'
 import type { Table } from 'dexie'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   applyDelta,
   prepare,
@@ -476,6 +476,8 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
     [error, setError] = useState(''),
     [imagesPending, setImagesPending] = useState(0),
     [offline, setOffline] = useState(!navigator.onLine)
+  const refreshRef = useRef<() => Promise<boolean>>(async () => false)
+  const retrySync = useCallback(() => refreshRef.current(), [])
   useEffect(() => {
     let alive = true
     const sub = liveQuery(() => db.accounts.get(uid)).subscribe((v) => {
@@ -495,30 +497,38 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
   useEffect(() => {
     if (!syncEnabled) {
       const updateOnline = () => setOffline(!navigator.onLine)
+      refreshRef.current = async () => {
+        updateOnline()
+        return false
+      }
       updateOnline()
       window.addEventListener('online', updateOnline)
       window.addEventListener('offline', updateOnline)
       return () => {
+        refreshRef.current = async () => false
         window.removeEventListener('online', updateOnline)
         window.removeEventListener('offline', updateOnline)
       }
     }
     let alive = true
     const untrackAttachments = trackAttachmentAccount(uid)
-    const refresh = async () => {
-      if (!alive) return
+    const refresh = async (): Promise<boolean> => {
+      if (!alive) return false
       setOffline(!navigator.onLine)
       void syncPreferences(uid).catch(() => {})
       try {
         await sync(uid)
         if (alive) setError('')
+        return true
       } catch (e) {
         if (alive) {
           if (e instanceof ApiError && e.status === 401) onAuth()
           else setError('暂时无法同步，将保留本机更改。')
         }
+        return false
       }
     }
+    refreshRef.current = refresh
     void refresh()
     let source: EventSource | null = null
     let sseConnected = false
@@ -570,6 +580,7 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
     window.addEventListener('focus', refresh)
     return () => {
       alive = false
+      refreshRef.current = async () => false
       untrackAttachments()
       source?.close()
       clearInterval(timer)
@@ -579,7 +590,7 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
       window.removeEventListener('focus', refresh)
     }
   }, [uid, onAuth, syncEnabled])
-  return { data, error, offline, imagesPending }
+  return { data, error, offline, imagesPending, retrySync }
 }
 export async function derivedSecret(username: string, password: string) {
   const enc = new TextEncoder(),
