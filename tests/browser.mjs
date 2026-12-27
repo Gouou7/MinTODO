@@ -372,7 +372,7 @@ try {
   }
   await phoneHome.getByRole('button', { name: '新建列表' }).click()
   await phone.getByLabel('列表名称').fill('周末')
-  await phone.getByRole('button', { name: '保存列表' }).click()
+  await phone.getByRole('button', { name: '创建' }).click()
   await expect(
     phone.getByRole('heading', { name: '周末', exact: true }),
   ).toBeVisible()
@@ -388,7 +388,7 @@ try {
   }
   await phone.getByRole('button', { name: '新建分区' }).click()
   await phone.getByLabel('分区名称').fill('出发前')
-  await phone.getByRole('button', { name: '保存分区' }).click()
+  await phone.getByRole('button', { name: '创建' }).click()
   await phone.locator('.task-section').filter({ has: phone.getByRole('button', { name: '出发前', exact: true }) })
     .locator('.section-blank-add').tap()
   await phoneDraft.fill('查看车次')
@@ -608,7 +608,7 @@ try {
   await mp.getByRole('button', { name: '关闭详情' }).click()
   await mp.getByRole('button', { name: '新建分区' }).click()
   await mp.getByLabel('分区名称').fill('第二分区')
-  await mp.getByRole('button', { name: '保存分区' }).click()
+  await mp.getByRole('button', { name: '创建' }).click()
   const firstSection = mp.locator('.task-section').filter({ has: mp.getByRole('button', { name: '事项', exact: true }) })
   const secondSection = mp.locator('.task-section').filter({ has: mp.getByRole('button', { name: '第二分区', exact: true }) })
   const firstBlank = firstSection.locator('.section-blank-add')

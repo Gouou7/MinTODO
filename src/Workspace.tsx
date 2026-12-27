@@ -3599,9 +3599,13 @@ function CollectionDialog({
     )
   }
   return (
-    <Modal title={(intent === 'delete' ? '删除' : intent === 'rename' ? '重命名' : row ? '管理' : '新建') + noun} close={close}>
+    <Modal
+      title={(intent === 'delete' ? '删除' : intent === 'rename' ? '重命名' : row ? '管理' : '新建') + noun}
+      className="collection-modal"
+      close={close}
+    >
       {intent !== 'delete' && <form
-        className="fields"
+        className="collection-form"
         onSubmit={async (e) => {
           e.preventDefault()
           const id = row?.id ?? crypto.randomUUID()
@@ -3622,22 +3626,21 @@ function CollectionDialog({
           } else setError('未能保存，请检查名称或列表。')
         }}
       >
-        <label>
-          {noun}名称
-          <div className="collection-title-row">
-            {showIconPicker && (
-              <span className="collection-icon-preview" aria-hidden="true">
-                <SelectedListIcon size={17} />
-              </span>
-            )}
-            <input
-              autoFocus
-              required
-              value={title}
-              onChange={(e) => set(e.target.value)}
-            />
-          </div>
-        </label>
+        <div className="collection-title-row">
+          {showIconPicker && (
+            <span className="collection-icon-preview" aria-hidden="true">
+              <SelectedListIcon size={18} />
+            </span>
+          )}
+          <input
+            autoFocus
+            required
+            aria-label={noun + '名称'}
+            placeholder={kind === 'list' ? '输入列表名称…' : '输入分区名称…'}
+            value={title}
+            onChange={(e) => set(e.target.value)}
+          />
+        </div>
         {showIconPicker && (
           <div className="list-icon-picker" role="radiogroup" aria-label="选择列表图标">
             {LIST_ICON_OPTIONS.map(({ id: iconId, label, Icon }) => (
@@ -3656,24 +3659,31 @@ function CollectionDialog({
             ))}
           </div>
         )}
-        <Button>保存{noun}</Button>
+        <div className="collection-actions">
+          <Button type="button" size="small" variant="secondary" onClick={close}>
+            取消
+          </Button>
+          <Button type="submit" size="small" disabled={!title.trim()}>
+            {row ? '保存' : '创建'}
+          </Button>
+        </div>
       </form>}
       {!intent && row && !(row.kind === 'list' && row.inbox) && (
         <div className="settings-actions">
-          <Button variant="ghost" onClick={() => shift(row, -1)}>
+          <Button size="small" variant="ghost" onClick={() => shift(row, -1)}>
             <ArrowUp />
             上移
           </Button>
-          <Button variant="ghost" onClick={() => shift(row, 1)}>
+          <Button size="small" variant="ghost" onClick={() => shift(row, 1)}>
             <ArrowDown />
             下移
           </Button>
-          <Button variant="danger" onClick={() => setRemove(true)}>
+          <Button size="small" variant="danger" onClick={() => setRemove(true)}>
             删除{noun}
           </Button>
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="collection-error">{error}</p>}
     </Modal>
   )
 }
