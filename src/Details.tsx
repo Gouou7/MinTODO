@@ -1,14 +1,25 @@
-import { Input as FormInput, Textarea } from './components/ui/input'
+import { Input as FormInput } from './components/ui/input'
 import { ScrollArea } from './components/ScrollArea'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
-  Plus,
-  Trash2,
-  X,
-  ListTree,
+  Bell,
+  BookmarkPlus,
+  Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   CornerDownLeft,
+  Flag,
+  Folder,
+  Globe,
+  Hash,
+  ListTree,
+  MapPin,
+  Plus,
+  Repeat,
+  Trash2,
+  X,
 } from 'lucide-react'
 import { Temporal } from '@js-temporal/polyfill'
 import {
@@ -42,6 +53,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from './components/ui/select'
+import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip'
 
 export type Dispatch = (c: Input, original?: Fields) => Promise<boolean>
@@ -146,7 +158,9 @@ function DetailsBody({
     [tags, setTags] = useState(formatTags(initial.tags))
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null),
     [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle'),
-    [subDraft, setSubDraft] = useState('')
+    [subDraft, setSubDraft] = useState(''),
+    [tagsFocused, setTagsFocused] = useState(false),
+    [pathOpen, setPathOpen] = useState(false)
   const originals = useRef<Fields>({}),
     changedRef = useRef<Fields>({}),
     formRef = useRef<Task>(initial),
@@ -357,6 +371,10 @@ function DetailsBody({
   const p = existing?.kind === 'task' ? progress(w, existing) : null
   const parentList =
     w[form.listId]?.kind === 'list' ? w[form.listId].title : null
+  const parentSection =
+    form.sectionId && w[form.sectionId]?.kind === 'section'
+      ? w[form.sectionId].title
+      : null
   const chain: Task[] =
     existing?.kind === 'task'
       ? ancestors(w, existing)
@@ -367,6 +385,7 @@ function DetailsBody({
           ]
         : []
   const subtasks = existing?.kind === 'task' ? children(w, existing.id) : []
+  const currentPriority = form.priority ?? 'none'
   const statusLabel =
     saveState === 'saving'
       ? '保存中…'
@@ -428,14 +447,18 @@ function DetailsBody({
         </Tooltip>}
       </div>
       <ScrollArea label="事项详情" className="scroll-area-fill" viewportProps={{ className: 'detail-scroll' }}>
-      {(parentList || chain.length > 0) && (
-        <nav className="detail-breadcrumbs" aria-label="事项层级">
-          {parentList && <span>{parentList}</span>}
+      <div className="detail-path-bar">
+        <nav className="detail-path-trail" aria-label="事项层级">
+          <Folder size={13} className="detail-path-icon" aria-hidden="true" />
+          {parentList && <span className="detail-crumb-text">{parentList}</span>}
+          {chain.length === 0 && parentSection && (
+            <>
+              <ChevronRight className="detail-crumb-sep" aria-hidden="true" />
+              <span className="detail-crumb-text">{parentSection}</span>
+            </>
+          )}
           {chain.map((anc) => (
-            <span
-              key={anc.id}
-              className="inline-flex items-center gap-1"
-            >
+            <span key={anc.id} className="detail-crumb-seg">
               <ChevronRight className="detail-crumb-sep" aria-hidden="true" />
               <button
                 type="button"
@@ -456,7 +479,7 @@ function DetailsBody({
             </span>
           ))}
           {chain.length > 0 && (
-            <span className="inline-flex items-center gap-1">
+            <span className="detail-crumb-seg">
               <ChevronRight className="detail-crumb-sep" aria-hidden="true" />
               <span className="detail-crumb-current">
                 {form.title.trim() || (target.fresh ? '新子事项' : '当前事项')}
@@ -464,7 +487,88 @@ function DetailsBody({
             </span>
           )}
         </nav>
-      )}
+        <Popover open={pathOpen} onOpenChange={setPathOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="detail-path-trigger"
+              aria-label="调整归属位置"
+            >
+              <ChevronDown size={13.5} aria-hidden="true" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent className="detail-path-popover" align="end" sideOffset={6}>
+            <div className="detail-path-popover-title">归属位置</div>
+            <div className="field-block">
+              <span className="field-label">列表</span>
+              <Select
+                value={form.listId}
+                onValueChange={(v) =>
+                  update({ listId: v, sectionId: null, parentId: null })
+                }
+              >
+                <SelectTrigger aria-label="列表" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {all
+                      .filter((e) => e.kind === 'list')
+                      .map((v) => (
+                        <SelectItem key={v.id} value={v.id}>
+                          {v.title}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="field-block">
+              <span className="field-label">分区</span>
+              <Select
+                value={form.sectionId ?? NONE}
+                onValueChange={(v) =>
+                  update({ sectionId: v === NONE ? null : v, parentId: null })
+                }
+              >
+                <SelectTrigger aria-label="分区" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value={NONE}>未分区</SelectItem>
+                    {all
+                      .filter(
+                        (e) => e.kind === 'section' && e.listId === form.listId,
+                      )
+                      .map((v) => (
+                        <SelectItem key={v.id} value={v.id}>
+                          {v.title}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="field-block">
+              <span className="field-label">父事项</span>
+              <SearchableCombobox
+                ariaLabel="父事项"
+                value={form.parentId ?? NONE}
+                options={parentOptions}
+                searchPlaceholder="搜索父事项…"
+                onChange={(v) => {
+                  const t = v === NONE ? undefined : w[v]
+                  update({
+                    parentId: t?.id ?? null,
+                    ...(t?.kind === 'task' ? { sectionId: t.sectionId } : {}),
+                  })
+                }}
+              />
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
       {pendingNav && (
         <div role="alert" className="notice detail-unsaved">
           <span>{form.title.trim() ? '有未保存的修改' : '标题不能为空'}</span>
@@ -534,30 +638,37 @@ function DetailsBody({
               onBlur={handleFieldBlur}
             />
           </div>
-          {p && existing?.kind === 'task' && subtasks.length > 0 && (
-            <div className="detail-progress">
-              <span>完成进度</span>
-              <strong>{p.done}/{p.total} · {p.percent}%</strong>
-              <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>
-            </div>
-          )}
-
+          <div className="detail-card-rule" aria-hidden="true" />
           {accountId && existing?.kind === 'task' ? (
-            <TaskAttachments uid={accountId} taskId={existing.id} offline={Boolean(offline)}>
-              <label>备注
-                <NotesField value={form.notes} onChange={(notes) => update({ notes })} onBlur={handleFieldBlur} />
-              </label>
+            <TaskAttachments uid={accountId} taskId={existing.id} offline={Boolean(offline)} headerTitle="备注">
+              <NotesField value={form.notes} onChange={(notes) => update({ notes })} onBlur={handleFieldBlur} placeholder="添加备注…" />
             </TaskAttachments>
           ) : (
-            <label>备注
-              <NotesField value={form.notes} onChange={(notes) => update({ notes })} onBlur={handleFieldBlur} />
-            </label>
+            <>
+              <div className="detail-card-head">
+                <h3 className="detail-card-title">备注</h3>
+              </div>
+              <NotesField value={form.notes} onChange={(notes) => update({ notes })} onBlur={handleFieldBlur} placeholder="添加备注…" />
+            </>
           )}
         </div>
 
       {existing && (
         <div className="detail-card detail-subtasks">
-          <h3>子事项{subtasks.length > 0 ? `（${subtasks.length}）` : ''}</h3>
+          <div className="detail-card-head">
+            <div className="detail-card-head-title">
+              <h3 className="detail-card-title">子事项</h3>
+              {subtasks.length > 0 && (
+                <span className="detail-card-count">{subtasks.length}</span>
+              )}
+            </div>
+            {p && existing.kind === 'task' && subtasks.length > 0 && (
+              <span className="detail-progress-inline">
+                <strong>{p.done}/{p.total} · {p.percent}%</strong>
+                <i><b style={{ transform: 'scaleX(' + p.percent / 100 + ')' }} /></i>
+              </span>
+            )}
+          </div>
           {subtasks.map((sub) => {
             const sp = progress(w, sub)
             return (
@@ -608,13 +719,17 @@ function DetailsBody({
                   {sp.percent > 0 && sp.percent < 100 && (
                     <span className="count-pill">{sp.percent}%</span>
                   )}
-                  <ChevronRight size={14} />
+                  <span className="detail-subtask-chevron" aria-hidden="true">
+                    <ChevronRight size={14} />
+                  </span>
                 </button>
               </div>
             )
           })}
           <form className="inline-subtask-form" onSubmit={addInlineSubtask}>
-            <Plus className="size-4 text-muted-foreground shrink-0" />
+            <span className="inline-subtask-plus" aria-hidden="true">
+              <Plus size={14} />
+            </span>
             <input
               ref={subInputRef}
               aria-label="添加子事项输入框"
@@ -629,289 +744,293 @@ function DetailsBody({
                 void onAddSubtasks?.(existing, lines)
               }}
             />
-            <button
-              type="submit"
-              aria-label="提交子事项"
-              disabled={!subDraft.trim()}
-              className="inline-subtask-submit"
-            >
-              <CornerDownLeft className="size-3.5" />
-            </button>
+            {subDraft.trim() && (
+              <button
+                type="submit"
+                aria-label="提交子事项"
+                className="inline-subtask-submit"
+              >
+                <CornerDownLeft className="size-3.5" />
+              </button>
+            )}
           </form>
         </div>
       )}
-        <div className="detail-card">
-        <div className="pair">
-          <div className="field-block">
-            <span className="field-label">截止日期</span>
-            <DatePicker
-              ariaLabel="截止日期"
-              value={form.due}
-              onChange={(due) =>
-                update(due ? { due } : { due: null, time: null, repeat: null })
-              }
-              onBlur={handleFieldBlur}
-            />
+
+        <div className="detail-card detail-kv-card">
+          <div className="detail-card-head">
+            <h3 className="detail-card-title">时间与提醒</h3>
           </div>
-          <div className="field-block">
-            <span className="field-label">时间</span>
-            <TimePicker
-              ariaLabel="时间"
-              disabled={!form.due}
-              value={form.time}
-              onChange={(time) => update({ time })}
-              onBlur={handleFieldBlur}
-            />
+          <div className="detail-kv-list">
+            <div className="detail-kv-row">
+              <span className="detail-kv-key">
+                <Calendar size={13.5} aria-hidden="true" />
+                <span>截止日期</span>
+              </span>
+              <div className="detail-kv-val">
+                <DatePicker
+                  inline
+                  ariaLabel="截止日期"
+                  value={form.due}
+                  onChange={(due) =>
+                    update(due ? { due } : { due: null, time: null, repeat: null })
+                  }
+                  onBlur={handleFieldBlur}
+                />
+              </div>
+            </div>
+            <div className="detail-kv-row">
+              <span className="detail-kv-key">
+                <Clock size={13.5} aria-hidden="true" />
+                <span>时间</span>
+              </span>
+              <div className="detail-kv-val">
+                <TimePicker
+                  inline
+                  ariaLabel="时间"
+                  disabled={!form.due}
+                  value={form.time}
+                  onChange={(time) => update({ time })}
+                  onBlur={handleFieldBlur}
+                />
+              </div>
+            </div>
+            <div className="detail-kv-row">
+              <span className="detail-kv-key">
+                <Bell size={13.5} aria-hidden="true" />
+                <span>提醒</span>
+              </span>
+              <div className="detail-kv-val">
+                <ReminderPicker
+                  inline
+                  ariaLabel="提醒时间"
+                  value={dt}
+                  due={form.due}
+                  dueTime={form.time}
+                  zone={zone}
+                  onChange={(localStr) =>
+                    update({
+                      remindAt: localStr
+                        ? Temporal.PlainDateTime.from(localStr)
+                            .toZonedDateTime(zone)
+                            .toInstant()
+                            .toString({ smallestUnit: 'millisecond' })
+                        : null,
+                    })
+                  }
+                  onBlur={handleFieldBlur}
+                />
+              </div>
+            </div>
+            <div className="detail-kv-row">
+              <span className="detail-kv-key">
+                <Repeat size={13.5} aria-hidden="true" />
+                <span>重复</span>
+              </span>
+              <div className="detail-kv-val">
+                <Select
+                  disabled={!form.due}
+                  value={form.repeat ?? NONE}
+                  onValueChange={(v) => update({ repeat: v === NONE ? null : v })}
+                >
+                  <SelectTrigger aria-label="重复" className={'detail-kv-select' + (!form.repeat ? ' is-muted' : '')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    <SelectGroup>
+                      <SelectItem value={NONE}>不重复</SelectItem>
+                      <SelectItem value="day">每天</SelectItem>
+                      <SelectItem value="weekday">工作日</SelectItem>
+                      <SelectItem value="week">每周</SelectItem>
+                      <SelectItem value="biweek">每两周</SelectItem>
+                      <SelectItem value="month">每月</SelectItem>
+                      <SelectItem value="year">每年</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="field-block">
-          <span className="field-label">提醒时间</span>
-          <ReminderPicker
-            ariaLabel="提醒时间"
-            value={dt}
-            due={form.due}
-            dueTime={form.time}
-            zone={zone}
-            onChange={(localStr) =>
-              update({
-                remindAt: localStr
-                  ? Temporal.PlainDateTime.from(localStr)
-                      .toZonedDateTime(zone)
-                      .toInstant()
-                      .toString({ smallestUnit: 'millisecond' })
-                  : null,
-              })
-            }
-            onBlur={handleFieldBlur}
-          />
-        </div>
-        <div className="pair">
-          <div className="field-block">
-            <span className="field-label">重复</span>
-            <Select
-              disabled={!form.due}
-              value={form.repeat ?? NONE}
-              onValueChange={(v) => update({ repeat: v === NONE ? null : v })}
-            >
-              <SelectTrigger aria-label="重复" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value={NONE}>不重复</SelectItem>
-                  <SelectItem value="day">每天</SelectItem>
-                  <SelectItem value="weekday">工作日</SelectItem>
-                  <SelectItem value="week">每周</SelectItem>
-                  <SelectItem value="biweek">每两周</SelectItem>
-                  <SelectItem value="month">每月</SelectItem>
-                  <SelectItem value="year">每年</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="field-block">
-            <span className="field-label">优先级</span>
-            <Select
-              value={form.priority ?? 'none'}
-              onValueChange={(v) => update({ priority: v as Priority })}
-            >
-              <SelectTrigger aria-label="优先级" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="none">无</SelectItem>
-                  <SelectItem value="low">低</SelectItem>
-                  <SelectItem value="medium">中</SelectItem>
-                  <SelectItem value="high">高</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        {existing?.kind === 'task' && existing.repeat && existing.due && !progress(w, existing).complete && isOverdue(existing, localZone) && (
-          <div className="detail-catchup">
-            <span className="settings-help">该重复事项已逾期，可直接跳至近期。</span>
-            <Button
-              type="button"
-              size="small"
-              variant="secondary"
-              onClick={() => {
-                const nextDue = catchUpDue(existing, today(localZone))
-                if (nextDue && nextDue !== existing.due) {
-                  update(reschedule(existing, nextDue))
-                }
-              }}
-            >
-              追平至近期
-            </Button>
-          </div>
-        )}
-        <details className="detail-extra">
-          <summary>
-            <span className="detail-extra-tags">
-              {form.tags.map((t) => (
-                <span className="detail-tag-pill" key={t}>
-                  <span className="detail-tag-hash" aria-hidden="true">#</span>
-                  <span>{t}</span>
-                </span>
-              ))}
-              {form.tags.length === 0 && form.location && (
-                <span className="detail-extra-location">{form.location}</span>
-              )}
-            </span>
-            <span className="detail-extra-trigger">
-              <span>更多属性</span>
-              <ChevronRight className="detail-extra-chevron size-3.5" aria-hidden="true" />
-            </span>
-          </summary>
-          <div className="fields">
-          <div className="field-block">
-            <span className="field-label">时区</span>
-            <SearchableCombobox ariaLabel="时区" value={form.zone} options={zoneOptions}
-              searchPlaceholder="搜索时区…" onChange={zone => update({ zone })} />
-          </div>
-          <div className="pair">
-          <label>
-            地点
-            <FormInput
-              value={form.location}
-              placeholder="地点名称或地址"
-              onChange={(e) => update({ location: e.target.value })}
-              onBlur={handleFieldBlur}
-            />
-          </label>
-          <label>
-            标签
-            <FormInput
-              value={tags}
-              placeholder="#标签一 #标签二"
-              onFocus={() => {
-                tagsFocusedRef.current = true
-              }}
-              onChange={(e) => {
-                const raw = e.target.value
-                setTags(raw)
-                const nextTags = parseTagField(raw)
-                if (!equal(nextTags, form.tags)) {
-                  update({ tags: nextTags })
-                }
-              }}
-              onBlur={() => {
-                tagsFocusedRef.current = false
-                setTags(formatTags(parseTagField(tags)))
-                handleFieldBlur()
-              }}
-            />
-          </label>
+          {existing?.kind === 'task' && existing.repeat && existing.due && !progress(w, existing).complete && isOverdue(existing, localZone) && (
+            <div className="detail-catchup">
+              <span className="settings-help">该重复事项已逾期，可直接跳至近期。</span>
+              <Button
+                type="button"
+                size="small"
+                variant="secondary"
+                onClick={() => {
+                  const nextDue = catchUpDue(existing, today(localZone))
+                  if (nextDue && nextDue !== existing.due) {
+                    update(reschedule(existing, nextDue))
+                  }
+                }}
+              >
+                追平至近期
+              </Button>
+            </div>
+          )}
         </div>
 
-        <div className="pair">
-          <div className="field-block">
-            <span className="field-label">列表</span>
-            <Select
-              value={form.listId}
-              onValueChange={(v) =>
-                update({ listId: v, sectionId: null, parentId: null })
-              }
-            >
-              <SelectTrigger aria-label="列表" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {all
-                    .filter((e) => e.kind === 'list')
-                    .map((v) => (
-                      <SelectItem key={v.id} value={v.id}>
-                        {v.title}
-                      </SelectItem>
+        <div className="detail-card detail-kv-card">
+          <div className="detail-card-head">
+            <h3 className="detail-card-title">属性</h3>
+          </div>
+          <div className="detail-kv-list">
+            <div className="detail-kv-row">
+              <span className="detail-kv-key">
+                <Flag size={13.5} aria-hidden="true" />
+                <span>优先级</span>
+              </span>
+              <div className="detail-kv-val">
+                <Select
+                  value={currentPriority}
+                  onValueChange={(v) => update({ priority: v as Priority })}
+                >
+                  <SelectTrigger aria-label="优先级" className={'detail-kv-select is-priority-' + currentPriority}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    <SelectGroup>
+                      <SelectItem value="none">无</SelectItem>
+                      <SelectItem value="low">低</SelectItem>
+                      <SelectItem value="medium">中</SelectItem>
+                      <SelectItem value="high">高</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="detail-kv-row">
+              <span className="detail-kv-key">
+                <Hash size={13.5} aria-hidden="true" />
+                <span>标签</span>
+              </span>
+              <div className="detail-kv-val detail-kv-tags-wrap">
+                {form.tags.length > 0 && !tagsFocused && (
+                  <div className="detail-kv-tag-list" aria-hidden="true">
+                    {form.tags.map((tag) => (
+                      <span className="detail-kv-tag-chip" key={tag}>
+                        <Hash size={10} />
+                        <span>{tag}</span>
+                      </span>
                     ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="field-block">
-            <span className="field-label">分区</span>
-            <Select
-              value={form.sectionId ?? NONE}
-              onValueChange={(v) =>
-                update({ sectionId: v === NONE ? null : v, parentId: null })
-              }
-            >
-              <SelectTrigger aria-label="分区" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value={NONE}>未分区</SelectItem>
-                  {all
-                    .filter(
-                      (e) => e.kind === 'section' && e.listId === form.listId,
-                    )
-                    .map((v) => (
-                      <SelectItem key={v.id} value={v.id}>
-                        {v.title}
-                      </SelectItem>
-                    ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+                  </div>
+                )}
+                <input
+                  type="text"
+                  aria-label="标签"
+                  className={'detail-kv-input' + (form.tags.length > 0 && !tagsFocused ? ' is-overlay' : '')}
+                  placeholder="添加标签"
+                  value={tags}
+                  onFocus={() => {
+                    tagsFocusedRef.current = true
+                    setTagsFocused(true)
+                  }}
+                  onChange={(e) => {
+                    const raw = e.target.value
+                    setTags(raw)
+                    const nextTags = parseTagField(raw)
+                    if (!equal(nextTags, form.tags)) {
+                      update({ tags: nextTags })
+                    }
+                  }}
+                  onBlur={() => {
+                    tagsFocusedRef.current = false
+                    setTagsFocused(false)
+                    setTags(formatTags(parseTagField(tags)))
+                    handleFieldBlur()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      e.currentTarget.blur()
+                    }
+                  }}
+                />
+              </div>
+            </div>
+            <div className="detail-kv-row">
+              <span className="detail-kv-key">
+                <MapPin size={13.5} aria-hidden="true" />
+                <span>地点</span>
+              </span>
+              <div className="detail-kv-val">
+                <input
+                  type="text"
+                  aria-label="地点"
+                  className="detail-kv-input"
+                  placeholder="未设置"
+                  value={form.location}
+                  onChange={(e) => update({ location: e.target.value })}
+                  onBlur={handleFieldBlur}
+                />
+              </div>
+            </div>
+            <div className="detail-kv-row">
+              <span className="detail-kv-key">
+                <Globe size={13.5} aria-hidden="true" />
+                <span>时区</span>
+              </span>
+              <div className="detail-kv-val">
+                <SearchableCombobox
+                  inline
+                  ariaLabel="时区"
+                  value={form.zone}
+                  options={zoneOptions}
+                  searchPlaceholder="搜索时区…"
+                  onChange={zone => update({ zone })}
+                />
+              </div>
+            </div>
           </div>
         </div>
-        <div className="field-block">
-          <span className="field-label">父事项</span>
-          <SearchableCombobox
-            ariaLabel="父事项"
-            value={form.parentId ?? NONE}
-            options={parentOptions}
-            searchPlaceholder="搜索父事项…"
-            onChange={(v) => {
-              const t = v === NONE ? undefined : w[v]
-              update({
-                parentId: t?.id ?? null,
-                ...(t?.kind === 'task' ? { sectionId: t.sectionId } : {}),
-              })
-            }}
-          />
-        </div>
-          </div>
-        </details>
-        </div>
-        {target.fresh && <Button type="button" disabled={!form.title.trim()}
-          onClick={() => void commit().then(ok => { if (ok) close() })}>新建事项</Button>}
+
+        {target.fresh && (
+          <Button
+            type="button"
+            size="small"
+            disabled={!form.title.trim()}
+            onClick={() => void commit().then(ok => { if (ok) close() })}
+          >
+            新建事项
+          </Button>
+        )}
       </div>
       {existing && (
         <div className="detail-actions">
           {existing.kind === 'task' && onSaveTemplate ? (
             <Button
               type="button"
+              size="small"
               variant="secondary"
               className="detail-action-grow"
               onClick={() => onSaveTemplate(existing)}
             >
-              <Plus />
+              <BookmarkPlus data-icon="inline-start" />
               保存为模板
             </Button>
           ) : (
             <Button
               type="button"
+              size="small"
               variant="secondary"
               className="detail-action-grow"
               onClick={() => subInputRef.current?.focus()}
             >
-              <Plus />
+              <Plus data-icon="inline-start" />
               添加子事项
             </Button>
           )}
           {existing.kind === 'task' && onRemove && (
             <Button
               type="button"
+              size="small"
               variant="danger"
               className="detail-action-grow"
               onClick={() => void guarded(() => onRemove(existing))}
             >
-              <Trash2 />
+              <Trash2 data-icon="inline-start" />
               删除事项
             </Button>
           )}

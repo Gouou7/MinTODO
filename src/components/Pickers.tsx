@@ -6,7 +6,7 @@ import {
   Bell,
   Calendar as CalendarIcon,
   Check,
-  ChevronsUpDown,
+  ChevronDown,
   Clock,
   X,
 } from 'lucide-react'
@@ -44,8 +44,9 @@ export function DatePicker({
   onChange,
   onBlur,
   ariaLabel,
-  placeholder = 'YYYY-MM-DD',
+  placeholder,
   compact = false,
+  inline = false,
 }: {
   value: string | null
   onChange: (next: string | null) => void
@@ -53,9 +54,11 @@ export function DatePicker({
   ariaLabel?: string
   placeholder?: string
   compact?: boolean
+  inline?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(value ?? '')
+  const resolvedPlaceholder = placeholder ?? (inline ? '未设置' : 'YYYY-MM-DD')
 
   useEffect(() => {
     setText(value ?? '')
@@ -72,12 +75,12 @@ export function DatePicker({
   const selected = toDateObj(value)
 
   return (
-    <div className={cn('picker-field', compact && 'is-compact')}>
+    <div className={cn('picker-field', compact && 'is-compact', inline && 'is-inline')}>
       <input
         type="text"
         inputMode="numeric"
         aria-label={ariaLabel}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         value={text}
         onChange={(e) => {
           const v = e.target.value.trim()
@@ -110,7 +113,7 @@ export function DatePicker({
         </PopoverTrigger>
         <PopoverContent
           className="w-auto p-0 bg-popover text-popover-foreground border border-border shadow-md"
-          align="start"
+          align={inline ? 'end' : 'start'}
         >
           <div className="flex flex-wrap items-center gap-1 border-b border-border p-2">
             <button
@@ -163,7 +166,8 @@ export function TimePicker({
   onBlur,
   disabled = false,
   ariaLabel,
-  placeholder = 'HH:mm',
+  placeholder,
+  inline = false,
 }: {
   value: string | null
   onChange: (next: string | null) => void
@@ -171,9 +175,12 @@ export function TimePicker({
   disabled?: boolean
   ariaLabel?: string
   placeholder?: string
+  inline?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(value ?? '')
+  const resolvedPlaceholder =
+    placeholder ?? (inline ? (disabled ? '未设置' : '添加时间') : 'HH:mm')
 
   useEffect(() => {
     setText(value ?? '')
@@ -191,12 +198,12 @@ export function TimePicker({
   }
 
   return (
-    <div className={cn('picker-field', disabled && 'is-disabled')}>
+    <div className={cn('picker-field', disabled && 'is-disabled', inline && 'is-inline')}>
       <input
         type="text"
         inputMode="numeric"
         aria-label={ariaLabel}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         disabled={disabled}
         value={text}
         onChange={(e) => {
@@ -231,7 +238,7 @@ export function TimePicker({
         </PopoverTrigger>
         <PopoverContent
           className="w-60 p-2 bg-popover text-popover-foreground border border-border shadow-md"
-          align="start"
+          align={inline ? 'end' : 'start'}
         >
           <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2 mb-2">
             {QUICK_TIMES.map((qt) => (
@@ -313,6 +320,8 @@ export function ReminderPicker({
   onChange,
   onBlur,
   ariaLabel,
+  placeholder,
+  inline = false,
 }: {
   value: string // YYYY-MM-DDTHH:mm or ''
   due: string | null
@@ -321,9 +330,13 @@ export function ReminderPicker({
   onChange: (nextLocal: string) => void
   onBlur?: () => void
   ariaLabel?: string
+  placeholder?: string
+  inline?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(value)
+  const resolvedPlaceholder =
+    placeholder ?? (inline ? '未设置' : 'YYYY-MM-DDTHH:mm')
 
   useEffect(() => {
     setText(value)
@@ -367,11 +380,11 @@ export function ReminderPicker({
   }
 
   return (
-    <div className="picker-field">
+    <div className={cn('picker-field', inline && 'is-inline')}>
       <input
         type="text"
         aria-label={ariaLabel}
-        placeholder="YYYY-MM-DDTHH:mm"
+        placeholder={resolvedPlaceholder}
         value={text}
         onChange={(e) => {
           const v = e.target.value.trim()
@@ -404,7 +417,7 @@ export function ReminderPicker({
         </PopoverTrigger>
         <PopoverContent
           className="w-72 p-3 bg-popover text-popover-foreground border border-border shadow-md"
-          align="start"
+          align={inline ? 'end' : 'start'}
         >
           <div className="flex flex-col gap-3">
             {due && (
@@ -478,6 +491,7 @@ export function SearchableCombobox({
   searchPlaceholder = '搜索…',
   emptyText = '没有匹配项',
   ariaLabel,
+  inline = false,
 }: {
   value: string
   options: ComboOption[]
@@ -486,6 +500,7 @@ export function SearchableCombobox({
   searchPlaceholder?: string
   emptyText?: string
   ariaLabel?: string
+  inline?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const current = options.find((o) => o.value === value)
@@ -498,39 +513,36 @@ export function SearchableCombobox({
           role="combobox"
           aria-expanded={open}
           aria-label={ariaLabel}
-          className="combobox-trigger"
+          className={cn('combobox-trigger', inline && 'is-inline', !current && 'is-muted')}
         >
           <span className="truncate">{current?.label ?? placeholder}</span>
-          <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
+          <ChevronDown className="size-4 shrink-0 opacity-50" />
         </button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-72 p-0 bg-popover text-popover-foreground border border-border shadow-md"
-        align="start"
+        className="w-64 p-1"
+        align={inline ? 'end' : 'start'}
+        sideOffset={4}
       >
-        <Command>
+        <Command className="combobox-command gap-1">
           <CommandInput placeholder={searchPlaceholder} />
-          <CommandList>
-            <CommandEmpty>{emptyText}</CommandEmpty>
-            <CommandGroup>
+          <CommandList className="max-h-[240px]">
+            <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">{emptyText}</CommandEmpty>
+            <CommandGroup className="p-0">
               {options.map((opt) => (
                 <CommandItem
                   key={opt.value}
                   value={opt.label}
+                  className="relative flex w-full cursor-default items-center justify-start gap-2 rounded-lg py-1.5 pr-8 pl-2.5 text-sm outline-hidden select-none data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   onSelect={() => {
                     onChange(opt.value)
                     setOpen(false)
                   }}
                 >
-                  <Check
-                    className={cn(
-                      'size-4 shrink-0',
-                      opt.value === value
-                        ? 'opacity-100 text-primary'
-                        : 'opacity-0',
-                    )}
-                  />
                   <span className="truncate">{opt.label}</span>
+                  <span className="pointer-events-none absolute right-2 flex size-3.5 items-center justify-center">
+                    {opt.value === value && <Check className="size-4 text-muted-foreground" />}
+                  </span>
                 </CommandItem>
               ))}
             </CommandGroup>

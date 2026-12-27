@@ -12,8 +12,9 @@ export function formatTags(tags: string[]) {
 
 export function parseTagField(input: string) {
   const tags: string[] = []
-  for (const match of input.matchAll(/(?:^|\s)#([^\s#]{1,100})/gu)) {
-    if (!tags.includes(match[1])) tags.push(match[1])
+  for (const raw of input.split(/[\s,，、]+/u)) {
+    const tag = raw.replace(/^#+/u, '').trim().slice(0, 100)
+    if (tag && !tags.includes(tag)) tags.push(tag)
   }
   return tags
 }

@@ -1,9 +1,9 @@
 import { api, ApiError } from './lib/api'
-import { clearAttachments, flushAttachments, pendingAttachments, trackAttachmentAccount } from './attachment-cache'
+import { clearAttachments, flushAttachments, localAttachmentSummary, pendingAttachments, trackAttachmentAccount } from './attachment-cache'
 export { api, ApiError } from './lib/api'
 import Dexie, { liveQuery } from 'dexie'
 import type { Table } from 'dexie'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   applyDelta,
   prepare,
@@ -50,6 +50,7 @@ export type Local = {
   confirmedCompletionTimes?: CompletionTimes
   preferences?: Preferences
   preferenceQueue?: PreferenceChange[]
+  attachmentTaskIds?: string[]
   conflict?: string
 }
 const db = new Dexie('mintodo-v1') as Dexie & { accounts: Table<Local, string> }
@@ -239,6 +240,7 @@ type Sync = {
   workspace?: Workspace
   updates?: Record<string, Workspace[string] | null>
   completionTimes?: CompletionTimes
+  attachmentTaskIds?: string[]
 }
 async function pull(uid: string) {
   const row = await db.accounts.get(uid)
@@ -252,11 +254,15 @@ async function pull(uid: string) {
     undefined,
     uid,
   )
+  const attachmentIdsChanged =
+    Array.isArray(result.attachmentTaskIds) &&
+    !equal(row?.attachmentTaskIds ?? [], result.attachmentTaskIds)
   if (
     row?.initialized &&
     row.cursor === result.cursor &&
     !result.workspace &&
-    !Object.keys(result.updates ?? {}).length
+    !Object.keys(result.updates ?? {}).length &&
+    !attachmentIdsChanged
   )
     return
   await write(uid, (s) => {
@@ -271,6 +277,8 @@ async function pull(uid: string) {
       if (value) s.confirmed[id] = value
       else delete s.confirmed[id]
     }
+    if (Array.isArray(result.attachmentTaskIds))
+      s.attachmentTaskIds = result.attachmentTaskIds
     s.anchor = result.anchor
     s.cursor = result.cursor
     s.initialized = true
@@ -475,6 +483,10 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
   const [data, setData] = useState<Local>(),
     [error, setError] = useState(''),
     [imagesPending, setImagesPending] = useState(0),
+    [localImages, setLocalImages] = useState<{ exactCounts: Map<string, number>; pendingAdded: Set<string> }>(() => ({
+      exactCounts: new Map(),
+      pendingAdded: new Set(),
+    })),
     [offline, setOffline] = useState(!navigator.onLine)
   const refreshRef = useRef<() => Promise<boolean>>(async () => false)
   const retrySync = useCallback(() => refreshRef.current(), [])
@@ -487,13 +499,27 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
       next: count => { if (alive) setImagesPending(count) },
       error: () => {},
     })
+    const summarySub = liveQuery(() => localAttachmentSummary(uid)).subscribe({
+      next: summary => { if (alive) setLocalImages(summary) },
+      error: () => {},
+    })
     void ensurePersistentStorage()
     return () => {
       alive = false
       sub.unsubscribe()
       imageSub.unsubscribe()
+      summarySub.unsubscribe()
     }
   }, [uid])
+  const imageTaskIds = useMemo<ReadonlySet<string>>(() => {
+    const ids = new Set<string>(data?.attachmentTaskIds ?? [])
+    for (const [taskId, count] of localImages.exactCounts) {
+      if (count > 0) ids.add(taskId)
+      else ids.delete(taskId)
+    }
+    for (const taskId of localImages.pendingAdded) ids.add(taskId)
+    return ids
+  }, [data?.attachmentTaskIds, localImages])
   useEffect(() => {
     if (!syncEnabled) {
       const updateOnline = () => setOffline(!navigator.onLine)
@@ -590,7 +616,7 @@ export function useWorkspace(uid: string, onAuth: () => void, syncEnabled = true
       window.removeEventListener('focus', refresh)
     }
   }, [uid, onAuth, syncEnabled])
-  return { data, error, offline, imagesPending, retrySync }
+  return { data, error, offline, imagesPending, imageTaskIds, retrySync }
 }
 export async function derivedSecret(username: string, password: string) {
   const enc = new TextEncoder(),

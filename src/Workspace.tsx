@@ -33,10 +33,12 @@ import {
   CloudOff,
   Eye,
   EyeOff,
+  FileImage,
   FileText,
   FolderClosed,
   FolderInput,
   Hash,
+  Image as ImageIcon,
   Inbox,
   Keyboard,
   Layers2,
@@ -249,7 +251,7 @@ export function WorkspaceView({
   leave: (logout: boolean) => Promise<void>
 }) {
   const { locale, t } = useLanguage()
-  const { data, error, offline, imagesPending, retrySync } = useWorkspace(user.id, onAuth, syncEnabled)
+  const { data, error, offline, imagesPending, imageTaskIds, retrySync } = useWorkspace(user.id, onAuth, syncEnabled)
   const preferences = effectivePreferences(data)
   const [displayPrefs, setDisplayPrefs] = useState(() => ({
     density: readLocalPreference('density', 'standard'),
@@ -2342,26 +2344,33 @@ export function WorkspaceView({
                       {t.priority === 'high' ? '高' : t.priority === 'medium' ? '中' : '低'}
                     </span>
                   )}
-                  {!focusMode && (trail || t.repeat || t.notes.trim() || t.remindAt || pinned.has(t.id)) &&
+                  {!focusMode && (trail || t.repeat || t.notes.trim() || imageTaskIds.has(t.id) || t.remindAt || pinned.has(t.id)) &&
                     <span className="task-meta">
                       {trail && <span className="task-trail" title={trail}>{trail}</span>}
                       {pinned.has(t.id) && <Pin aria-label="已置顶" />}
                       {t.repeat && <Repeat aria-label="重复事项" />}
-                      {t.notes.trim() && <FileText aria-label="有备注" />}
+                      {(() => {
+                        const hasText = Boolean(t.notes.trim())
+                        const hasImage = imageTaskIds.has(t.id)
+                        if (hasText && hasImage) return <span className="inline-flex" title="有备注与图片" aria-hidden="true"><FileImage /></span>
+                        if (hasText) return <span className="inline-flex" title="有备注" aria-hidden="true"><FileText /></span>
+                        if (hasImage) return <span className="inline-flex" title="有图片" aria-hidden="true"><ImageIcon /></span>
+                        return null
+                      })()}
                       {t.remindAt && <Bell aria-label="已设提醒" />}
                     </span>}
                 </button>
                 {!focusMode && (t.tags.length > 0 || t.location) && <span className="task-tags task-meta">
-                  {t.location && <span title={t.location}><MapPin /><span>{t.location}</span></span>}
+                  {t.location && <span className="task-location" title={t.location}><MapPin /><span>{t.location}</span></span>}
                   {t.tags.slice(0,2).map(label => <button key={label} aria-label={'筛选标签 ' + label}
                     onClick={() => { setTag(tag === label ? '' : label); setShowFilters(true) }} title={label}><Hash /><span>{label}</span></button>)}
-                  {t.tags.length > 2 && <span>+{t.tags.length - 2}</span>}
+                  {t.tags.length > 2 && <span className="task-tags-more">+{t.tags.length - 2}</span>}
                 </span>}
               </div>}
             {date && <button className={'row-date' + (overdue ? ' overdue' : '')}
               title={relativeDue(t, localZone, now)}
               aria-label={'改期 ' + t.title + '，' + relativeDue(t, localZone, now)}
-              onClick={() => actionFor('date', [t])}>{relativeDue(t, localZone, now)}</button>}
+              onClick={() => actionFor('date', [t])}><span>{relativeDue(t, localZone, now)}</span></button>}
             {children(w, t.id).length > 0 && (
               <span
                 className={'count-pill' + (!flat && subs.length > 0 && isOpen ? ' is-open' : '')}
@@ -3274,6 +3283,7 @@ export function WorkspaceView({
                 const done = progress(w, t).complete
                 return (
                   <CommandItem key={t.id} value={'task:' + t.id}
+                    className="justify-between"
                     keywords={[t.title, w[t.listId]?.title ?? '', ...t.tags]}
                     onSelect={() => { setPalette(false); showTask(t) }}>
                     <span className="command-item-main">

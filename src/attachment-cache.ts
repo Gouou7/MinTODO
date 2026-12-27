@@ -35,6 +35,36 @@ export function trackAttachmentAccount(uid: string) {
 }
 export const pendingAttachments = (uid: string) => store.changes.where('uid').equals(uid).count()
 
+export async function localAttachmentSummary(uid: string): Promise<{
+  exactCounts: Map<string, number>
+  pendingAdded: Set<string>
+}> {
+  return store.transaction('r', store.lists, store.changes, async () => {
+    const lists = await store.lists.where('uid').equals(uid).toArray()
+    const changes = await store.changes.where('uid').equals(uid).toArray()
+    const exactCounts = new Map<string, number>()
+    const pendingByTask = new Map<string, ImageChange[]>()
+    for (const change of changes) {
+      let arr = pendingByTask.get(change.taskId)
+      if (!arr) pendingByTask.set(change.taskId, arr = [])
+      arr.push(change)
+    }
+    const pendingAdded = new Set<string>()
+    for (const list of lists) {
+      const taskChanges = pendingByTask.get(list.taskId) ?? []
+      const pendingIds = new Set(taskChanges.map(change => change.id))
+      const count = list.items.filter(item => !pendingIds.has(item.id)).length +
+        taskChanges.filter(change => Boolean(change.blob)).length
+      exactCounts.set(list.taskId, count)
+    }
+    for (const [taskId, taskChanges] of pendingByTask) {
+      if (!exactCounts.has(taskId) && taskChanges.some(change => Boolean(change.blob)))
+        pendingAdded.add(taskId)
+    }
+    return { exactCounts, pendingAdded }
+  })
+}
+
 export async function clearAttachments(uid: string) {
   await store.transaction('rw', store.lists, store.images, store.changes, async () => {
     await store.lists.where('uid').equals(uid).delete()

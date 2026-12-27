@@ -26,7 +26,7 @@ import {
   workspace,
 } from './store.ts'
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_ZIP_BYTES } from '../shared/attachments.ts'
-import { accountAttachments, listAttachments, putAttachment, readAttachment, removeAttachment } from './attachments.ts'
+import { accountAttachments, attachmentCounts, listAttachments, putAttachment, readAttachment, removeAttachment } from './attachments.ts'
 import { buildBackupZip, readBackupZip } from './backup-zip.ts'
 import { workspaceToIcs, workspaceToMarkdown } from './export.ts'
 import { buildBackupPayload, importModeSchema, MAX_BACKUP_BYTES } from '../shared/backup.ts'
@@ -374,7 +374,7 @@ export async function createApp(
         .parse(r.query)
     const res = changesSince(db, u.id, q.since, q.anchor)
     tagMeta(r, { sync: 'workspace' in res ? 'snapshot' : 'delta', cursor: res.cursor })
-    return res
+    return { ...res, attachmentTaskIds: [...attachmentCounts(db, u.id).keys()] }
   })
   app.post(
     '/api/operations',

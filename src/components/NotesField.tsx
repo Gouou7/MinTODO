@@ -44,10 +44,14 @@ export function NotesField({
   value,
   onChange,
   onBlur,
+  placeholder = '添加备注…',
+  ariaLabel = '备注',
 }: {
   value: string
   onChange: (value: string) => void
   onBlur: () => void
+  placeholder?: string
+  ariaLabel?: string
 }) {
   const [editing, setEditing] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -56,7 +60,7 @@ export function NotesField({
     const el = ref.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = Math.min(320, Math.max(60, el.scrollHeight)) + 'px'
+    el.style.height = Math.min(320, Math.max(44, el.scrollHeight)) + 'px'
   }, [value, editing])
 
   const hasRichContent =
@@ -107,7 +111,9 @@ export function NotesField({
   return (
     <Textarea
       ref={ref}
+      aria-label={ariaLabel}
       rows={2}
+      placeholder={placeholder}
       value={value}
       onFocus={() => setEditing(true)}
       onChange={(e) => onChange(e.target.value)}

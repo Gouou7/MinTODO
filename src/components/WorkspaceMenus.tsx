@@ -108,7 +108,7 @@ export function ListMenuItems({ sort, icon, canPaste, pasteCount = 0, onSort, on
       )}
       <DropdownMenuItem onSelect={onTemplate}><LayoutTemplate />从模板新建…</DropdownMenuItem>
     </DropdownMenuGroup>
-    {(onIcon || (onRename && onDelete)) && <>
+    {(onIcon || onRename) && <>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
         {onIcon && (
@@ -140,7 +140,12 @@ export function ListMenuItems({ sort, icon, canPaste, pasteCount = 0, onSort, on
           </DropdownMenuSub>
         )}
         {onRename && <DropdownMenuItem onSelect={onRename}><Pencil />重命名列表</DropdownMenuItem>}
-        {onDelete && <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />删除列表…</DropdownMenuItem>}
+      </DropdownMenuGroup>
+    </>}
+    {onDelete && <>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />删除列表…</DropdownMenuItem>
       </DropdownMenuGroup>
     </>}
   </>

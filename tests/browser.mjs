@@ -398,7 +398,6 @@ try {
   await phone.getByLabel('截止日期').fill('2030-04-09')
   await phone.getByLabel('时间', { exact: true }).fill('08:45')
   await phone.getByLabel('提醒时间').fill('2030-04-09T08:15')
-  await phone.getByText('更多属性', { exact: true }).click()
   await phone.getByLabel('地点', { exact: true }).fill('成都')
   const phoneTags = phone.getByLabel('标签', { exact: true })
   await phoneTags.fill('#出行 #周末')

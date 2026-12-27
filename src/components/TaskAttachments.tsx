@@ -65,10 +65,11 @@ function ImagePreview({ uid, taskId, id, online, failed, full }: {
   </span>
 }
 
-export function TaskAttachments({ uid, taskId, offline, children }: {
+export function TaskAttachments({ uid, taskId, offline, headerTitle, children }: {
   uid: string
   taskId: string
   offline: boolean
+  headerTitle?: string
   children: ReactNode
 }) {
   const { t } = useLanguage()
@@ -144,27 +145,57 @@ export function TaskAttachments({ uid, taskId, offline, children }: {
     if (!event.clipboardData.getData('text/plain')) event.preventDefault()
     void add(pictures)
   }}>
+    {headerTitle && (
+      <div className="detail-card-head">
+        <h3 className="detail-card-title">{t(headerTitle)}</h3>
+        <div className="detail-card-head-actions">
+          {items.some(item => item.failed) && (
+            <button
+              type="button"
+              className="detail-attach-btn"
+              disabled={offline}
+              onClick={() => void syncNewAttachments(uid).catch(e => setError(message(e)))}
+            >
+              {t('重试')}
+            </button>
+          )}
+        </div>
+      </div>
+    )}
     {children}
     <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={event => {
       const files = Array.from(event.currentTarget.files ?? [])
       event.currentTarget.value = ''
       void add(files)
     }} />
-    <div className="task-attachment-actions">
-      <Button type="button" size="small" variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>
-        <ImagePlus data-icon="inline-start" />
-        {t(busy ? '正在压缩图片' : '添加图片')}
-      </Button>
-      {items.some(item => item.failed) && <Button type="button" variant="ghost" size="small" disabled={offline}
-        onClick={() => void syncNewAttachments(uid).catch(e => setError(message(e)))}>{t('重试')}</Button>}
-    </div>
+    {!headerTitle && (
+      <div className="task-attachment-actions">
+        <Button type="button" size="small" variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>
+          <ImagePlus data-icon="inline-start" />
+          {t(busy ? '正在压缩图片' : '添加图片')}
+        </Button>
+        {items.some(item => item.failed) && <Button type="button" variant="ghost" size="small" disabled={offline}
+          onClick={() => void syncNewAttachments(uid).catch(e => setError(message(e)))}>{t('重试')}</Button>}
+      </div>
+    )}
     {error && <p className="settings-help" role="alert">{t(error)}</p>}
-    {items.length > 0 && <div className="task-attachment-grid">
+    {(items.length > 0 || headerTitle) && <div className="task-attachment-grid">
       {items.map((item, i) => <button type="button" key={item.id} className="task-attachment-tile"
         aria-label={t('打开图片 {n}', { n: i + 1 })} onClick={() => { setZoom(false); setSelectedId(item.id) }}>
         <ImagePreview uid={uid} taskId={taskId} id={item.id} online={!offline} failed={item.failed} />
         {item.pending && !item.failed && <span className="task-image-status">{t('待上传')}</span>}
       </button>)}
+      {headerTitle && (
+        <button
+          type="button"
+          className="task-attachment-add-tile"
+          aria-label={t(busy ? '正在压缩图片' : '添加图片')}
+          disabled={busy}
+          onClick={() => fileInput.current?.click()}
+        >
+          <ImagePlus size={16} aria-hidden="true" />
+        </button>
+      )}
     </div>}
     {selected && <Modal title={t('图片附件')} close={() => setSelectedId(undefined)} className="task-image-modal">
       <ScrollArea label={t('图片附件')} viewportProps={{ className: 'task-image-viewport' + (zoom ? ' is-zoomed' : '') }}>

@@ -156,6 +156,7 @@ test('Chinese quick entry leaves the task title, parses trailing #tags, and keep
   // Tag field formatting & parsing
   assert.equal(formatTags(['测试', '工作']), '#测试 #工作')
   assert.deepEqual(parseTagField('#测试 #工作 #'), ['测试', '工作'])
+  assert.deepEqual(parseTagField('科研 周报，紧急、复盘'), ['科研', '周报', '紧急', '复盘'])
   assert.deepEqual(extractTrailingTags('买牛奶 #生活 #紧急'), { title: '买牛奶', tags: ['生活', '紧急'] })
 })
 
