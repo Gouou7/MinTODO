@@ -64,8 +64,7 @@ self.addEventListener('push', (event) =>
     (async () => {
       if (!event.data) return
       const payload = event.data.json()
-      const isWindows = /windows/i.test(self.navigator?.userAgent || '')
-      const icon = isWindows ? '/icon_circle-192.png' : '/icon-192.png'
+      const icon = '/icon_circle-192.png'
       if (payload.type === 'test' || payload.type === 'security') {
         const isSecurity = payload.type === 'security'
         await self.registration.showNotification(

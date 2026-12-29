@@ -408,47 +408,6 @@ export async function createApp(
       }, 10000)
     : null
   timer?.unref()
-  app.get('/manifest.webmanifest', async (r, p) => {
-    const chPlatform = String(r.headers['sec-ch-ua-platform'] || '')
-    const ua = String(r.headers['user-agent'] || '')
-    const isWindows = /windows/i.test(chPlatform) || /windows/i.test(ua)
-    const isIOS = /iphone|ipad|ipod/i.test(ua)
-    const chScheme = String(r.headers['sec-ch-prefers-color-scheme'] || '').toLowerCase()
-    const isLight = chScheme === 'light'
-    const base = isIOS
-      ? 'icon'
-      : isWindows
-        ? (isLight ? 'icon_light_circle' : 'icon_circle')
-        : (isLight ? 'icon_light' : 'icon')
-    p.header('Content-Type', 'application/manifest+json; charset=utf-8')
-    p.header('Cache-Control', 'no-cache')
-    p.header('Vary', 'User-Agent, Sec-CH-UA-Platform, Sec-CH-Prefers-Color-Scheme')
-    return {
-      id: '/',
-      name: 'MinTODO',
-      short_name: 'MinTODO',
-      lang: 'zh-CN',
-      start_url: '/',
-      scope: '/',
-      display: 'standalone',
-      background_color: '#f8faf8',
-      theme_color: '#195744',
-      icons: [
-        {
-          src: `/${base}-192.png`,
-          sizes: '192x192',
-          type: 'image/png',
-          purpose: 'any',
-        },
-        {
-          src: `/${base}-512.png`,
-          sizes: '512x512',
-          type: 'image/png',
-          purpose: isWindows ? 'any' : 'any maskable',
-        },
-      ],
-    }
-  })
   const distDir = resolve(import.meta.dirname, '../dist')
   if (existsSync(resolve(distDir, 'index.html')))
     await app.register(serve, {
@@ -460,8 +419,8 @@ export async function createApp(
             ? 'public, max-age=31536000, immutable'
             : 'no-cache',
         )
-        if (path.endsWith('index.html')) {
-          res.setHeader('Accept-CH', 'Sec-CH-UA-Platform, Sec-CH-Prefers-Color-Scheme')
+        if (path.endsWith('.webmanifest')) {
+          res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8')
         }
         res.setHeader(
           'Content-Security-Policy',
