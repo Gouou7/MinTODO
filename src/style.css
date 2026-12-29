@@ -1970,7 +1970,6 @@
 .button.sync-trigger.is-error:hover:not(:disabled) {
   color: var(--danger);
 }
-.sync-trigger.is-syncing svg,
 .sync-spin {
   animation: sync-rotate 0.9s linear infinite;
 }

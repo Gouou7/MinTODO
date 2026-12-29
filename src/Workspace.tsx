@@ -2588,7 +2588,7 @@ export function WorkspaceView({
               type="button"
               size="icon"
               variant="ghost"
-              className={'sync-trigger ' + syncTone + (syncing ? ' is-syncing' : '')}
+              className={'sync-trigger ' + syncTone}
               aria-label={syncLabel}
             >
               {offline ? <CloudOff aria-hidden="true" /> : <Cloud aria-hidden="true" />}
