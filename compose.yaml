@@ -1,6 +1,9 @@
 services:
   mintodo:
-    build: .
+    # Pull the published multi-platform image from Docker Hub.
+    image: gouou7/mintodo:latest
+    # Or build locally from the current source tree instead:
+    # build: .
     init: true
     user: "${PUID:-1000}:${PGID:-1000}"
     restart: unless-stopped

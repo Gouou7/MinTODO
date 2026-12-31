@@ -2,6 +2,11 @@
 
 ## [未发布]
 
+### 更改
+
+- **项目开源协议由 GNU GPL v3.0 切换为 GNU AGPL v3.0（`AGPL-3.0-only`）**，并在 Docker 运行镜像内附带 `LICENSE` 文件。
+- Docker Compose 默认拉取 Docker Hub 多平台镜像 `gouou7/mintodo:latest`（本地源码构建保留为注释项）。
+
 ## [0.9.1] - 2026-12-29
 
 ### 更改

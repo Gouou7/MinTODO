@@ -1,6 +1,8 @@
 # 部署指南
 
-本文介绍如何使用 Docker Compose 部署、备份、恢复和升级 MinTODO。命令在仓库根目录执行。
+[返回项目说明](../README.md) · [使用指南](usage.md) · [MCP 接入指南](mcp.md) | [English](deployment.en.md)
+
+本文介绍如何使用 Docker Compose 或 `pnpm` 部署、备份、恢复和升级 MinTODO。命令在仓库根目录执行。
 
 ## 部署 MinTODO
 
@@ -11,12 +13,12 @@
 ```bash
 cp .env.example .env
 # 按需编辑 .env 后启动
-docker compose up --build -d
+docker compose up -d
 docker compose ps
 ```
 
 > [!NOTE]
-> - 仓库的 [`compose.yaml`](../compose.yaml) 默认从当前源码构建；如需使用 Docker Hub 预构建的多平台镜像（`linux/amd64`、`linux/arm64`），可将 `build: .` 替换为 `image: gouou7/mintodo:latest` 后执行 `docker compose pull && docker compose up -d`。
+> - 仓库的 [`compose.yaml`](../compose.yaml) 默认拉取 Docker Hub 预构建的多平台镜像 `gouou7/mintodo:latest`（支持 `linux/amd64`、`linux/arm64`，也可固定为具体版本标签）；如需从当前源码本地构建镜像，见[从源码本地构建镜像](#从源码本地构建镜像)。
 > - 服务发布到宿主机的 `127.0.0.1`，端口由 `.env` 中的 `HOST_PORT` 指定，默认为 `8788`。可通过 `curl http://127.0.0.1:8788/api/health` 检查服务状态，使用自定义端口时替换命令中的 `8788`。
 
 完整配置示例见[中文版](../.env.example)和[英文版](../.env.en.example)。下表列出常用环境变量。
@@ -69,6 +71,28 @@ docker compose up -d
 > - 关闭公开注册时，可在「设置 → 管理员设置 → 新增用户」为指定用户名生成激活码。管理员设置也可禁用、启用或删除已有用户。
 > - 账号、设备与应用令牌独立于 MintNotes。任务数据、备份文件及浏览器本地缓存包含可读内容，请将数据卷与已记住的设备交由可信用户管理。
 
+## 从源码本地构建镜像
+
+如需从当前源码本地构建镜像而不是拉取 Docker Hub 预构建镜像，请在 [`compose.yaml`](../compose.yaml) 中注释掉 `image: gouou7/mintodo:latest`，取消注释 `build: .`，然后执行：
+
+```bash
+docker compose up --build -d
+```
+
+若同时启用了定时备份，也请在 `compose.backup.yaml` 中同步切换为 `build: .`，并执行 `docker compose -f compose.yaml -f compose.backup.yaml up --build -d`。
+
+## 本地运行（pnpm）
+
+如需在不使用 Docker 的环境中直接运行，需要安装 Node.js `>=24.10 <25`（24 LTS）与 `pnpm`：
+
+```bash
+pnpm install
+pnpm build
+pnpm start
+```
+
+启动后访问 `http://localhost:8788`。生产环境部署时仍建议前置 HTTPS 反向代理，并按上文说明配置环境变量（如 `TOTP_ENCRYPTION_KEY`、`VAPID_SUBJECT`）。
+
 ## 备份、恢复与升级
 
 数据库、会话、推送密钥与投递记录均持久化在 `mintodo-data` 卷中。服务端默认保留最近 500 条修订历史用于增量同步与去重，并额外保留回收站内未过期的记录。客户端的同步游标早于裁剪点时会改用全量快照。
@@ -89,7 +113,8 @@ docker compose cp mintodo:/tmp/mintodo-backup.sqlite ./mintodo-backup.sqlite
 ```yaml
 services:
   backup:
-    build: .
+    image: gouou7/mintodo:latest
+    # build: .
     user: "${PUID:-1000}:${PGID:-1000}"
     init: true
     restart: unless-stopped
@@ -120,10 +145,10 @@ volumes:
   mintodo-backups:
 ```
 
-如果主服务使用 Docker Hub 镜像，也将备份服务的 `build: .` 替换为同一个 `image`。首次启用时，先准备好镜像和备份卷，再启动备份服务。本地构建使用下面的命令，使用预构建镜像时将第一条命令中的 `build` 换成 `pull`。如果设置了自定义运行身份，请将 `1000:1000` 替换为实际的 UID 和 GID。变更已有备份容器的身份时，应先停止备份服务，并对备份卷执行相同的权限调整。
+默认使用 Docker Hub 预构建镜像，若主服务已切换为本地源码构建，也将备份服务的 `image` 注释并取消注释 `build: .`。首次启用时，先准备好镜像和备份卷，再启动备份服务。使用预构建镜像执行下面的命令；本地构建时将第一条命令中的 `pull` 换成 `build`。如果设置了自定义运行身份，请将 `1000:1000` 替换为实际的 UID 和 GID。变更已有备份容器的身份时，应先停止备份服务，并对备份卷执行相同的权限调整。
 
 ```bash
-docker compose -f compose.yaml -f compose.backup.yaml build
+docker compose -f compose.yaml -f compose.backup.yaml pull
 docker compose -f compose.yaml -f compose.backup.yaml run --rm --no-deps --user root backup chown -R 1000:1000 /backups
 docker compose -f compose.yaml -f compose.backup.yaml up -d
 docker compose -f compose.yaml -f compose.backup.yaml logs backup
@@ -148,17 +173,18 @@ docker compose -f compose.yaml -f compose.backup.yaml cp 'backup:/backups/文件
 
 ```bash
 docker compose stop mintodo
-docker compose -p mintodo-restored build
+docker compose -p mintodo-restored pull
 docker compose -p mintodo-restored run --rm --no-deps -T mintodo sh -c 'cat > /data/mintodo.sqlite' < mintodo-backup.sqlite
-docker compose -p mintodo-restored up --build -d
+docker compose -p mintodo-restored up -d
 ```
 
 ### 版本升级
 
-升级前建议先制作备份，再重新拉取/构建并启动容器。程序启动时会在事务中自动执行数据库迁移，旧版本程序会拒绝打开已迁移的新版本数据库。
+升级前建议先制作备份，再拉取最新镜像并启动容器。程序启动时会在事务中自动执行数据库迁移，旧版本程序会拒绝打开已迁移的新版本数据库。
 
 ```bash
-docker compose up --build -d
+docker compose pull
+docker compose up -d
 ```
 
-已启用定时备份时，升级命令也应带上 `-f compose.yaml -f compose.backup.yaml`，以便同步更新备份容器。
+若使用本地源码构建，请改用 `docker compose up --build -d`。已启用定时备份时，升级命令也应带上 `-f compose.yaml -f compose.backup.yaml`，以便同步更新备份容器。
