@@ -4222,6 +4222,13 @@
   flex-wrap: wrap;
   gap: 10px;
 }
+.settings-card-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
 .settings-item {
   display: flex;
   align-items: center;

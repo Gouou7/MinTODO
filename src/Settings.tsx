@@ -614,16 +614,6 @@ export function Settings({
           <header className="settings-header">
             <div className="settings-header-title">
               <h2 className="settings-page-title">{t(tab)}</h2>
-              {tab === '管理员设置' && allowReg !== null && (
-                <span
-                  className={
-                    'settings-env-pill' + (allowReg ? ' is-open' : ' is-closed')
-                  }
-                >
-                  {allowReg ? <Unlock size={12} /> : <Lock size={12} />}
-                  {t(allowReg ? '公开注册：已开启' : '公开注册：已关闭')}
-                </span>
-              )}
             </div>
           </header>
 
@@ -1529,7 +1519,24 @@ export function Settings({
                 <>
                   <section className="settings-card" aria-labelledby="settings-user-management">
                     <div className="settings-card-head">
-                      <h3 id="settings-user-management">{t('用户管理')}</h3>
+                      <div className="settings-card-title">
+                        <h3 id="settings-user-management">{t('用户管理')}</h3>
+                        {allowReg !== null && (
+                          <span
+                            className={
+                              'settings-env-pill' +
+                              (allowReg ? ' is-open' : ' is-closed')
+                            }
+                          >
+                            {allowReg ? <Unlock size={12} /> : <Lock size={12} />}
+                            {t(
+                              allowReg
+                                ? '公开注册：已开启'
+                                : '公开注册：已关闭',
+                            )}
+                          </span>
+                        )}
+                      </div>
                       <Button
                         ref={addUserButtonRef}
                         type="button"
